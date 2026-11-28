@@ -155,7 +155,7 @@ function ReceivingPanel({
           <strong>Accept every device without asking</strong>
           <p>
             Off is the default. While it is off, Flit asks before each transfer
-            except for the devices below. A PIN is still checked.
+            except for the devices you trust below.
           </p>
         </div>
         <button
