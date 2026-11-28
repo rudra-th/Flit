@@ -48,6 +48,8 @@ export interface FlitBridge {
   readClipboard(): Promise<string>;
   cancel(id: number): Promise<boolean>;
   pickFiles(title?: string): Promise<string[]>;
+  /** One folder, or null when the dialog was dismissed. `inspect` walks it. */
+  pickFolder(title?: string): Promise<string | null>;
   /** Offer files to a browser on this network, and return the address. */
   openShare(paths: string[]): Promise<Share>;
   /** Stop the browser share. The address stops answering at once. */
@@ -110,6 +112,14 @@ const shell: FlitBridge = {
     });
     if (picked === null) return [];
     return Array.isArray(picked) ? picked : [picked];
+  },
+  async pickFolder(title = "Choose a folder to send") {
+    const picked = await open({
+      directory: true,
+      multiple: false,
+      title,
+    });
+    return typeof picked === "string" ? picked : null;
   },
   async subscribe(handler) {
     return listen<EngineEvent>("flit://event", (event) => handler(event.payload));

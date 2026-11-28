@@ -10,7 +10,7 @@ const SOURCE: Record<Peer["source"], string> = {
 };
 
 /** One reachable device as a row in a list rather than a card: the whole row
- * is the target, and a double-click still sends straight to it.
+ * is the checkbox, and nothing about it starts a transfer.
  *
  * The name is the device's own label, so it is recognition, not proof; the
  * fingerprint behind it is what the shell pins on the first send. */
@@ -18,12 +18,10 @@ export function DeviceRow({
   peer,
   selected,
   onSelect,
-  onSend,
 }: {
   peer: Peer;
   selected: boolean;
   onSelect: () => void;
-  onSend: () => void;
 }) {
   return (
     <button
@@ -33,13 +31,8 @@ export function DeviceRow({
       aria-label={`${peer.alias}, ${deviceKind(peer.deviceType)} at ${peer.addr}. ${
         selected ? "Chosen." : "Choose as a destination."
       }`}
-      title={
-        selected
-          ? "Chosen. Double-click sends to this device alone."
-          : "Choose as a destination. Double-click sends now."
-      }
+      title={selected ? "Chosen. Click to remove." : "Choose as a destination."}
       onClick={onSelect}
-      onDoubleClick={onSend}
     >
       <Monogram name={peer.alias} />
       <span className="device-body">

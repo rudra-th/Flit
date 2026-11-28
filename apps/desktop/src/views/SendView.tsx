@@ -43,6 +43,8 @@ export function SendView({
   onOpenAddress,
   onClearAddress,
   onAdd,
+  onAddFolder,
+  onAddText,
   onPaste,
   onShare,
   onStopShare,
@@ -67,12 +69,14 @@ export function SendView({
   onOpenAddress: () => void;
   onClearAddress: () => void;
   onAdd: () => void;
+  onAddFolder: () => void;
+  onAddText: (text: string) => void;
   onPaste: () => void;
   onShare: () => void;
   onStopShare: () => void;
   onRemove: (entry: TrayEntry) => void;
   onClear: () => void;
-  onSend: (deviceIds?: string[]) => void;
+  onSend: () => void;
   onCancel: (id: number) => void;
   onResend: (entry: HistoryEntry) => void;
   onOpenHistory: () => void;
@@ -246,7 +250,6 @@ export function SendView({
                 peer={peer}
                 selected={selected.includes(peer.deviceId)}
                 onSelect={() => onSelect(peer.deviceId)}
-                onSend={() => onSend([peer.deviceId])}
               />
             ))}
           </div>
@@ -259,6 +262,8 @@ export function SendView({
           target={target}
           canSend={manual !== null || chosen.length > 0}
           onAdd={onAdd}
+          onAddFolder={onAddFolder}
+          onAddText={onAddText}
           onRemove={onRemove}
           onClear={onClear}
           onSend={() => onSend()}

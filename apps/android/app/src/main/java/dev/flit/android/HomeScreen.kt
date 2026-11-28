@@ -1,6 +1,5 @@
 ﻿package dev.flit.android
 
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.StatFs
@@ -8,19 +7,14 @@ import android.text.format.Formatter
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -38,7 +32,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -84,7 +77,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.flit.android.ffi.DeviceInfo
 import dev.flit.android.ffi.OfferEvent
 import dev.flit.android.ffi.PeerInfo
 import dev.flit.android.ffi.ReceivedFile
@@ -116,12 +108,15 @@ fun HomeScreen(
     onRefresh: () -> Unit,
     onRename: (String) -> Unit,
     onNoticeShown: () -> Unit,
-    onChoose: (String) -> Unit,
-    onSend: (List<Uri>) -> Unit,
-    onSendText: (String) -> Unit,
+    onToggle: (String) -> Unit,
+    onAddPayload: (List<Uri>) -> Unit,
+    onAddText: (String) -> Unit,
+    onRemovePayload: (Long) -> Unit,
+    onClearPayload: () -> Unit,
+    onSend: () -> Unit,
     onShare: (List<Uri>) -> Unit,
     onStopShare: () -> Unit,
-    onCancelSend: () -> Unit,
+    onCancelSend: (ULong) -> Unit,
     onDismissTransfer: () -> Unit,
     onUseAddress: (String, String) -> Unit,
     onClearTarget: () -> Unit,
@@ -154,7 +149,7 @@ fun HomeScreen(
         val forBrowser = sharingPicked
         sharingPicked = false
         if (uris.isNotEmpty()) {
-            if (forBrowser) onShare(uris) else onSend(uris)
+            if (forBrowser) onShare(uris) else onAddPayload(uris)
         }
     }
 
@@ -206,7 +201,7 @@ fun HomeScreen(
                     )
                     FlitTab.Send -> SendTab(
                         state = state,
-                        onChoose = onChoose,
+                        onToggle = onToggle,
                         onPick = { picker.launch(arrayOf("*/*")) },
                         onShare = {
                             sharingPicked = true
@@ -218,6 +213,9 @@ fun HomeScreen(
                         onAddress = { addressing = true },
                         onText = { texting = true },
                         onClearTarget = onClearTarget,
+                        onSend = onSend,
+                        onRemovePayload = onRemovePayload,
+                        onClearPayload = onClearPayload,
                     )
                 }
             }
@@ -254,9 +252,9 @@ fun HomeScreen(
         if (texting) {
             MessageDialog(
                 onDismiss = { texting = false },
-                onSend = { message ->
+                onAdd = { message ->
                     texting = false
-                    onSendText(message)
+                    onAddText(message)
                 },
             )
         }
@@ -594,47 +592,55 @@ private fun Avatar(alias: String?) {
 // ------------------------------------------------------------------- Send --
 
 /**
- * Devices are the content: a list of names, each row one tap away from the
- * file picker. A chosen device is an ink band — the only dark surface on the
- * paper, so the eye lands on it first and the check confirms it.
+ * Devices are the content: a list of names, each row a checkbox and nothing
+ * else. Ticking one is half of a decision, so a tap never opens a picker and
+ * can never be a dead end.
  *
+ * The tray under the list is always drawn. A device can be ticked first and
+ * given a payload afterwards, or a payload staged and sent to several devices.
  * A computer that has nothing installed is still a destination: "Share with a
  * browser" opens the same picker and then holds the address that computer
- * needs. The panel is the whole instruction, so there is nothing to remember.
+ * needs.
  */
 @Composable
 private fun SendTab(
     state: HomeState,
-    onChoose: (String) -> Unit,
+    onToggle: (String) -> Unit,
     onPick: () -> Unit,
     onShare: () -> Unit,
     onStopShare: () -> Unit,
-    onCancelSend: () -> Unit,
+    onCancelSend: (ULong) -> Unit,
     onDismissTransfer: () -> Unit,
     onAddress: () -> Unit,
     onText: () -> Unit,
     onClearTarget: () -> Unit,
+    onSend: () -> Unit,
+    onRemovePayload: (Long) -> Unit,
+    onClearPayload: () -> Unit,
 ) {
-    val colors = FlitPalette.colors
-
-    val chosen = state.peers.firstOrNull { it.deviceId == state.selected }
-    val target = chosen?.alias ?: state.manual?.addr
-    // The slab is for choosing files. While a send is in flight, or a share is
-    // open, that panel replaces it: only one thing asks for attention at a time.
-    val slabVisible = target != null && state.transfer == null && state.share == null
+    val lanes = state.transfers
 
     Column(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp),
         ) {
-            val transfer = state.transfer
-            if (transfer != null) {
-                item(key = "transfer") {
-                    TransferPanel(
-                        transfer = transfer,
-                        onCancel = onCancelSend,
-                        onDismiss = onDismissTransfer,
+            // One send is one session per device, so several lanes can run at
+            // once. The oldest come first, and the tail is only a count.
+            items(lanes.take(LANES_SHOWN), key = { "lane-${it.id}" }) { lane ->
+                TransferPanel(
+                    transfer = lane,
+                    onCancel = { onCancelSend(lane.id) },
+                    onDismiss = onDismissTransfer,
+                )
+            }
+            if (lanes.size > LANES_SHOWN) {
+                item(key = "more-lanes") {
+                    Text(
+                        text = "+ ${lanes.size - LANES_SHOWN} more",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FlitPalette.colors.ink3,
+                        modifier = Modifier.padding(start = 4.dp, top = 2.dp),
                     )
                 }
             }
@@ -677,11 +683,8 @@ private fun SendTab(
                     items(state.peers, key = { it.deviceId }) { peer ->
                         PeerRow(
                             peer = peer,
-                            selected = peer.deviceId == state.selected,
-                            onClick = {
-                                onChoose(peer.deviceId)
-                                onPick()
-                            },
+                            selected = peer.deviceId in state.selected,
+                            onToggle = { onToggle(peer.deviceId) },
                         )
                     }
                 }
@@ -712,22 +715,23 @@ private fun SendTab(
             }
         }
 
-        AnimatedVisibility(
-            visible = slabVisible,
-            enter = slideInVertically { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut(),
-        ) {
-            SendSlab(
-                target = target.orEmpty(),
-                typed = chosen == null,
-                enabled = state.device != null,
-                onPick = onPick,
-                onText = onText,
-                onClear = onClearTarget,
-            )
-        }
+        SendSlab(
+            payload = state.payload,
+            deviceCount = state.peers.count { it.deviceId in state.selected },
+            typed = state.manual?.addr,
+            enabled = state.device != null,
+            onPick = onPick,
+            onText = onText,
+            onRemove = onRemovePayload,
+            onClear = onClearPayload,
+            onClearTarget = onClearTarget,
+            onSend = onSend,
+        )
     }
 }
+
+/** How many sends the screen draws before it stops naming them. */
+private const val LANES_SHOWN = 3
 
 /** A section's name, quiet: Small type, its count at the right. */
 @Composable
@@ -757,7 +761,7 @@ private fun SectionHeading(title: String, trailing: String?) {
 }
 
 @Composable
-private fun PeerRow(peer: PeerInfo, selected: Boolean, onClick: () -> Unit) {
+private fun PeerRow(peer: PeerInfo, selected: Boolean, onToggle: () -> Unit) {
     val colors = FlitPalette.colors
     val ink = MaterialTheme.colorScheme.onBackground
     val band by animateColorAsState(
@@ -780,7 +784,14 @@ private fun PeerRow(peer: PeerInfo, selected: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = 4.dp)
-            .clickable(onClickLabel = "Send files to ${peer.alias}", onClick = onClick),
+            .clickable(
+                onClickLabel = if (selected) {
+                    "Remove ${peer.alias}"
+                } else {
+                    "Choose ${peer.alias}"
+                },
+                onClick = onToggle,
+            ),
         color = band,
         shape = RoundedCornerShape(18.dp),
     ) {
@@ -820,44 +831,52 @@ private fun PeerRow(peer: PeerInfo, selected: Boolean, onClick: () -> Unit) {
                 }
             }
 
-            AnimatedVisibility(
-                visible = selected,
-                enter = scaleIn(tween(160)) + fadeIn(tween(160)),
-                exit = fadeOut(tween(120)),
-            ) {
-                Box(modifier = Modifier.padding(start = 10.dp)) {
-                    CheckBadge()
-                }
-            }
+            SelectionBadge(selected = selected)
         }
     }
 }
 
-/** A tick drawn rather than bundled: one icon is not worth an icon artifact. */
+/** The checkbox the row is: a tick on the ink band, a ring on paper. */
 @Composable
-private fun CheckBadge() {
+private fun SelectionBadge(selected: Boolean) {
+    val colors = FlitPalette.colors
+    val ring by animateColorAsState(
+        targetValue = if (selected) Color.Transparent else colors.ink3.copy(alpha = 0.55f),
+        animationSpec = tween(160),
+        label = "peer-ring",
+    )
+    val fill by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+        animationSpec = tween(160),
+        label = "peer-fill",
+    )
+
     Box(
         modifier = Modifier
+            .padding(start = 10.dp)
             .size(26.dp)
-            .background(MaterialTheme.colorScheme.primary, CircleShape),
+            .background(fill, CircleShape)
+            .border(1.6.dp, ring, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(13.dp)) {
-            val stroke = 1.9.dp.toPx()
-            drawLine(
-                color = Color.White,
-                start = Offset(size.width * 0.08f, size.height * 0.55f),
-                end = Offset(size.width * 0.38f, size.height * 0.84f),
-                strokeWidth = stroke,
-                cap = StrokeCap.Round,
-            )
-            drawLine(
-                color = Color.White,
-                start = Offset(size.width * 0.38f, size.height * 0.84f),
-                end = Offset(size.width * 0.94f, size.height * 0.2f),
-                strokeWidth = stroke,
-                cap = StrokeCap.Round,
-            )
+        if (selected) {
+            Canvas(Modifier.size(13.dp)) {
+                val stroke = 1.9.dp.toPx()
+                drawLine(
+                    color = Color.White,
+                    start = Offset(size.width * 0.08f, size.height * 0.55f),
+                    end = Offset(size.width * 0.38f, size.height * 0.84f),
+                    strokeWidth = stroke,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = Color.White,
+                    start = Offset(size.width * 0.38f, size.height * 0.84f),
+                    end = Offset(size.width * 0.94f, size.height * 0.2f),
+                    strokeWidth = stroke,
+                    cap = StrokeCap.Round,
+                )
+            }
         }
     }
 }
@@ -1198,20 +1217,54 @@ private fun DayDivider(label: String) {
 }
 
 /**
- * The ink slab that appears once a destination is chosen: it names the target
- * in the display face and offers the one action there is.
+ * The tray: always on screen, because either half of a send may come first.
+ *
+ * Empty, it says nothing is chosen and offers the ways in. Full, it lists what
+ * is going and names how many devices are ticked. Its send button is the only
+ * filled accent control on the screen, and it is disabled until both halves of
+ * the decision exist.
  */
 @Composable
 private fun SendSlab(
-    target: String,
-    typed: Boolean,
+    payload: List<PayloadItem>,
+    deviceCount: Int,
+    typed: String?,
     enabled: Boolean,
     onPick: () -> Unit,
     onText: () -> Unit,
+    onRemove: (Long) -> Unit,
     onClear: () -> Unit,
+    onClearTarget: () -> Unit,
+    onSend: () -> Unit,
 ) {
     val colors = FlitPalette.colors
     val slab = MaterialTheme.colorScheme.onBackground
+    val paper = colors.paper
+    val muted = paper.copy(alpha = 0.58f)
+
+    val destination = when {
+        typed != null -> "To $typed"
+        deviceCount == 1 -> "To 1 device"
+        deviceCount > 1 -> "To $deviceCount devices"
+        else -> "No device chosen"
+    }
+    val count = when (payload.size) {
+        0 -> "nothing yet"
+        1 -> "1 item"
+        else -> "${payload.size} items"
+    }
+    val canSend = enabled && payload.isNotEmpty() && (typed != null || deviceCount > 0)
+    val reason = when {
+        !enabled -> null
+        payload.isEmpty() -> "Choose something to send."
+        typed == null && deviceCount == 0 -> "Choose a device first."
+        else -> null
+    }
+    val sendLabel = if (typed == null && deviceCount > 1) {
+        "Send to $deviceCount devices"
+    } else {
+        "Send"
+    }
 
     Surface(
         modifier = Modifier
@@ -1223,64 +1276,176 @@ private fun SendSlab(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 22.dp, end = 8.dp, top = 14.dp, bottom = 10.dp),
+                .padding(start = 22.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "To send",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = muted,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = count,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = muted.copy(alpha = 0.75f),
+                        )
+                    }
                     Text(
-                        text = if (typed) "To address" else "Sending to",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.paper.copy(alpha = 0.55f),
-                    )
-                    Text(
-                        text = target,
+                        text = destination,
                         style = MaterialTheme.typography.titleLarge,
-                        color = colors.paper,
+                        color = paper,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconTap(label = "Choose another device", onClick = onClear) {
-                    CloseGlyph(tint = colors.paper.copy(alpha = 0.6f))
+                if (typed != null) {
+                    IconTap(label = "Clear the address", onClick = onClearTarget) {
+                        CloseGlyph(tint = paper.copy(alpha = 0.6f))
+                    }
+                }
+                if (payload.isNotEmpty()) {
+                    TextButton(onClick = onClear) {
+                        Text(
+                            text = "Clear",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = paper.copy(alpha = 0.72f),
+                        )
+                    }
                 }
             }
 
-            // Two kinds of payload, one destination. Text is the one that needs
-            // no file to exist first, so it sits beside the picker instead of
-            // behind a menu.
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(
-                    onClick = onText,
-                    enabled = enabled,
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = colors.paper,
-                        disabledContentColor = colors.paper.copy(alpha = 0.4f),
-                    ),
-                ) {
-                    Text("Message", style = MaterialTheme.typography.labelMedium)
+            if (payload.isEmpty()) {
+                Text(
+                    text = "Nothing chosen yet. Pick files or write a message, then " +
+                        "tick a device above.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = muted,
+                    modifier = Modifier.padding(top = 8.dp, end = 8.dp),
+                )
+            } else {
+                Spacer(Modifier.height(6.dp))
+                payload.take(PAYLOAD_ROWS).forEach { item ->
+                    PayloadRow(item = item, onRemove = { onRemove(item.id) })
                 }
-                Spacer(Modifier.width(6.dp))
-                Button(
-                    onClick = onPick,
-                    enabled = enabled,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                ) {
-                    Text("Files", style = MaterialTheme.typography.labelMedium)
+                if (payload.size > PAYLOAD_ROWS) {
+                    Text(
+                        text = "+ ${payload.size - PAYLOAD_ROWS} more",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = muted,
+                        modifier = Modifier.padding(start = 2.dp, top = 2.dp),
+                    )
                 }
             }
+
+            Spacer(Modifier.height(10.dp))
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SlabAction(label = "Files", onClick = onPick, tint = paper)
+                SlabAction(label = "Folder", onClick = {}, tint = paper, enabled = false)
+                SlabAction(label = "Message", onClick = onText, tint = paper)
+                Spacer(Modifier.weight(1f))
+                if (reason != null) {
+                    Text(
+                        text = reason,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = muted.copy(alpha = 0.85f),
+                    )
+                }
+            }
+
+            // The tree picker and its copy land in the next part of this batch;
+            // the button is here so the row does not move when it does.
+            Text(
+                text = "Folder sending arrives in the next build.",
+                style = MaterialTheme.typography.labelSmall,
+                color = muted.copy(alpha = 0.6f),
+                modifier = Modifier.padding(start = 8.dp, top = 2.dp),
+            )
+
+            Spacer(Modifier.height(10.dp))
+
+            Button(
+                onClick = onSend,
+                enabled = canSend,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+                contentPadding = PaddingValues(vertical = 13.dp),
+            ) {
+                Text(sendLabel, style = MaterialTheme.typography.labelMedium)
+            }
         }
+    }
+}
+
+/** How many payload rows the slab names before it counts the rest. */
+private const val PAYLOAD_ROWS = 3
+
+/** One thing in the tray: its name, its size, and a way out. */
+@Composable
+private fun PayloadRow(item: PayloadItem, onRemove: () -> Unit) {
+    val colors = FlitPalette.colors
+    val context = LocalContext.current
+    val paper = colors.paper
+    val muted = paper.copy(alpha = 0.6f)
+    val known = item.bytes
+    val sizeText = when {
+        item.text != null -> "message"
+        known != null -> Formatter.formatShortFileSize(context, known)
+        else -> "size unknown"
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 40.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.name,
+                style = MaterialTheme.typography.bodyMedium,
+                color = paper,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = sizeText,
+                style = MaterialTheme.typography.bodySmall,
+                color = muted,
+                maxLines = 1,
+            )
+        }
+        IconTap(label = "Remove ${item.name}", onClick = onRemove) {
+            CloseGlyph(tint = muted)
+        }
+    }
+}
+
+/** A quiet action on the ink slab: text only, no fill. */
+@Composable
+private fun SlabAction(
+    label: String,
+    onClick: () -> Unit,
+    tint: Color,
+    enabled: Boolean = true,
+) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        colors = ButtonDefaults.textButtonColors(
+            contentColor = tint,
+            disabledContentColor = tint.copy(alpha = 0.32f),
+        ),
+    ) {
+        Text(label, style = MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -1731,7 +1896,7 @@ private fun FileActionsDialog(
 @Composable
 private fun MessageDialog(
     onDismiss: () -> Unit,
-    onSend: (String) -> Unit,
+    onAdd: (String) -> Unit,
 ) {
     var draft by remember { mutableStateOf("") }
 
@@ -1739,7 +1904,7 @@ private fun MessageDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(24.dp),
         containerColor = FlitPalette.colors.card,
-        title = { Text("Send a message") },
+        title = { Text("Write a message") },
         text = {
             Column {
                 Text(
@@ -1762,9 +1927,9 @@ private fun MessageDialog(
         confirmButton = {
             TextButton(
                 enabled = draft.isNotBlank(),
-                onClick = { onSend(draft) },
+                onClick = { onAdd(draft) },
             ) {
-                Text("Send")
+                Text("Add")
             }
         },
         dismissButton = {

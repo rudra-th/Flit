@@ -737,23 +737,24 @@ button {
   padding: 14px 18px 0;
 }
 
+/* A drop target, not a button: dropping works anywhere in the window, and the
+   three ways in are explicit instead of hidden behind one of them. */
 .tray-empty {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 14px;
-  width: 100%;
-  padding: 22px 18px;
+  padding: 18px;
   border: 1px dashed var(--line-strong);
   border-radius: 13px;
   background: var(--surface-2);
   color: var(--ink-2);
   font-size: 13.5px;
-  text-align: left;
 }
 
-.tray-empty:hover {
-  border-color: var(--accent-line);
-  background: var(--accent-soft);
+.tray-empty-lead {
+  display: flex;
+  align-items: center;
+  gap: 14px;
 }
 
 .tray-empty .drop-mark {
@@ -767,8 +768,58 @@ button {
   color: var(--accent);
 }
 
-.tray-empty .spacer {
-  flex: 1;
+.tray-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-left: 54px;
+}
+
+.tray-actions .btn {
+  height: 32px;
+  padding: 0 11px;
+  font-size: 13px;
+}
+
+/* The composer takes the place of the empty state, or sits above a staged
+   payload so a folder and a note can be chosen in either order. */
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 14px;
+}
+
+.composer-text {
+  width: 100%;
+  min-height: 76px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: var(--text-body);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.composer-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.composer-note {
+  margin-right: auto;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+.composer-foot .btn {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
 }
 
 .tray-list {
@@ -842,6 +893,7 @@ button {
 
 .tray-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   margin-top: 14px;
@@ -863,7 +915,21 @@ button {
   color: var(--ink);
 }
 
-.tray-foot .btn {
+/* Adding a second payload never needs a clear first, so the ways in stay on
+   the footer once there is anything to send. */
+.tray-foot-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.tray-foot-actions .btn {
+  height: 32px;
+  padding: 0 9px;
+  font-size: 12.5px;
+}
+
+.tray-foot > .btn {
   margin-left: auto;
   height: 38px;
   padding: 0 18px;
@@ -871,10 +937,19 @@ button {
   min-width: 0;
 }
 
-.tray-foot .btn .label {
+.tray-foot > .btn .label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* At the narrowest window the ways in take the first line; a full-width
+   primary keeps the action from reading as a stray. */
+@media (max-width: 700px) {
+  .tray-foot > .btn {
+    width: 100%;
+    margin-left: 0;
+  }
 }
 
 /* ------------------------------------------------------------------ lane -- */

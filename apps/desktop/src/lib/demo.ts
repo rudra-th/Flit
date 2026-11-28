@@ -536,6 +536,10 @@ export function createDemo(): FlitBridge {
       ];
     },
 
+    async pickFolder() {
+      return "C:/Users/rhea/Pictures/Q3 handover";
+    },
+
     async openShare(paths) {
       if (paths.length === 0) throw new Error("Choose at least one file.");
       opened = { files: paths.length, deadline: Date.now() + SHARE_LIFETIME };

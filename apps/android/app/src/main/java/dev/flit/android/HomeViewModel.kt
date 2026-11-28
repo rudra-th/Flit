@@ -17,6 +17,7 @@ import dev.flit.android.ffi.ShareInfo
 import dev.flit.android.ffi.TransferEvent
 import dev.flit.android.ffi.TransferListener
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -33,12 +34,14 @@ import org.json.JSONObject
 data class HomeState(
     val device: DeviceInfo? = null,
     val peers: List<PeerInfo> = emptyList(),
-    /** Device id chosen as the destination, if any. */
-    val selected: String? = null,
+    /** Device ids ticked as destinations. A send goes to every one of them. */
+    val selected: List<String> = emptyList(),
     /** A typed address chosen as the destination instead of a peer. */
     val manual: ManualTarget? = null,
-    /** The send the row above the list is about, if one is recent. */
-    val transfer: TransferUi? = null,
+    /** What is waiting to be sent. Either half of a send may come first. */
+    val payload: List<PayloadItem> = emptyList(),
+    /** The sends this session has started, oldest first. */
+    val transfers: List<TransferUi> = emptyList(),
     /** What has landed in the receive folder. */
     val received: List<ReceivedFile> = emptyList(),
     /** A row removed for undo; the disk delete waits until the snackbar goes. */
@@ -69,6 +72,25 @@ data class HomeState(
 data class ManualTarget(
     val addr: String,
     val fingerprint: String,
+)
+
+/**
+ * One thing waiting to be sent.
+ *
+ * Files are held as the `content://` URI they were picked from; nothing is
+ * copied until a send actually starts. A typed message has no URI: its text is
+ * the payload, and the receiver saves it as `name`.
+ */
+data class PayloadItem(
+    /** Stable across recompositions, so a row's remove button knows its row. */
+    val id: Long,
+    val uri: Uri,
+    val name: String,
+    /** Null when the provider will not say how big the file is. */
+    val bytes: Long?,
+    val isDir: Boolean = false,
+    /** Set when this row is typed rather than picked. */
+    val text: String? = null,
 )
 
 /** One send, flattened for the row that draws it. */
@@ -119,6 +141,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     /** Runs out the undo window; cancelled by undo, commits the disk delete. */
     private var deleteJob: Job? = null
     private var starting = false
+    /** Hands out payload row ids; a row is removed by id, never by index. */
+    private val payloadIds = AtomicLong()
     private lateinit var publicImporter: PublicImporter
 
     init {
@@ -243,7 +267,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
                 _state.update { current ->
                     current.copy(
-                        transfer = merge(current.transfer, event),
+                        transfers = merge(current.transfers, event),
                         received = landed ?: current.received,
                     )
                 }
@@ -286,18 +310,23 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         })
     }
 
-    /** Turn one event into the row's next value. */
-    private fun merge(current: TransferUi?, event: TransferEvent): TransferUi {
-        val base = current?.takeIf { it.id == event.id } ?: TransferUi(
-            id = event.id,
-            label = event.label,
-            sent = 0,
-            total = 0,
-            filesDone = 0,
-            files = 0,
-        )
+    /** Turn one event into the next value of the lane it belongs to. */
+    private fun merge(current: List<TransferUi>, event: TransferEvent): List<TransferUi> {
+        val index = current.indexOfFirst { it.id == event.id }
+        val base = if (index >= 0) {
+            current[index]
+        } else {
+            TransferUi(
+                id = event.id,
+                label = event.label,
+                sent = 0,
+                total = 0,
+                filesDone = 0,
+                files = 0,
+            )
+        }
 
-        return when (event.kind) {
+        val next = when (event.kind) {
             "started" -> base.copy(
                 label = event.label.ifEmpty { base.label },
                 total = event.bytes.toLong(),
@@ -321,117 +350,238 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             "cancelled" -> base.copy(cancelled = true)
             else -> base
         }
-    }
 
-    /**
-     * Choose a destination. Tapping a device always selects it: the tap already
-     * opens the picker, so toggling would leave a device chosen with no next
-     * step. [clearTarget] is the way to choose nothing.
-     */
-    fun choose(deviceId: String) {
-        _state.update {
-            it.copy(selected = deviceId, manual = null)
+        return if (index >= 0) {
+            current.toMutableList().also { it[index] = next }
+        } else {
+            current + next
         }
     }
 
-    /** Use a typed address instead of a discovered device. */
+    /**
+     * Tick or untick a device. Ticking never opens a picker: the payload is
+     * chosen in the tray, so a tap here is one half of a decision and not a
+     * dead end when the picker is cancelled.
+     */
+    fun toggle(deviceId: String) {
+        _state.update { current ->
+            current.copy(
+                selected = if (deviceId in current.selected) {
+                    current.selected - deviceId
+                } else {
+                    current.selected + deviceId
+                },
+                manual = null,
+            )
+        }
+    }
+
+    /** Use a typed address instead of discovered devices. */
     fun useAddress(addr: String, fingerprint: String) {
         _state.update {
-            it.copy(selected = null, manual = ManualTarget(addr, fingerprint))
+            it.copy(selected = emptyList(), manual = ManualTarget(addr, fingerprint))
         }
     }
 
     /** Forget the destination, whichever kind it was. */
     fun clearTarget() {
-        _state.update { it.copy(selected = null, manual = null) }
+        _state.update { it.copy(selected = emptyList(), manual = null) }
     }
 
     /**
-     * Send the files behind `uris` to the chosen destination.
+     * Stage picked documents as the payload.
      *
-     * A picked file is a `content://` URI the engine cannot open, so each one
-     * is copied into the cache first. That costs a copy, which is honest and
-     * simple; streaming straight from the descriptor needs a send path that
-     * takes file descriptors, and that is not this week.
+     * Only the name and size are read here; the bytes are copied when a send
+     * starts, so backing out of the tray leaves nothing behind.
      */
-    fun send(uris: List<Uri>) {
+    fun addPayload(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val resolver = getApplication<Application>().contentResolver
+
+        viewModelScope.launch {
+            val items = withContext(Dispatchers.IO) {
+                uris.mapNotNull { uri ->
+                    runCatching {
+                        var name = "file"
+                        var bytes: Long? = null
+                        resolver.query(
+                            uri,
+                            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                            null,
+                            null,
+                            null,
+                        )?.use { cursor ->
+                            if (cursor.moveToFirst()) {
+                                val nameAt = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                                if (nameAt >= 0 && !cursor.isNull(nameAt)) {
+                                    name = cursor.getString(nameAt) ?: name
+                                }
+                                val sizeAt = cursor.getColumnIndex(OpenableColumns.SIZE)
+                                if (sizeAt >= 0 && !cursor.isNull(sizeAt)) {
+                                    bytes = cursor.getLong(sizeAt)
+                                }
+                            }
+                        }
+                        PayloadItem(payloadIds.incrementAndGet(), uri, name, bytes)
+                    }.getOrNull()
+                }
+            }
+
+            _state.update { current ->
+                val known = current.payload.map { it.uri }.toSet()
+                current.copy(payload = current.payload + items.filter { it.uri !in known })
+            }
+        }
+    }
+
+    /**
+     * Stage a typed message. The tray holds one: a second replaces the first,
+     * because two would both arrive as message.txt and one would be renamed for
+     * no reason a person could explain.
+     */
+    fun addText(text: String, name: String = "message.txt") {
+        if (text.isBlank()) return
+        val bytes = text.toByteArray(Charsets.UTF_8).size.toLong()
+        val item = PayloadItem(
+            id = payloadIds.incrementAndGet(),
+            uri = Uri.EMPTY,
+            name = name,
+            bytes = bytes,
+            text = text,
+        )
+        _state.update { current ->
+            current.copy(payload = current.payload.filterNot { it.text != null } + item)
+        }
+    }
+
+    fun removePayload(id: Long) {
+        _state.update { current ->
+            current.copy(payload = current.payload.filterNot { it.id == id })
+        }
+    }
+
+    fun clearPayload() {
+        _state.update { it.copy(payload = emptyList()) }
+    }
+
+    /**
+     * Send everything in the tray to every ticked device.
+     *
+     * Each destination is its own session and its own [runCatching], so one
+     * device that packed up does not take the others down with it. File bytes
+     * are copied into the cache once, before the fan-out; text travels in the
+     * manifest and needs no copy.
+     */
+    fun send() {
         val open = engine ?: return
-        val target = _state.value.selected
-        val manual = _state.value.manual
-        if (target == null && manual == null) {
+        val current = _state.value
+        val payload = current.payload
+        if (payload.isEmpty()) {
+            _state.update { it.copy(notice = "Choose something to send.") }
+            return
+        }
+        val manual = current.manual
+        val targets = current.selected.filter { id ->
+            current.peers.any { it.deviceId == id }
+        }
+        if (manual == null && targets.isEmpty()) {
             _state.update { it.copy(notice = "Choose a device first.") }
             return
         }
 
+        // A new send starts a clean set of lanes; finished ones have been read.
+        _state.update { it.copy(transfers = it.transfers.filterNot { lane -> lane.done }) }
+
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
+            val prepared = withContext(Dispatchers.IO) {
                 runCatching {
-                    val paths = copyOutbox(uris)
-                    if (paths.isEmpty()) error("No file could be read.")
-                    when {
-                        target != null -> open.sendFiles(target, paths)
-                        manual != null -> open.sendFilesTo(manual.addr, manual.fingerprint, paths)
-                        else -> error("Choose a device first.")
-                    }
+                    val paths = copyOutbox(
+                        payload.filter { it.text == null }.map { it.uri },
+                    )
+                    paths to payload.firstOrNull { it.text != null }
                 }
             }
+            val preparedValue = prepared.getOrNull()
+            if (preparedValue == null) {
+                _state.update { it.copy(notice = describe(prepared.exceptionOrNull()!!)) }
+                return@launch
+            }
+            val (paths, message) = preparedValue
+            if (paths.isEmpty() && message == null) {
+                _state.update { it.copy(notice = "No file could be read.") }
+                return@launch
+            }
 
-            result.onFailure { err ->
-                _state.update { it.copy(notice = describe(err)) }
+            val failures = withContext(Dispatchers.IO) {
+                val failed = mutableListOf<Pair<String, String>>()
+                suspend fun to(alias: String, run: suspend () -> Unit) {
+                    runCatching { run() }.onFailure { failed += alias to describe(it) }
+                }
+
+                for (id in targets) {
+                    val alias = current.peers.firstOrNull { it.deviceId == id }?.alias ?: id
+                    to(alias) {
+                        if (paths.isNotEmpty()) open.sendFiles(id, paths)
+                        if (message != null) {
+                            open.sendText(id, message.text.orEmpty(), message.name)
+                        }
+                    }
+                }
+                if (manual != null) {
+                    to(manual.addr) {
+                        if (paths.isNotEmpty()) {
+                            open.sendFilesTo(manual.addr, manual.fingerprint, paths)
+                        }
+                        if (message != null) {
+                            open.sendTextTo(
+                                manual.addr,
+                                manual.fingerprint,
+                                message.text.orEmpty(),
+                                message.name,
+                            )
+                        }
+                    }
+                }
+                failed
+            }
+
+            val total = targets.size + if (manual != null) 1 else 0
+            when {
+                failures.isEmpty() -> _state.update { it.copy(payload = emptyList()) }
+                failures.size == total -> _state.update {
+                    it.copy(
+                        notice = if (total == 1) {
+                            failures[0].second
+                        } else {
+                            "Nothing left the phone. ${failures[0].first}: ${failures[0].second}"
+                        },
+                    )
+                }
+                // The tray keeps its payload when a device refused: the ones
+                // that went already landed, and re-sending would leave copies.
+                else -> _state.update {
+                    it.copy(
+                        notice = "Sent to ${total - failures.size} of $total. " +
+                            "${failures[0].first}: ${failures[0].second}",
+                    )
+                }
             }
         }
     }
 
-    /**
-     * Send one piece of text to the chosen destination.
-     *
-     * The receiver saves it as an ordinary file named `name`. Text travels in
-     * the manifest, so there is nothing to stream and the row settles as soon
-     * as the other device accepts.
-     */
-    fun sendText(text: String, name: String = "message.txt") {
+    /** Stop one lane the screen is showing. */
+    fun cancelSend(id: ULong) {
         val open = engine ?: return
-        val target = _state.value.selected
-        val manual = _state.value.manual
-        if (target == null && manual == null) {
-            _state.update { it.copy(notice = "Choose a device first.") }
-            return
-        }
-        if (text.isBlank()) {
-            _state.update { it.copy(notice = "There is nothing to send.") }
-            return
-        }
-
-        viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    when {
-                        target != null -> open.sendText(target, text, name)
-                        manual != null ->
-                            open.sendTextTo(manual.addr, manual.fingerprint, text, name)
-                        else -> error("Choose a device first.")
-                    }
-                }
-            }
-
-            result.onFailure { err ->
-                _state.update { it.copy(notice = describe(err)) }
-            }
-        }
-    }
-
-    /** Stop the send the row is showing. */
-    fun cancelSend() {
-        val open = engine ?: return
-        val id = _state.value.transfer?.id ?: return
         viewModelScope.launch {
             withContext(Dispatchers.IO) { runCatching { open.cancel(id) } }
         }
     }
 
-    /** A finished row has been read; clear it. */
+    /** A finished lane has been read; clear every lane that is done. */
     fun dismissTransfer() {
-        _state.update { it.copy(transfer = null) }
+        _state.update { current ->
+            current.copy(transfers = current.transfers.filterNot { it.done })
+        }
     }
 
     /**

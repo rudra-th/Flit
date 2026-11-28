@@ -195,6 +195,29 @@ export default function App() {
     [say],
   );
 
+  const addFolder = useCallback(async () => {
+    const live = bridgeRef.current;
+    if (!live) return;
+    try {
+      const folder = await live.pickFolder();
+      if (folder !== null) await addPaths([folder]);
+    } catch (error) {
+      say(`Could not read that folder: ${describe(error)}`, "bad");
+    }
+  }, [addPaths, say]);
+
+  /** Stage a typed or pasted message. The tray holds one, because two would
+   * both arrive as message.txt and one would be renamed for no reason a person
+   * could explain; a second message replaces the first. */
+  const addText = useCallback((text: string, name = "message.txt") => {
+    if (text.trim().length === 0) return;
+    const size = new TextEncoder().encode(text).length;
+    setTray((current) => [
+      ...current.filter((entry) => entry.text === undefined),
+      { path: "", name, isDir: false, files: 1, bytes: size, text },
+    ]);
+  }, []);
+
   const addClipboard = useCallback(async () => {
     const live = bridgeRef.current;
     if (!live) return;
@@ -211,23 +234,8 @@ export default function App() {
       say("Your clipboard is empty.", "bad");
       return;
     }
-    if (trayRef.current.some((entry) => entry.text === text)) {
-      say("That text is already in the tray.");
-      return;
-    }
-    const size = new TextEncoder().encode(text).length;
-    setTray((current) => [
-      ...current,
-      {
-        path: "",
-        name: "clipboard.txt",
-        isDir: false,
-        files: 1,
-        bytes: size,
-        text,
-      },
-    ]);
-  }, [say]);
+    addText(text, "clipboard.txt");
+  }, [addText, say]);
 
   /**
    * Pick files and hold them at an address a browser can read.
@@ -598,119 +606,116 @@ export default function App() {
     );
   }, []);
 
-  const send = useCallback(
-    async (deviceIds?: string[]) => {
-      const live = bridgeRef.current;
-      if (!live) return;
-      // A named destination is an explicit choice (a double-clicked card), so
-      // it wins over a typed address that happens to still be on screen.
-      const typed = deviceIds === undefined ? manualRef.current : null;
-      const items = trayRef.current;
-      const targets =
-        typed === null
-          ? (deviceIds ?? selectedRef.current).filter(
-              (id) => peersRef.current[id] !== undefined,
-            )
-          : [];
-      if (typed === null && targets.length === 0) {
-        say("Choose a device first.", "bad");
-        return;
-      }
-      if (items.length === 0) {
-        say("Add files before sending.", "bad");
-        return;
-      }
+  const send = useCallback(async () => {
+    const live = bridgeRef.current;
+    if (!live) return;
+    // A typed address wins over ticked devices that happen to still be on
+    // screen: it was the more deliberate choice.
+    const typed = manualRef.current;
+    const items = trayRef.current;
+    const targets =
+      typed === null
+        ? selectedRef.current.filter(
+            (id) => peersRef.current[id] !== undefined,
+          )
+        : [];
+    if (typed === null && targets.length === 0) {
+      say("Choose a device first.", "bad");
+      return;
+    }
+    if (items.length === 0) {
+      say("Choose something to send.", "bad");
+      return;
+    }
 
-      // Files ride in one session per device. Text is its own item with no
-      // bytes to stream, so it gets its own lane instead of joining the pile.
-      const paths = items.flatMap((entry) =>
-        entry.text === undefined ? [entry.path] : [],
-      );
-      const texts = items.filter((entry) => entry.text !== undefined);
-      const extra = Math.max(0, paths.length - 1);
+    // Files ride in one session per device. Text is its own item with no
+    // bytes to stream, so it gets its own lane instead of joining the pile.
+    const paths = items.flatMap((entry) =>
+      entry.text === undefined ? [entry.path] : [],
+    );
+    const texts = items.filter((entry) => entry.text !== undefined);
+    const extra = Math.max(0, paths.length - 1);
 
-      // A multi-file send draws one lane, so the rest of the pile is attached
-      // to it for the counter to say what is still to come.
-      const noteExtra = (started: number) => {
-        if (extra === 0) return;
-        setTransfers((current) => {
-          const transfer = current[started];
-          if (!transfer) return current;
-          return { ...current, [started]: { ...transfer, extra } };
-        });
-      };
+    // A multi-file send draws one lane, so the rest of the pile is attached
+    // to it for the counter to say what is still to come.
+    const noteExtra = (started: number) => {
+      if (extra === 0) return;
+      setTransfers((current) => {
+        const transfer = current[started];
+        if (!transfer) return current;
+        return { ...current, [started]: { ...transfer, extra } };
+      });
+    };
 
-      // One independent session per destination. A device that packed up
-      // should not take the others down with it, and every session has its
-      // own lane.
-      const jobs =
-        typed === null
-          ? targets.map((id) => ({
-              label: peersRef.current[id]?.alias ?? id,
+    // One independent session per destination. A device that packed up
+    // should not take the others down with it, and every session has its
+    // own lane.
+    const jobs =
+      typed === null
+        ? targets.map((id) => ({
+            label: peersRef.current[id]?.alias ?? id,
+            run: async () => {
+              if (paths.length > 0) {
+                noteExtra(await live.sendToPeer(id, paths));
+              }
+              for (const entry of texts) {
+                await live.sendTextToPeer(id, entry.text ?? "", entry.name);
+              }
+            },
+          }))
+        : [
+            {
+              label: typed.addr,
               run: async () => {
                 if (paths.length > 0) {
-                  noteExtra(await live.sendToPeer(id, paths));
-                }
-                for (const entry of texts) {
-                  await live.sendTextToPeer(id, entry.text ?? "", entry.name);
-                }
-              },
-            }))
-          : [
-              {
-                label: typed.addr,
-                run: async () => {
-                  if (paths.length > 0) {
-                    noteExtra(
-                      await live.sendToAddress(
-                        typed.addr,
-                        typed.fingerprint,
-                        paths,
-                      ),
-                    );
-                  }
-                  for (const entry of texts) {
-                    await live.sendTextToAddress(
+                  noteExtra(
+                    await live.sendToAddress(
                       typed.addr,
                       typed.fingerprint,
-                      entry.text ?? "",
-                      entry.name,
-                    );
-                  }
-                },
+                      paths,
+                    ),
+                  );
+                }
+                for (const entry of texts) {
+                  await live.sendTextToAddress(
+                    typed.addr,
+                    typed.fingerprint,
+                    entry.text ?? "",
+                    entry.name,
+                  );
+                }
               },
-            ];
+            },
+          ];
 
-      const results = await Promise.allSettled(jobs.map((job) => job.run()));
-      const refused = results.flatMap((result, index) =>
-        result.status === "rejected"
-          ? [{ alias: jobs[index].label, error: describe(result.reason) }]
-          : [],
-      );
+    const results = await Promise.allSettled(jobs.map((job) => job.run()));
+    const refused = results.flatMap((result, index) =>
+      result.status === "rejected"
+        ? [{ alias: jobs[index].label, error: describe(result.reason) }]
+        : [],
+    );
 
-      if (refused.length === 0) {
-        setTray([]);
-        return;
-      }
+    if (refused.length === 0) {
+      setTray([]);
+      return;
+    }
 
-      // The tray keeps its files when a device refused: the ones that went
-      // already landed, and re-sending them would leave copies at the receiver.
-      if (refused.length === jobs.length) {
-        say(
-          jobs.length === 1
-            ? refused[0].error
-            : `Nothing left the machine. ${refused[0].alias}: ${refused[0].error}`,
-          "bad",
-        );
-        return;
-      }
+    // The tray keeps its files when a device refused: the ones that went
+    // already landed, and re-sending them would leave copies at the receiver.
+    if (refused.length === jobs.length) {
       say(
-        `Sent to ${jobs.length - refused.length} of ${jobs.length}. ${refused[0].alias}: ${refused[0].error}`,
+        jobs.length === 1
+          ? refused[0].error
+          : `Nothing left the machine. ${refused[0].alias}: ${refused[0].error}`,
         "bad",
       );
-    },
-    [say],
-  );
+      return;
+    }
+    say(
+      `Sent to ${jobs.length - refused.length} of ${jobs.length}. ${refused[0].alias}: ${refused[0].error}`,
+      "bad",
+    );
+  }, [say]);
 
   const resend = useCallback(
     async (entry: HistoryEntry) => {
@@ -896,6 +901,10 @@ export default function App() {
                 await addPaths(await live.pickFiles());
               })();
             }}
+            onAddFolder={() => {
+              void addFolder();
+            }}
+            onAddText={addText}
             onPaste={() => {
               void addClipboard();
             }}
@@ -913,8 +922,8 @@ export default function App() {
               )
             }
             onClear={() => setTray([])}
-            onSend={(deviceIds) => {
-              void send(deviceIds);
+            onSend={() => {
+              void send();
             }}
             onCancel={cancelSend}
             onResend={(entry) => {
