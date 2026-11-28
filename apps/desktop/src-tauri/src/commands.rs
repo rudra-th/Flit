@@ -19,8 +19,10 @@ use tauri::{AppHandle, State};
 use tokio::{net::TcpStream, time::timeout};
 
 use crate::{
+    config::Settings,
     dto::{
-        Check, Discovery, Doctor, HistoryEntry, NetInterface, Peer, ShareInfo, Status, TrayEntry,
+        Check, Discovery, Doctor, HistoryEntry, NetInterface, Peer, SetFolder, ShareInfo, Status,
+        TrayEntry,
     },
     state::Shell,
 };
@@ -95,6 +97,43 @@ pub async fn rename(app: AppHandle, name: String) -> Result<String, String> {
     });
 
     Ok(saved)
+}
+
+/// The settings this computer has stored.
+#[tauri::command]
+pub fn settings(shell: State<'_, Shell>) -> Settings {
+    shell.inner.settings()
+}
+
+/// Choose where received files land.
+///
+/// The engine's root is fixed when the receiver starts, so the folder is saved
+/// first and the shell restarts after a beat. Picking the folder already in use
+/// is a no-op: a restart that changes nothing is just an interruption.
+#[tauri::command]
+pub async fn set_receive_folder(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    path: String,
+) -> Result<SetFolder, String> {
+    if path.trim().is_empty() {
+        return Err("Choose a folder first.".to_string());
+    }
+    let chosen = shell.inner.save_receive_dir(PathBuf::from(path))?;
+    let current = shell.inner.engine.root().to_path_buf();
+    let restarting = !same_folder(&chosen, &current);
+    if restarting {
+        tauri::async_runtime::spawn(async move {
+            // Long enough for the window to say it is restarting, short enough
+            // that the next receive already lands in the new folder.
+            tokio::time::sleep(Duration::from_millis(900)).await;
+            app.restart();
+        });
+    }
+    Ok(SetFolder {
+        path: chosen.to_string_lossy().into_owned(),
+        restarting,
+    })
 }
 
 /// Devices visible right now.
@@ -615,6 +654,18 @@ fn interfaces() -> Vec<NetInterface> {
             .then_with(|| left.name.cmp(&right.name))
     });
     rows
+}
+
+/// Whether two folder spellings name the same place.
+///
+/// The dialog and the engine can disagree about a trailing slash, a drive's
+/// letter case or a short name; canonicalising both is what makes "picking the
+/// current folder" a no-op instead of a restart.
+fn same_folder(left: &Path, right: &Path) -> bool {
+    match (left.canonicalize(), right.canonicalize()) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => left == right,
+    }
 }
 
 /// Prove the receive folder can be written before promising it can.

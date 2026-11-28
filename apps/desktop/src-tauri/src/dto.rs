@@ -12,6 +12,18 @@ use flit_api::DeviceType;
 use flit_core::{DiscoveryState, ItemOutcome, PeerSource, PeerView};
 use serde::Serialize;
 
+/// One folder chosen for received files, and whether the shell has to restart
+/// to use it. The engine's root is fixed when it starts, so a changed folder is
+/// only in effect after the restart it schedules.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetFolder {
+    /// The folder that was stored.
+    pub path: String,
+    /// False when the chosen folder was already in use.
+    pub restarting: bool,
+}
+
 /// One device the engine can see.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

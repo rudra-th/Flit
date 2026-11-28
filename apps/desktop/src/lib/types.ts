@@ -29,6 +29,13 @@ export interface Status {
   discovery: DiscoveryState;
 }
 
+/** One folder chosen for received files. `restarting` is false when the folder
+ * was already in use, because the shell only restarts for a real change. */
+export interface SetFolder {
+  path: string;
+  restarting: boolean;
+}
+
 /** What this computer does when another device asks to send something.
  *
  * Off is the default, and trust is always a fingerprint: a name is a claim, a

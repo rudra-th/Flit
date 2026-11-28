@@ -153,6 +153,25 @@ export default function App() {
     [say],
   );
 
+  /** Save a new receive folder. The shell restarts to use it, so the toast is
+   * the last thing this window says about it. */
+  const chooseReceiveFolder = useCallback(async () => {
+    const live = bridgeRef.current;
+    if (!live) return;
+    try {
+      const folder = await live.pickFolder("Choose where received files land");
+      if (folder === null) return;
+      const saved = await live.setReceiveFolder(folder);
+      say(
+        saved.restarting
+          ? "Saved. Flit is restarting to use it."
+          : "That folder is already in use.",
+      );
+    } catch (error) {
+      say(describe(error), "bad");
+    }
+  }, [say]);
+
   useEffect(() => {
     const onHash = () => setView(viewFromHash());
     window.addEventListener("hashchange", onHash);
@@ -956,6 +975,9 @@ export default function App() {
             void bridgeRef.current?.openReceiveFolder().catch((error) => {
               say(describe(error), "bad");
             });
+          }}
+          onChangeFolder={() => {
+            void chooseReceiveFolder();
           }}
           onClose={() => setSheet(null)}
         />

@@ -12,6 +12,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod config;
 mod dto;
 mod events;
 mod state;
@@ -29,6 +30,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::status,
             commands::open_receive_folder,
+            commands::settings,
+            commands::set_receive_folder,
             commands::rename,
             commands::peers,
             commands::history,

@@ -225,6 +225,7 @@ export function IdentitySheet({
   onAutoAccept,
   onForget,
   onOpenFolder,
+  onChangeFolder,
   onClose,
 }: {
   status: Status | null;
@@ -236,6 +237,7 @@ export function IdentitySheet({
   onAutoAccept: (enabled: boolean) => void;
   onForget: (fingerprint: string) => void;
   onOpenFolder: () => void;
+  onChangeFolder: () => void;
   onClose: () => void;
 }) {
   const [pane, setPane] = useState<Pane>("identity");
@@ -292,6 +294,13 @@ export function IdentitySheet({
             </Row>
 
             <Row label="Receive folder" value={status?.root ?? null} mono>
+              <button
+                type="button"
+                className="btn btn-quiet"
+                onClick={onChangeFolder}
+              >
+                Change
+              </button>
               <button
                 type="button"
                 className="btn btn-quiet"

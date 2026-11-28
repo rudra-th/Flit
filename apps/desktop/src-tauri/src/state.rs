@@ -15,11 +15,11 @@ use std::{
 
 use flit_api::ItemKind;
 use flit_core::{Engine, EngineConfig, Event, OfferId, OfferOutcome, PeerView};
-use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::{
+    config::{Policy, Settings, save_policy, save_settings},
     dto::{HistoryEntry, Item, Offered},
     events::{CHANNEL, EngineEvent},
 };
@@ -45,21 +45,43 @@ impl Shell {
         let store = flit_crypto::IdentityFile::default_path().map_err(|err| err.to_string())?;
         let identity = store.load_or_create().map_err(|err| err.to_string())?;
         let history_path = store.path().with_file_name("history.json");
-        let policy_path = store.path().with_file_name("consent.json");
+        let settings_path = store.path().with_file_name("settings.json");
+        let policy_path = store.path().with_file_name("policy.json");
+        let old_policy_path = store.path().with_file_name("consent.json");
         let name = flit_crypto::NameFile::beside(&store)
             .load_or_create()
             .map_err(|err| err.to_string())?;
+
+        let settings = Settings::load(&settings_path);
+        let policy = Policy::load(&policy_path, &old_policy_path);
+
+        // Everything the listener needs is read here, once. A change that
+        // needs a new listener saves first and restarts after a beat; there is
+        // no half-applied state where the window says one port and the engine
+        // answers on another.
+        let defaults = EngineConfig::default();
+        let mut bind = defaults.bind;
+        bind.set_port(settings.control_port);
+        let root = settings.receive_dir.clone().unwrap_or(defaults.root);
+        let mut multicast = defaults.discovery;
+        if let Some(discovery) = multicast.as_mut() {
+            discovery.port = settings.discovery_port;
+        }
+        let discovery = if settings.discovery { multicast } else { None };
 
         // The same two rules the phone follows: nothing is accepted without an
         // answer unless the person turned that on, and "remember this device"
         // is the only other way past the question. Installed in the config so
         // it is in force before the receiver binds and can be asked.
-        let policy = Policy::load(&policy_path);
         let config = EngineConfig {
             alias: name,
+            device_type: settings.device_type,
+            bind,
+            root,
+            pin: None,
             auto_accept: policy.auto_accept,
-            trusted: policy.trusted.clone(),
-            ..EngineConfig::default()
+            trusted: policy.trusted(),
+            discovery,
         };
         let engine = tauri::async_runtime::block_on(Engine::start(Arc::new(identity), config))
             .map_err(|err| err.to_string())?;
@@ -69,6 +91,8 @@ impl Shell {
             data: Mutex::new(Data::load(history_path)),
             policy: Mutex::new(policy),
             policy_path,
+            settings: Mutex::new(settings),
+            settings_path,
             offers: Mutex::new(HashMap::new()),
         });
 
@@ -87,6 +111,10 @@ pub struct Inner {
     policy: Mutex<Policy>,
     /// Where the policy is written, beside the identity.
     policy_path: PathBuf,
+    /// What this computer prefers: listener, folder, type, switches.
+    settings: Mutex<Settings>,
+    /// Where the settings are written, beside the identity.
+    settings_path: PathBuf,
     /// Offers waiting for this window, by id.
     ///
     /// The engine owns the waiting; this is only what an answer needs once the
@@ -99,48 +127,11 @@ struct Pending {
     /// Proven key, when the sender presented one. Trust is remembered under it
     /// and never under a name.
     fingerprint: Option<String>,
+    /// The name the sender claimed, kept so a trusted row is recognisable
+    /// before the device announces again.
+    alias: String,
     /// The sender's ids for everything it offered.
     ids: Vec<String>,
-}
-
-/// What this computer does when another device asks to send something.
-///
-/// Two rules, the same ones the phone follows: a global switch, off by default,
-/// and a set of fingerprints the person chose to trust. A display name is never
-/// stored, because a name is a claim and a key is proof.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct Policy {
-    /// Accept every offer without asking.
-    auto_accept: bool,
-    /// Fingerprints accepted on their own.
-    trusted: Vec<String>,
-}
-
-impl Policy {
-    /// Read the policy, or start with everything asked about.
-    ///
-    /// A file that cannot be read is not a reason to start in a state nobody
-    /// chose: the safe default is the one that asks.
-    fn load(path: &PathBuf) -> Self {
-        match std::fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|err| {
-                log::warn!(
-                    "consent policy at {} could not be read: {err}",
-                    path.display()
-                );
-                Self::default()
-            }),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Self::default(),
-            Err(err) => {
-                log::warn!(
-                    "consent policy at {} could not be read: {err}",
-                    path.display()
-                );
-                Self::default()
-            }
-        }
-    }
 }
 
 impl Inner {
@@ -155,7 +146,12 @@ impl Inner {
     /// Whether offers are accepted without asking, and which keys are trusted.
     pub fn policy(&self) -> (bool, Vec<String>) {
         let policy = self.lock_policy();
-        (policy.auto_accept, policy.trusted.clone())
+        (policy.auto_accept, policy.trusted())
+    }
+
+    /// What this computer prefers, as the sheet reads it.
+    pub fn settings(&self) -> Settings {
+        self.lock_settings().clone()
     }
 
     /// Turn "accept without asking" on or off, and write it down.
@@ -167,46 +163,62 @@ impl Inner {
         let (auto, trusted) = {
             let mut policy = self.lock_policy();
             policy.auto_accept = enabled;
-            write_policy(&self.policy_path, &policy);
-            (policy.auto_accept, policy.trusted.clone())
+            save_policy(&self.policy_path, &policy);
+            (policy.auto_accept, policy.trusted())
         };
         self.engine.set_auto_accept(auto, trusted);
     }
 
     /// Remember a key the person chose to trust, and write it down.
-    pub fn trust(&self, fingerprint: String) {
-        let fingerprint = fingerprint.trim().to_ascii_lowercase();
-        if fingerprint.is_empty() {
+    pub fn trust(&self, fingerprint: &str, alias: &str) {
+        if fingerprint.trim().is_empty() {
             return;
         }
         let (auto, trusted) = {
             let mut policy = self.lock_policy();
-            if !policy.trusted.contains(&fingerprint) {
-                policy.trusted.push(fingerprint);
-                policy.trusted.sort();
-            }
-            write_policy(&self.policy_path, &policy);
-            (policy.auto_accept, policy.trusted.clone())
+            policy.trust(fingerprint, alias, "");
+            save_policy(&self.policy_path, &policy);
+            (policy.auto_accept, policy.trusted())
         };
         self.engine.set_auto_accept(auto, trusted);
     }
 
     /// Forget a key. Returns whether it was trusted to begin with.
+    ///
+    /// The record stays: a pin or a last address may still be worth keeping,
+    /// and forgetting trust is not the same as forgetting the device.
     pub fn forget(&self, fingerprint: &str) -> bool {
         let mut policy = self.lock_policy();
-        let before = policy.trusted.len();
-        policy
-            .trusted
-            .retain(|known| !known.eq_ignore_ascii_case(fingerprint.trim()));
-        if policy.trusted.len() == before {
+        if !policy.forget(fingerprint) {
             return false;
         }
         let auto = policy.auto_accept;
-        let trusted = policy.trusted.clone();
-        write_policy(&self.policy_path, &policy);
+        let trusted = policy.trusted();
+        save_policy(&self.policy_path, &policy);
         drop(policy);
         self.engine.set_auto_accept(auto, trusted);
         true
+    }
+
+    /// Choose where received files land.
+    ///
+    /// Saved before the caller restarts, and only then: a folder that cannot be
+    /// written to is refused here, while the person is still looking at the
+    /// picker, rather than on the next receive.
+    pub fn save_receive_dir(&self, path: PathBuf) -> Result<PathBuf, String> {
+        let mut settings = self.lock_settings();
+        let chosen = settings.set_receive_dir(&path)?;
+        save_settings(&self.settings_path, &settings);
+        Ok(chosen)
+    }
+
+    /// Learn a known device's current name and address from an announce.
+    fn note_peer(&self, view: &PeerView) {
+        let mut policy = self.lock_policy();
+        let addr = view.addr.to_string();
+        if policy.note(&view.fingerprint, &view.alias, &addr) {
+            save_policy(&self.policy_path, &policy);
+        }
     }
 
     /// Answer the question on screen. False when it had already closed.
@@ -224,7 +236,7 @@ impl Inner {
             .await;
         if answered {
             if let Some(fingerprint) = pending.fingerprint.filter(|_| trusting) {
-                self.trust(fingerprint);
+                self.trust(&fingerprint, &pending.alias);
             }
         }
         answered
@@ -241,12 +253,19 @@ impl Inner {
         self.policy.lock().unwrap_or_else(|err| err.into_inner())
     }
 
+    fn lock_settings(&self) -> MutexGuard<'_, Settings> {
+        self.settings.lock().unwrap_or_else(|err| err.into_inner())
+    }
+
     /// Turn one engine event into a window event, recording history on the way.
     async fn observe(&self, event: Event) -> Option<EngineEvent> {
         match event {
-            Event::PeerSeen(view) => Some(EngineEvent::PeerSeen {
-                peer: crate::dto::Peer::from(&view),
-            }),
+            Event::PeerSeen(view) => {
+                self.note_peer(&view);
+                Some(EngineEvent::PeerSeen {
+                    peer: crate::dto::Peer::from(&view),
+                })
+            }
             Event::PeerLost { device_id } => Some(EngineEvent::PeerLost { device_id }),
             Event::DiscoveryUnavailable { reason } => {
                 Some(EngineEvent::DiscoveryUnavailable { reason })
@@ -268,6 +287,9 @@ impl Inner {
                     .find(|view| view.addr == peer);
                 let id = id.as_u64();
                 self.data().begin(id, files, peer, known.as_ref());
+                if let Some(view) = known.as_ref() {
+                    self.note_peer(view);
+                }
                 Some(EngineEvent::TransferStarted {
                     id,
                     label,
@@ -326,6 +348,7 @@ impl Inner {
                         id,
                         Pending {
                             fingerprint: sender.fingerprint.clone(),
+                            alias: sender.alias.clone(),
                             ids: items.iter().map(|item| item.id.clone()).collect(),
                         },
                     );
@@ -364,23 +387,6 @@ fn outcome_name(outcome: OfferOutcome) -> &'static str {
         OfferOutcome::Accepted => "accepted",
         OfferOutcome::Declined => "declined",
         OfferOutcome::TimedOut => "timedOut",
-    }
-}
-
-/// Write the policy beside the identity.
-///
-/// A policy that cannot be written is logged rather than raised: the choice is
-/// already in force for this run, and a dialog over it would not help the
-/// transfer that is waiting.
-fn write_policy(path: &PathBuf, policy: &Policy) {
-    let Ok(bytes) = serde_json::to_vec_pretty(policy) else {
-        return;
-    };
-    if let Err(err) = std::fs::write(path, bytes) {
-        log::warn!(
-            "consent policy at {} could not be written: {err}",
-            path.display()
-        );
     }
 }
 

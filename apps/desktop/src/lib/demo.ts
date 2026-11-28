@@ -420,6 +420,13 @@ export function createDemo(): FlitBridge {
       // pretending a window opened.
     },
 
+    async setReceiveFolder(path: string) {
+      // A browser cannot restart the shell, so it never claims to. The row
+      // updates and the next review sees the new folder.
+      THIS_MACHINE.root = path;
+      return { path, restarting: false };
+    },
+
     async rename(name: string) {
       const clean = name.trim().split(/\s+/).join(" ");
       if (clean.length === 0 || clean.length > 32) {

@@ -16,6 +16,7 @@ import type {
   HistoryEntry,
   Peer,
   Share,
+  SetFolder,
   Status,
   TrayEntry,
 } from "./types";
@@ -26,6 +27,8 @@ export interface FlitBridge {
   status(): Promise<Status>;
   /** Show the receive folder in the system file manager. */
   openReceiveFolder(): Promise<void>;
+  /** Choose where received files land. The shell restarts to use a new one. */
+  setReceiveFolder(path: string): Promise<SetFolder>;
   /** Change the name other devices see. The shell restarts to announce it. */
   rename(name: string): Promise<string>;
   peers(): Promise<Peer[]>;
@@ -80,6 +83,7 @@ const shell: FlitBridge = {
   demo: false,
   status: () => invoke<Status>("status"),
   openReceiveFolder: () => invoke<void>("open_receive_folder"),
+  setReceiveFolder: (path) => invoke<SetFolder>("set_receive_folder", { path }),
   rename: (name) => invoke<string>("rename", { name }),
   peers: () => invoke<Peer[]>("peers"),
   history: () => invoke<HistoryEntry[]>("history"),
