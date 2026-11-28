@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { DeviceCard } from "../components/DeviceCard";
+import { DeviceRow } from "../components/DeviceRow";
 import { HistoryHead, HistoryRow } from "../components/HistoryRow";
 import {
   AddressIcon,
@@ -52,7 +52,7 @@ export function SendView({
   onCancel,
   onResend,
   onOpenHistory,
-  onOpenDoctor,
+  onOpenNetwork,
 }: {
   status: Status | null;
   peers: Peer[];
@@ -76,7 +76,7 @@ export function SendView({
   onCancel: (id: number) => void;
   onResend: (entry: HistoryEntry) => void;
   onOpenHistory: () => void;
-  onOpenDoctor: () => void;
+  onOpenNetwork: () => void;
 }) {
   const [now, setNow] = useState(() => Date.now());
 
@@ -97,7 +97,6 @@ export function SendView({
         : chosen.length > 1
           ? `${chosen.length} devices`
           : null;
-  const only = peers.length === 1 ? peers[0] : null;
   const discovery = status?.discovery;
 
   const finding =
@@ -233,20 +232,19 @@ export function SendView({
                   Send by address
                 </button>{" "}
                 <span className="dot">·</span>{" "}
-                <button type="button" className="link" onClick={onOpenDoctor}>
+                <button type="button" className="link" onClick={onOpenNetwork}>
                   Check the network
                 </button>
               </span>
             </div>
           )
         ) : (
-          <div className={only === null ? "devices" : "devices single"}>
+          <div className="devices">
             {peers.map((peer) => (
-              <DeviceCard
+              <DeviceRow
                 key={peer.deviceId}
                 peer={peer}
                 selected={selected.includes(peer.deviceId)}
-                lone={only !== null}
                 onSelect={() => onSelect(peer.deviceId)}
                 onSend={() => onSend([peer.deviceId])}
               />

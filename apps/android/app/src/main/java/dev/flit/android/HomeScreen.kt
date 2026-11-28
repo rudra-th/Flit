@@ -48,7 +48,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -67,6 +69,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -92,21 +95,21 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-/** The three things this app does, as the reference learned and as people expect. */
+/** The two things this app does: send something, and see what arrived. */
 private enum class FlitTab(val label: String) {
-    Receive("Receive"),
     Send("Send"),
-    Settings("Settings"),
+    Received("Received"),
 }
 
 /**
- * The whole app, one activity, three tabs.
+ * The whole app, one activity, two destinations.
  *
- * Receive is the identity surface: this phone, its name, its proof, and what
- * has landed. Send is the working surface: devices one tap away from the file
- * picker. Settings is where the label and the address live. Nothing here
- * requires a settings visit to work.
+ * Send is the working surface: devices one tap away from the file picker.
+ * Received is what has landed here. The identity chip in the header opens the
+ * sheet where the name, the address, receiving and the build live. Nothing
+ * here requires a settings visit to work.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     state: HomeState,
@@ -130,8 +133,10 @@ fun HomeScreen(
 ) {
     val colors = FlitPalette.colors
     val context = LocalContext.current
-    var tab by rememberSaveable { mutableStateOf(FlitTab.Receive.name) }
+    var tab by rememberSaveable { mutableStateOf(FlitTab.Send.name) }
     var renaming by remember { mutableStateOf(false) }
+    /** The identity sheet: name, address, receiving, network, build. */
+    var settings by remember { mutableStateOf(false) }
     var addressing by remember { mutableStateOf(false) }
     var texting by remember { mutableStateOf(false) }
     /** The ledger row whose actions are on the table, if any. */
@@ -186,14 +191,16 @@ fun HomeScreen(
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(modifier = Modifier.fillMaxSize()) {
             TopBar(
+                alias = state.device?.alias.orEmpty(),
                 refreshing = state.refreshing && active == FlitTab.Send,
                 showRefresh = active == FlitTab.Send,
                 onRefresh = onRefresh,
+                onOpenIdentity = { settings = true },
             )
 
             Column(modifier = Modifier.weight(1f)) {
                 when (active) {
-                    FlitTab.Receive -> ReceiveTab(
+                    FlitTab.Received -> ReceiveTab(
                         state = state,
                         onActions = { fileActions = it },
                     )
@@ -211,12 +218,6 @@ fun HomeScreen(
                         onAddress = { addressing = true },
                         onText = { texting = true },
                         onClearTarget = onClearTarget,
-                    )
-                    FlitTab.Settings -> SettingsTab(
-                        state = state,
-                        onRename = { renaming = true },
-                        onSetAutoAccept = onSetAutoAccept,
-                        onForgetTrusted = onForgetTrusted,
                     )
                 }
             }
@@ -260,6 +261,23 @@ fun HomeScreen(
             )
         }
 
+        if (settings) {
+            ModalBottomSheet(
+                onDismissRequest = { settings = false },
+                containerColor = MaterialTheme.colorScheme.surface,
+            ) {
+                SettingsSheet(
+                    state = state,
+                    onRename = {
+                        settings = false
+                        renaming = true
+                    },
+                    onSetAutoAccept = onSetAutoAccept,
+                    onForgetTrusted = onForgetTrusted,
+                )
+            }
+        }
+
         fileActions?.let { file ->
             FileActionsDialog(
                 file = file,
@@ -286,14 +304,17 @@ fun HomeScreen(
 }
 
 /**
- * Wordmark, and the look-again control where it is meaningful. The identity
- * chip is gone: this phone lives on Receive and in Settings now.
+ * Wordmark, the identity chip, and the look-again control where it is
+ * meaningful. The chip is the only way into identity, receiving and the
+ * network, so the header stays about where you are.
  */
 @Composable
 private fun TopBar(
+    alias: String,
     refreshing: Boolean,
     showRefresh: Boolean,
     onRefresh: () -> Unit,
+    onOpenIdentity: () -> Unit,
 ) {
     val colors = FlitPalette.colors
 
@@ -328,6 +349,50 @@ private fun TopBar(
                 }
             }
         }
+
+        Spacer(Modifier.width(4.dp))
+
+        Row(
+            modifier = Modifier
+                .height(44.dp)
+                .clip(CircleShape)
+                .clickable(onClickLabel = "This device", onClick = onOpenIdentity)
+                .padding(start = 3.dp, end = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Monogram(name = alias.ifBlank { "Flit" }, size = 30)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = alias.ifBlank { "This device" },
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** Two initials in a quiet circle: recognition, not proof. */
+@Composable
+private fun Monogram(name: String, size: Int = 36) {
+    val letters = remember(name) {
+        val words = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val first = words.firstOrNull()?.take(1).orEmpty()
+        val last = if (words.size > 1) words.last().take(1) else ""
+        (first + last).uppercase().ifEmpty { "?" }
+    }
+
+    Box(
+        modifier = Modifier
+            .size(size.dp)
+            .background(FlitPalette.colors.raised, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = letters,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onBackground,
+        )
     }
 }
 
@@ -664,7 +729,7 @@ private fun SendTab(
     }
 }
 
-/** A section's name in the display face, its count quiet at the right. */
+/** A section's name, quiet: Small type, its count at the right. */
 @Composable
 private fun SectionHeading(title: String, trailing: String?) {
     val colors = FlitPalette.colors
@@ -672,12 +737,13 @@ private fun SectionHeading(title: String, trailing: String?) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 18.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.Bottom,
+            .padding(top = 18.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.headlineSmall,
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.ink2,
         )
         Spacer(Modifier.weight(1f))
         if (trailing != null) {
@@ -685,7 +751,6 @@ private fun SectionHeading(title: String, trailing: String?) {
                 text = trailing,
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.ink3,
-                modifier = Modifier.padding(bottom = 4.dp),
             )
         }
     }
@@ -1219,15 +1284,15 @@ private fun SendSlab(
     }
 }
 
-// --------------------------------------------------------------- Settings --
+// --------------------------------------------------------------- identity --
 
 /**
- * The label, the proof, the address, and what the receiver is doing. All of
- * it readable, one tap to change the name — and the honest sentence about
- * what a name is worth.
+ * The identity sheet: who this phone is, where it answers, what it accepts,
+ * and the network behind it. It is the only place settings exist, which is why
+ * nothing else in the app has a settings button.
  */
 @Composable
-private fun SettingsTab(
+private fun SettingsSheet(
     state: HomeState,
     onRename: () -> Unit,
     onSetAutoAccept: (Boolean) -> Unit,
@@ -1237,153 +1302,191 @@ private fun SettingsTab(
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val device = state.device
+    val version = remember {
+        runCatching {
+            context.packageManager
+                .getPackageInfo(context.packageName, 0)
+                .versionName
+        }.getOrNull()
+    }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp),
     ) {
         item(key = "identity") {
-            SectionHeading(title = "Identity", trailing = null)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 56.dp)
-                    .clickable(onClickLabel = "Change this phone's name", onClick = onRename),
+                    .padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Monogram(name = device?.alias.orEmpty(), size = 56)
+                Spacer(Modifier.width(14.dp))
+                Text(
+                    text = device?.alias ?: "This device",
+                    style = MaterialTheme.typography.displaySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onRename) {
+                    Text("Change")
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Other devices see this name. Anyone can type any name, so " +
+                    "the fingerprint \u2014 not the name \u2014 is what Flit pins on the first send.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.ink3,
+            )
+        }
+
+        item(key = "fingerprint") {
+            Spacer(Modifier.height(20.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Fingerprint",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.ink3,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(device?.fingerprint.orEmpty()))
+                        Toast.makeText(context, "Fingerprint copied", Toast.LENGTH_SHORT).show()
+                    },
+                ) {
+                    Text("Copy")
+                }
+            }
+            Text(
+                text = groupedFingerprint(device?.fingerprint.orEmpty()),
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.5.sp,
+                lineHeight = 18.sp,
+                letterSpacing = 0.2.sp,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Other devices pin this, not the name.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.ink3,
+            )
+        }
+
+        item(key = "address") {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Name",
+                        text = "Address",
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.ink3,
                     )
-                    Spacer(Modifier.height(2.dp))
                     Text(
-                        text = device?.alias ?: "Starting\u2026",
-                        style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Chevron(tint = colors.ink3, direction = ChevronDirection.Right)
-            }
-        }
-
-        item(key = "fingerprint") {
-            Spacer(Modifier.height(8.dp))
-            Surface(color = colors.raised, shape = RoundedCornerShape(18.dp)) {
-                Column(modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp)) {
-                    Text(
-                        text = "Fingerprint",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.ink3,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = groupedFingerprint(device?.fingerprint.orEmpty()),
+                        text = device?.addr.orEmpty(),
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 11.5.sp,
-                        lineHeight = 18.sp,
-                        letterSpacing = 0.2.sp,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Other devices pin this, not the name.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.ink3,
+                        fontSize = 12.5.sp,
                     )
                 }
-            }
-        }
-
-        item(key = "address") {
-            Spacer(Modifier.height(10.dp))
-            Surface(color = colors.raised, shape = RoundedCornerShape(18.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                TextButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(device?.addr.orEmpty()))
+                        Toast.makeText(context, "Address copied", Toast.LENGTH_SHORT).show()
+                    },
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Address",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.ink3,
-                        )
-                        Text(
-                            text = device?.addr.orEmpty(),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp,
-                        )
-                    }
-                    TextButton(
-                        onClick = {
-                            clipboard.setText(AnnotatedString(device?.addr.orEmpty()))
-                            Toast.makeText(context, "Address copied", Toast.LENGTH_SHORT).show()
-                        },
-                    ) {
-                        Text("Copy")
-                    }
+                    Text("Copy")
                 }
             }
         }
 
-        item(key = "receiver") {
-            SectionHeading(title = "Receiver", trailing = null)
-            val status = when (device?.discovery) {
-                "running" -> "Looking for devices on this Wi\u2011Fi"
-                "unavailable" -> "Discovery unavailable; use addresses"
+        item(key = "network") {
+            SectionHeading(title = "Network", trailing = null)
+            val verdict = when (device?.discovery) {
+                "running" -> "Ready on this Wi-Fi"
+                "unavailable" -> "Multicast is blocked"
                 null -> "Starting\u2026"
-                else -> "Not looking for devices"
+                else -> "Discovery is off"
             }
             Text(
-                text = status,
+                text = verdict,
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.ink2,
-                modifier = Modifier.padding(start = 2.dp),
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = device?.addr.orEmpty(),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.5.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(device?.addr.orEmpty()))
+                        Toast.makeText(context, "Address copied", Toast.LENGTH_SHORT).show()
+                    },
+                ) {
+                    Text("Copy")
+                }
+            }
+            Text(
+                text = if (device?.discovery == "unavailable") {
+                    "Discovery is how other devices find this one; receiving is not affected. " +
+                        "The other device can send to the address above."
+                } else {
+                    "Discovery is how other devices find this one. Nothing about it leaves the network."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.ink3,
+                modifier = Modifier.padding(top = 2.dp),
             )
         }
 
         item(key = "consent") {
             SectionHeading(title = "Receiving", trailing = null)
-            Surface(color = colors.raised, shape = RoundedCornerShape(18.dp)) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Accept files without asking",
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "Off asks before every send, apart from the devices " +
-                                    "you trusted below.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.ink3,
-                            )
-                        }
-                        Switch(
-                            checked = state.autoAccept,
-                            onCheckedChange = onSetAutoAccept,
-                        )
-                    }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Accept files without asking",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Off asks before every send, apart from the devices " +
+                            "you trusted below.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.ink3,
+                    )
                 }
+                Switch(
+                    checked = state.autoAccept,
+                    onCheckedChange = onSetAutoAccept,
+                )
             }
         }
 
         item(key = "trusted") {
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
             Text(
                 text = "Trusted devices",
-                style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.padding(start = 2.dp),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.ink3,
             )
             Spacer(Modifier.height(2.dp))
             if (state.trusted.isEmpty()) {
@@ -1391,47 +1494,41 @@ private fun SettingsTab(
                     text = "None yet. Tick \u201cAlways accept\u201d on a transfer to add one.",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.ink3,
-                    modifier = Modifier.padding(start = 2.dp, top = 2.dp),
+                    modifier = Modifier.padding(top = 2.dp),
                 )
             } else {
-                Surface(color = colors.raised, shape = RoundedCornerShape(18.dp)) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-                    ) {
-                        state.trusted.forEach { fingerprint ->
-                            // A live peer name is the current one; the saved
-                            // name keeps the row legible when that device is
-                            // off the network. Neither grants anything.
-                            val alias = state.peers
-                                .firstOrNull { it.fingerprint.equals(fingerprint, ignoreCase = true) }
-                                ?.alias
-                                ?.takeIf { it.isNotBlank() }
-                                ?: state.trustedNames[fingerprint.lowercase()]
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 52.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = alias ?: "Trusted device",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = shortFingerprint(fingerprint),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.ink3,
-                                        fontFamily = FontFamily.Monospace,
-                                    )
-                                }
-                                TextButton(onClick = { onForgetTrusted(fingerprint) }) {
-                                    Text("Forget")
-                                }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    state.trusted.forEach { fingerprint ->
+                        // A live peer name is the current one; the saved
+                        // name keeps the row legible when that device is
+                        // off the network. Neither grants anything.
+                        val alias = state.peers
+                            .firstOrNull { it.fingerprint.equals(fingerprint, ignoreCase = true) }
+                            ?.alias
+                            ?.takeIf { it.isNotBlank() }
+                            ?: state.trustedNames[fingerprint.lowercase()]
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = alias ?: "Trusted device",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = shortFingerprint(fingerprint),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.ink3,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            }
+                            TextButton(onClick = { onForgetTrusted(fingerprint) }) {
+                                Text("Forget")
                             }
                         }
                     }
@@ -1440,20 +1537,18 @@ private fun SettingsTab(
         }
 
         item(key = "about") {
-            SectionHeading(title = "About", trailing = null)
-            val version = remember {
-                runCatching {
-                    context.packageManager
-                        .getPackageInfo(context.packageName, 0)
-                        .versionName
-                }.getOrNull()
-            }
+            Spacer(Modifier.height(24.dp))
+            Text(
+                text = "About",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.ink3,
+            )
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = "Flit $version \u00b7 preview. Files stay on the devices; " +
                     "transfers are encrypted on this Wi-Fi.",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.ink3,
-                modifier = Modifier.padding(start = 2.dp),
             )
         }
     }
@@ -1498,9 +1593,8 @@ private fun BottomBar(active: FlitTab, onSelect: (FlitTab) -> Unit) {
                     verticalArrangement = Arrangement.Center,
                 ) {
                     when (item) {
-                        FlitTab.Receive -> RadarGlyph(tint = tint)
                         FlitTab.Send -> SendGlyph(tint = tint)
-                        FlitTab.Settings -> SlidersGlyph(tint = tint)
+                        FlitTab.Received -> RadarGlyph(tint = tint)
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(

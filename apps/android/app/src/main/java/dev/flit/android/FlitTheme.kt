@@ -35,6 +35,7 @@ private val Accent = Color(0xFF0B6B4F)
 private val AccentSoft = Color(0xFFE6F2EC)
 private val Danger = Color(0xFFB3261E)
 private val DangerSoft = Color(0xFFFCEBE8)
+private val Caution = Color(0xFF8A5A00)
 
 private val NightGround = Color(0xFF14171A)
 private val NightSurface = Color(0xFF1B1F23)
@@ -42,11 +43,12 @@ private val NightRaised = Color(0xFF24292F)
 private val NightLine = Color(0xFF2A2F36)
 private val NightInk = Color(0xFFEEF1F4)
 private val NightInk2 = Color(0xFFA8B1BB)
-private val NightInk3 = Color(0xFF79838D)
+private val NightInk3 = Color(0xFF8A949E)
 private val NightAccent = Color(0xFF3EC49A)
 private val NightAccentSoft = Color(0xFF123A30)
 private val NightDanger = Color(0xFFFF8A80)
 private val NightDangerSoft = Color(0xFF3A1D1A)
+private val NightCaution = Color(0xFFE0B15C)
 
 /** Colours the screens need beyond Material's slots. */
 data class FlitColors(
@@ -58,6 +60,7 @@ data class FlitColors(
     val paper: Color,
     val accentSoft: Color,
     val dangerSoft: Color,
+    val caution: Color,
 )
 
 private val LocalFlitColors = androidx.compose.runtime.staticCompositionLocalOf {
@@ -70,6 +73,7 @@ private val LocalFlitColors = androidx.compose.runtime.staticCompositionLocalOf 
         paper = Paper,
         accentSoft = AccentSoft,
         dangerSoft = DangerSoft,
+        caution = Caution,
     )
 }
 
@@ -124,6 +128,7 @@ fun FlitTheme(content: @Composable () -> Unit) {
             paper = NightGround,
             accentSoft = NightAccentSoft,
             dangerSoft = NightDangerSoft,
+            caution = NightCaution,
         )
     } else {
         FlitColors(
@@ -135,6 +140,7 @@ fun FlitTheme(content: @Composable () -> Unit) {
             paper = Paper,
             accentSoft = AccentSoft,
             dangerSoft = DangerSoft,
+            caution = Caution,
         )
     }
 
@@ -145,17 +151,17 @@ fun FlitTheme(content: @Composable () -> Unit) {
                 displaySmall = TextStyle(
                     fontFamily = Sans,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 32.sp,
-                    lineHeight = 38.sp,
-                    letterSpacing = (-0.6).sp,
+                    fontSize = 28.sp,
+                    lineHeight = 34.sp,
+                    letterSpacing = (-0.5).sp,
                 ),
                 // Section titles and the state words of a transfer.
                 headlineSmall = TextStyle(
                     fontFamily = Sans,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 24.sp,
-                    lineHeight = 30.sp,
-                    letterSpacing = (-0.4).sp,
+                    fontSize = 20.sp,
+                    lineHeight = 26.sp,
+                    letterSpacing = (-0.3).sp,
                 ),
                 // Device names, and the name in the identity sheet.
                 titleLarge = TextStyle(
@@ -165,29 +171,29 @@ fun FlitTheme(content: @Composable () -> Unit) {
                     lineHeight = 26.sp,
                     letterSpacing = (-0.2).sp,
                 ),
-                // Factual headlines: sans, small, medium weight.
+                // Factual headlines: sans, body size, medium weight.
                 titleMedium = TextStyle(
                     fontFamily = Sans,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 16.sp,
-                    lineHeight = 21.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 15.sp,
+                    lineHeight = 22.sp,
                     letterSpacing = (-0.1).sp,
                 ),
                 titleSmall = TextStyle(
                     fontFamily = Sans,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 15.sp,
-                    lineHeight = 20.sp,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
                 ),
                 bodyLarge = TextStyle(
                     fontFamily = Sans,
-                    fontSize = 16.sp,
-                    lineHeight = 24.sp,
+                    fontSize = 15.sp,
+                    lineHeight = 22.sp,
                 ),
                 bodyMedium = TextStyle(
                     fontFamily = Sans,
-                    fontSize = 14.sp,
-                    lineHeight = 21.sp,
+                    fontSize = 15.sp,
+                    lineHeight = 22.sp,
                 ),
                 bodySmall = TextStyle(
                     fontFamily = Sans,
@@ -197,13 +203,13 @@ fun FlitTheme(content: @Composable () -> Unit) {
                 labelMedium = TextStyle(
                     fontFamily = Sans,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 13.5.sp,
+                    fontSize = 12.5.sp,
                     lineHeight = 18.sp,
                 ),
                 labelSmall = TextStyle(
                     fontFamily = Sans,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     lineHeight = 16.sp,
                 ),
             ),

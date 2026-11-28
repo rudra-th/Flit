@@ -30,7 +30,7 @@ export function HistoryView({
           <h1>History</h1>
           <p className="title-note">
             {history.length === 0
-              ? "Nothing sent from this device yet."
+              ? "No sends yet. Everything you send from this device appears here, with the paths it came from."
               : `${history.length} sends · ${sentFiles} files · ${bytes(totalBytes)}`}
           </p>
         </div>

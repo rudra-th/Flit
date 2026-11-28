@@ -4,7 +4,7 @@
  * the picture. Light is the default; dark follows the system and only swaps
  * tokens, so every surface, border and glyph stays in step.
  *
- * Radii are three: 16 (cards), 11 (controls), 999 (pills and bars). Anything
+ * Radii are two: 12 (controls and surfaces), 999 (pills and bars). Anything
  * else is a mistake, not a style. No shadows anywhere: separation is a 1px
  * line or one tone step, which survives both themes.
  */
@@ -13,44 +13,57 @@
   color-scheme: light;
 
   /* Ground and surfaces: warm neutrals, not the blue-grey every tool uses. */
-  --ground: #f6f5f2;
+  --ground: #f7f6f2;
   --surface: #ffffff;
-  --surface-2: #faf9f7;
-  --raised: #f1efea;
-  --line: #e9e6e0;
+  --surface-2: #efece6;
+  --raised: #efece6;
+  --line: #e6e2da;
   --line-strong: #d9d5cd;
 
-  --ink: #15181c;
-  --ink-2: #565e68;
-  --ink-3: #666e79;
+  --ink: #14161a;
+  --ink-2: #575e66;
+  --ink-3: #666e78;
 
   /* Jade is the one accent: the send action, progress, and a chosen device. */
-  --accent: #0e7a5c;
-  --accent-hover: #0a6a50;
-  --accent-soft: #e9f5f0;
+  --accent: #0b6b4f;
+  --accent-hover: #095a42;
+  --accent-soft: #e6f2ec;
   --accent-line: #a9d8c8;
   --on-accent: #ffffff;
 
-  --danger: #c0392f;
-  --danger-soft: #fdeceb;
+  --danger: #b3261e;
+  --danger-soft: #fcebe8;
   --on-danger: #ffffff;
-  --ok: #0e7a5c;
+  --ok: #0b6b4f;
   --caution: #8a5a00;
+  --caution-soft: #fbf1dc;
 
-  --r: 16px;
-  --r-sm: 11px;
+  /* Five sizes, two weights. A sixth size means the screen has too much. */
+  --text-display: 28px;
+  --text-title: 20px;
+  --text-body: 15px;
+  --text-small: 12.5px;
+  --text-micro: 11px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  --r: 12px;
+  --r-sm: 12px;
 
   /* The system face, at every size. Flit is a small utility and should read
    * like the rest of the desktop: hierarchy is weight and size, not a bundled
    * display face that ages the moment it ships. */
   --sans: system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", Roboto,
     "Helvetica Neue", Arial, sans-serif;
-  --display: system-ui, -apple-system, "Segoe UI Variable Display", "Segoe UI",
-    Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
 
   font-family: var(--sans);
-  font-size: 14px;
+  font-size: var(--text-body);
   line-height: 1.5;
   color: var(--ink);
   background: var(--ground);
@@ -78,7 +91,7 @@
 
     --accent: #3ec49a;
     --accent-hover: #55d3ab;
-    --accent-soft: rgb(62 196 154 / 12%);
+    --accent-soft: #123a30;
     --accent-line: rgb(62 196 154 / 38%);
     --on-accent: #06231b;
 
@@ -87,6 +100,7 @@
     --on-danger: #2b0f0c;
     --ok: #3ec49a;
     --caution: #e0b15c;
+    --caution-soft: #3a2e16;
   }
 }
 
@@ -129,7 +143,8 @@ button {
 
 .mono {
   font-family: var(--mono);
-  font-size: 0.92em;
+  font-size: var(--text-micro);
+  line-height: 16px;
   letter-spacing: -0.01em;
 }
 
@@ -168,7 +183,7 @@ button {
   display: flex;
   align-items: center;
   gap: 9px;
-  font-family: var(--display);
+  font-family: var(--sans);
   font-size: 17px;
   font-weight: 600;
   letter-spacing: -0.015em;
@@ -182,79 +197,81 @@ button {
 .tabs {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
+  height: 100%;
   margin-left: 8px;
 }
 
 .tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 32px;
+  position: relative;
+  height: 100%;
   padding: 0 12px;
-  border-radius: 999px;
-  border: 1px solid transparent;
-  color: var(--ink-2);
-  font-size: 13.5px;
+  color: var(--ink-3);
+  font-size: var(--text-body);
   font-weight: 500;
 }
 
 .tab:hover {
   color: var(--ink);
-  background: var(--raised);
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -4px;
 }
 
 .tab[aria-current="page"] {
   color: var(--ink);
-  background: var(--surface);
-  border-color: var(--line);
 }
 
-.tab svg {
-  color: var(--ink-3);
+.tab[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--ink);
 }
 
-.tab[aria-current="page"] svg {
-  color: var(--accent);
-}
-
-.me {
+/* The way into identity, receiving and the network: one chip, because the
+   window has one subject. */
+.identity-chip {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   margin-left: auto;
-  height: 34px;
-  padding: 0 11px 0 8px;
+  height: 36px;
+  padding: 4px 10px 4px 4px;
+  border: 0;
   border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--surface);
+  background: transparent;
+  color: var(--ink);
+  max-width: 220px;
 }
 
-.me:hover {
-  border-color: var(--line-strong);
+.identity-chip:hover {
+  background: var(--raised);
 }
 
-.me .who {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  text-align: left;
-  line-height: 1.15;
+.identity-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
-.me .name {
-  font-size: 13px;
-  font-weight: 600;
+.identity-name {
+  font-size: var(--text-small);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.me .sub {
-  font-size: 11.5px;
-  color: var(--ink-3);
-}
-
-.me[aria-current="page"] {
-  border-color: var(--accent-line);
-  background: var(--accent-soft);
+@media (max-width: 560px) {
+  .identity-name {
+    display: none;
+  }
 }
 
 .win-controls {
@@ -319,18 +336,25 @@ button {
   margin-bottom: 18px;
 }
 
+/* The note is the only part that may wrap; the action buttons keep their
+   place at the end of the row. */
+.title-row > div:first-child {
+  min-width: 0;
+}
+
 .title-row h1 {
   margin: 0;
-  font-family: var(--display);
-  font-size: 21px;
+  font-family: var(--sans);
+  font-size: var(--text-title);
   font-weight: 600;
   letter-spacing: -0.015em;
-  line-height: 1.25;
+  line-height: 26px;
 }
 
 .title-note {
   margin: 4px 0 0;
-  font-size: 13.5px;
+  font-size: var(--text-small);
+  line-height: 18px;
   color: var(--ink-2);
 }
 
@@ -345,6 +369,8 @@ button {
   gap: 8px;
   align-items: center;
   flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   padding-top: 3px;
 }
 
@@ -369,7 +395,7 @@ button {
   border: 1px solid var(--line-strong);
   background: var(--surface);
   color: var(--ink);
-  font-family: var(--display);
+  font-family: var(--sans);
   font-size: 13.5px;
   font-weight: 500;
   white-space: nowrap;
@@ -451,8 +477,8 @@ button {
 }
 
 .panel-title {
-  font-family: var(--display);
-  font-size: 14px;
+  font-family: var(--sans);
+  font-size: var(--text-small);
   font-weight: 500;
   color: var(--ink);
 }
@@ -466,8 +492,8 @@ button {
 .panel-link {
   height: 28px;
   padding: 0 10px;
-  margin-left: 2px;
-  font-size: 12.5px;
+  margin-left: auto;
+  font-size: var(--text-small);
 }
 
 .section-gap {
@@ -480,7 +506,7 @@ button {
   gap: 8px;
   margin: 0;
   padding: 16px 18px 0;
-  font-family: var(--display);
+  font-family: var(--sans);
   font-size: 14px;
   font-weight: 500;
   color: var(--ink);
@@ -504,160 +530,111 @@ button {
 /* ---------------------------------------------------------------- device -- */
 
 .devices {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(196px, 1fr));
-  gap: 12px;
-  padding: 14px 18px 18px;
-}
-
-.devices.single {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.device {
-  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px;
-  min-height: 148px;
-  text-align: left;
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  background: var(--surface-2);
-  transition: border-color 140ms ease, background 140ms ease;
+  padding: 8px 10px 12px;
 }
 
-.device:hover {
-  border-color: var(--line-strong);
-  background: var(--surface);
-}
-
-.device[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-
-.device-icon {
-  display: grid;
-  place-items: center;
-  width: 46px;
-  height: 46px;
-  border-radius: 13px;
-  background: var(--raised);
-  color: var(--ink-2);
-}
-
-.device[aria-pressed="true"] .device-icon {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
-.device-top {
-  position: absolute;
-  top: 12px;
-  right: 12px;
+.device-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 64px;
+  padding: 10px var(--space-3);
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
-.device-top .source {
-  font-size: 11.5px;
-  color: var(--ink-3);
+.device-row + .device-row {
+  box-shadow: inset 0 1px 0 var(--line);
 }
 
-.device-name {
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: -0.008em;
+.device-row:hover {
+  background: var(--surface-2);
+}
+
+.device-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.device-row[aria-pressed="true"] {
+  background: var(--accent-soft);
+}
+
+.device-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.device-row .device-name {
+  font-size: var(--text-body);
+  font-weight: 500;
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding-right: 4px;
 }
 
-.device-meta {
+.device-row .device-meta {
   display: flex;
   gap: 6px;
   align-items: baseline;
-  font-size: 12.5px;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-small);
   color: var(--ink-3);
-  overflow: hidden;
-  margin-top: -4px;
 }
 
-.device-meta span {
+.device-row .device-meta span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.device-meta .dot {
+.device-row .device-meta .dot {
   flex: none;
   color: var(--line-strong);
 }
 
-.device-hint {
-  margin-top: auto;
-  font-size: 12px;
-  color: var(--ink-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.device[aria-pressed="true"] .device-hint {
-  color: var(--accent);
-  font-weight: 600;
-}
-
-/* One device: nothing to choose, so the card becomes a wide target. */
-.device.single {
+.device-check {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-rows: auto auto;
-  grid-template-areas:
-    "icon name top"
-    "icon meta hint";
-  align-items: center;
-  column-gap: 16px;
-  row-gap: 1px;
-  min-height: 92px;
-  padding: 16px 18px;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  color: var(--on-accent);
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 
-.device.single .device-icon {
-  grid-area: icon;
+.device-check[data-on="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
 }
 
-.device.single .device-name {
-  grid-area: name;
-  align-self: end;
-  font-size: 16px;
-}
-
-.device.single .device-meta {
-  grid-area: meta;
-  align-self: start;
-  margin-top: 0;
-}
-
-.device.single .device-hint {
-  grid-area: hint;
-  margin: 0;
-  font-size: 12.5px;
-  align-self: end;
-  justify-self: end;
-}
-
-.device.single .device-top {
-  grid-area: top;
-  position: static;
-  justify-self: end;
-  align-self: start;
+/* A device's initials. Quiet: recognition, not a badge. */
+.monogram {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  border-radius: 999px;
+  background: var(--raised);
+  color: var(--ink);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  user-select: none;
 }
 
 .devices-empty {
@@ -1321,72 +1298,258 @@ button {
   color: var(--ink-3);
 }
 
-/* --------------------------------------------------------------- identity -- */
+/* ----------------------------------------------------------------- sheet -- */
 
-.identity {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
-  gap: 14px;
-  align-items: start;
+/* One raised surface at a time, drawn from the end edge. The scrim separates
+   it from the page without dimming the page to black: the window stays
+   legible behind it. */
+.sheet-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  justify-content: flex-end;
+  background: rgb(20 23 26 / 32%);
+  animation: scrim-in 160ms ease-out;
 }
 
-.field {
+.sheet {
+  width: min(460px, 100%);
+  height: 100%;
+  overflow: auto;
+  padding: var(--space-5) var(--space-5) var(--space-6);
+  border-inline-start: 1px solid var(--line);
+  background: var(--surface);
+  animation: sheet-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  scrollbar-gutter: stable;
+}
+
+/* The panel takes focus when it opens so Escape and the tab trap work from
+   the keyboard; the ring belongs on the controls inside it, not on the
+   surface. */
+.sheet:focus {
+  outline: none;
+}
+
+.sheet[data-closing="true"] {
+  animation: sheet-out 180ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.sheet-scrim:has(.sheet[data-closing="true"]) {
+  animation: scrim-out 180ms ease-in forwards;
+}
+
+.sheet-head {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 13px 18px;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
 }
 
-.field + .field {
+.sheet-head h2 {
+  margin: 0;
+  font-size: var(--text-title);
+  line-height: 26px;
+  font-weight: 600;
+}
+
+.sheet-section + .sheet-section {
+  margin-top: var(--space-5);
+  padding-top: var(--space-5);
   border-top: 1px solid var(--line);
 }
 
-.field-label {
-  width: 150px;
-  flex: none;
-  font-size: 13px;
+.sheet-section-title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-small);
+  font-weight: 500;
   color: var(--ink-3);
 }
 
-.field-value {
-  min-width: 0;
-  flex: 1;
-  font-size: 13.5px;
+.sheet-subhead {
+  margin: var(--space-5) 0 var(--space-1);
+  font-size: var(--text-small);
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.sheet-foot {
+  margin: var(--space-5) 0 0;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+  font-size: var(--text-small);
+  line-height: 18px;
+  color: var(--ink-3);
+}
+
+@keyframes scrim-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes scrim-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes sheet-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+
+@keyframes sheet-out {
+  to {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sheet-scrim,
+  .sheet,
+  .sheet[data-closing="true"],
+  .sheet-scrim:has(.sheet[data-closing="true"]) {
+    animation: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .sheet {
+    width: 100%;
+    border-inline-start: 0;
+  }
+}
+
+/* --------------------------------------------------------------- identity -- */
+
+.identity-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.identity-head .btn {
+  margin-left: auto;
+}
+
+.identity-display {
+  font-size: var(--text-display);
+  line-height: 34px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.field-value.text {
-  font-weight: 600;
+.setting-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
 }
 
-.field .btn {
+.setting-row + .setting-row {
+  border-top: 1px solid var(--line);
+}
+
+.setting-row.interactive {
+  cursor: pointer;
+}
+
+.setting-row.interactive:hover .setting-label,
+.setting-row.interactive:hover .setting-chevron {
+  color: var(--ink);
+}
+
+.setting-row.interactive:hover .setting-value {
+  color: var(--ink-2);
+}
+
+.setting-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--r-sm);
+}
+
+.setting-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.setting-label {
+  font-size: var(--text-small);
+  color: var(--ink-3);
+}
+
+.setting-value {
+  font-size: var(--text-body);
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.setting-note {
+  margin: var(--space-2) 0 var(--space-4);
+  font-size: var(--text-small);
+  line-height: 18px;
+  color: var(--ink-3);
+}
+
+.setting-row .btn {
   flex: none;
   height: 30px;
   padding: 0 11px;
-  font-size: 12.5px;
+  font-size: var(--text-small);
+}
+
+.setting-chevron {
+  flex: none;
+  font-size: var(--text-title);
+  line-height: 1;
+  color: var(--ink-3);
 }
 
 .name-form {
   display: flex;
-  flex: 1;
-  gap: 8px;
-  min-width: 0;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.name-form-row {
+  display: flex;
+  gap: var(--space-2);
 }
 
 .name-form input {
   flex: 1;
   min-width: 0;
-  height: 30px;
+  height: 34px;
   padding: 0 10px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--ink);
   font-family: inherit;
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 
 .name-form input:focus-visible {
@@ -1394,68 +1557,72 @@ button {
   outline-offset: 1px;
 }
 
-.name-card {
-  padding: 24px 20px 20px;
-  text-align: center;
-}
-
-.name-card .alias {
-  display: block;
-  font-family: var(--mono);
-  font-size: 16px;
-  line-height: 1.4;
-  color: var(--ink);
-}
-
-.name-card p {
-  margin: 18px 0 0;
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: var(--ink-3);
-  text-align: left;
-}
-
-/* -------------------------------------------------------------- receiving -- */
-
-/* The rules that decide what lands here, on the same page as the identity:
- * a person who wonders what this computer accepts finds it without a hunt. */
-.receiving {
-  margin-top: 14px;
-}
-
-.receiving .panel-head {
-  padding-bottom: 2px;
-}
-
-.receiving-switch {
+/* The network pane is the doctor, folded into the sheet: its panels lose
+   their card because the sheet is already the raised surface. */
+.sheet-pane .pane-head {
   display: flex;
-  gap: 20px;
   align-items: center;
-  padding: 10px 18px 16px;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
 }
 
-.receiving-copy {
-  flex: 1;
-  min-width: 0;
+.sheet-pane .pane-head .title-note {
+  margin: 0;
 }
 
-.receiving-copy strong {
-  display: block;
-  font-family: var(--display);
-  font-size: 13.5px;
-  font-weight: 500;
-  color: var(--ink);
+.back-row {
+  margin-bottom: var(--space-4);
 }
 
-.receiving-copy p {
-  margin: 3px 0 0;
-  max-width: 66ch;
-  font-size: 12.5px;
-  line-height: 1.55;
-  color: var(--ink-3);
+.sheet-pane .panel {
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
+
+.sheet-pane .panel + .panel {
+  margin-top: var(--space-5);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--line);
+}
+
+.sheet-pane .panel-head {
+  padding: 0 0 var(--space-2);
+}
+
+.sheet-pane .section-gap {
+  margin-top: var(--space-5);
+}
+
+.sheet-pane .check {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 12px 0;
+}
+
+.sheet-pane .check-value {
+  justify-content: flex-start;
+}
+
+.sheet-pane .iface-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  padding: 8px 0;
+}
+
+.sheet-pane .iface-name {
+  grid-column: 1 / -1;
+}
+
+.sheet-pane .hint-list {
+  padding-left: 18px;
+}
+
+/* ---------------------------------------------------------------- switch -- */
+
+/* The rules that decide what lands here live in one row beside the switch:
+ * a person who wonders what this computer accepts finds it without a hunt. */
 
 .switch {
   position: relative;
@@ -1496,24 +1663,6 @@ button {
 .switch[aria-checked="true"] .switch-knob {
   transform: translateX(18px);
   border-color: transparent;
-}
-
-.receiving-trusted {
-  padding: 14px 18px 16px;
-  border-top: 1px solid var(--line);
-}
-
-.receiving-label {
-  display: block;
-  font-size: 13px;
-  color: var(--ink-3);
-}
-
-.receiving-none {
-  margin: 6px 0 0;
-  font-size: 12.5px;
-  line-height: 1.55;
-  color: var(--ink-3);
 }
 
 .trusted {
@@ -1578,7 +1727,7 @@ button {
 
 .share-kicker {
   margin: 0;
-  font-family: var(--display);
+  font-family: var(--sans);
   font-size: 11.5px;
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -1588,7 +1737,7 @@ button {
 
 .share-head h2 {
   margin: 5px 0 0;
-  font-family: var(--display);
+  font-family: var(--sans);
   font-size: 16px;
   font-weight: 600;
   color: var(--ink);
@@ -1664,7 +1813,7 @@ button {
 
 .address-field > span {
   display: block;
-  font-family: var(--display);
+  font-family: var(--sans);
   font-size: 12.5px;
   font-weight: 600;
   color: var(--ink-2);
@@ -1714,7 +1863,7 @@ button {
 
 .consent-kicker {
   margin: 0;
-  font-family: var(--display);
+  font-family: var(--sans);
   font-size: 11.5px;
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -1724,7 +1873,7 @@ button {
 
 .consent h2 {
   margin: 8px 0 0;
-  font-family: var(--display);
+  font-family: var(--sans);
   font-size: 19px;
   font-weight: 600;
   line-height: 1.35;
@@ -1807,7 +1956,7 @@ button {
 
 .consent-remember strong {
   display: block;
-  font-family: var(--display);
+  font-family: var(--sans);
   font-size: 13px;
   font-weight: 500;
   color: var(--ink);
@@ -1882,7 +2031,7 @@ button {
 
 .drop-veil-inner strong {
   color: var(--ink);
-  font-family: var(--display);
+  font-family: var(--sans);
   font-weight: 600;
   font-size: 16px;
 }

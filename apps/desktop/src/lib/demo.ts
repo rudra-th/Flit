@@ -592,8 +592,6 @@ export function createDemo(): FlitBridge {
       }
       // A share opened for the review is the same object the picker path
       // writes, so the panel and its countdown behave identically.
-      // A share opened for the review is the same object the picker path
-      // writes, so the panel and its countdown behave identically.
       if (offerWanted() && offer === null) {
         const items = [
           { name: "Q3 handover/floorplan.pdf", bytes: 2_480_000, text: false },

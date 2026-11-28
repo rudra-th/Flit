@@ -19,9 +19,8 @@ import type {
   Transfer,
   TrayEntry,
 } from "./lib/types";
-import { DeviceView } from "./views/DeviceView";
-import { DoctorView } from "./views/DoctorView";
 import { HistoryView } from "./views/HistoryView";
+import { IdentitySheet } from "./views/IdentitySheet";
 import { SendView } from "./views/SendView";
 
 interface Sample {
@@ -58,6 +57,9 @@ export default function App() {
   /** The address form is open. */
   const [askingAddress, setAskingAddress] = useState(false);
   const [view, setView] = useState<View>(viewFromHash);
+  /** Which pane of the identity sheet is open, if any. It is not part of the
+   * URL: the sheet is a detail, not a destination. */
+  const [sheet, setSheet] = useState<"identity" | "network" | null>(null);
   const [dragging, setDragging] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
   /** The question on screen, if a device is waiting for an answer. */
@@ -129,6 +131,7 @@ export default function App() {
   // a screenshot of one screen is a URL instead of a clicked path.
   const go = useCallback((next: View) => {
     setView(next);
+    setSheet(null);
     const hash = `#${next}`;
     if (window.location.hash !== hash) window.location.hash = hash;
   }, []);
@@ -863,7 +866,13 @@ export default function App() {
 
   return (
     <div className="app">
-      <TopBar view={view} status={status} onChange={go} />
+      <TopBar
+        view={view}
+        status={status}
+        sheetOpen={sheet !== null}
+        onChange={go}
+        onOpenIdentity={() => setSheet("identity")}
+      />
 
       <main className="content">
         {view === "send" ? (
@@ -912,33 +921,36 @@ export default function App() {
               void resend(entry);
             }}
             onOpenHistory={() => go("history")}
-            onOpenDoctor={() => go("doctor")}
+            onOpenNetwork={() => setSheet("network")}
           />
-        ) : view === "history" ? (
+        ) : (
           <HistoryView
             history={history}
             onResend={(entry) => {
               void resend(entry);
             }}
           />
-        ) : view === "doctor" ? (
-          <DoctorView doctor={doctor} onRefresh={refreshDoctor} />
-        ) : (
-          <DeviceView
-            status={status}
-            policy={policy}
-            peers={peerList}
-            onRename={rename}
-            onAutoAccept={setAutoAccept}
-            onForget={forgetTrusted}
-            onOpenFolder={() => {
-              void bridgeRef.current?.openReceiveFolder().catch((error) => {
-                say(describe(error), "bad");
-              });
-            }}
-          />
         )}
       </main>
+
+      {sheet !== null ? (
+        <IdentitySheet
+          status={status}
+          policy={policy}
+          peers={peerList}
+          doctor={doctor}
+          onRefreshDoctor={refreshDoctor}
+          onRename={rename}
+          onAutoAccept={setAutoAccept}
+          onForget={forgetTrusted}
+          onOpenFolder={() => {
+            void bridgeRef.current?.openReceiveFolder().catch((error) => {
+              say(describe(error), "bad");
+            });
+          }}
+          onClose={() => setSheet(null)}
+        />
+      ) : null}
 
       {dragging ? (
         <div className="drop-veil" aria-hidden>
@@ -1005,7 +1017,5 @@ function savedNote(items: ItemOutcome[]): string {
  * of one view are the same mechanism. Anything else lands on Send. */
 function viewFromHash(): View {
   const hash = window.location.hash.replace(/^#/, "");
-  return hash === "history" || hash === "doctor" || hash === "device"
-    ? hash
-    : "send";
+  return hash === "history" ? "history" : "send";
 }

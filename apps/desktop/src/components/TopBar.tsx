@@ -1,28 +1,20 @@
+import { useEffect, useRef } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { runningInShell } from "../lib/bridge";
 import type { Status } from "../lib/types";
-import {
-  CloseIcon,
-  DeviceIcon,
-  HistoryIcon,
-  Mark,
-  MinusIcon,
-  PulseIcon,
-  SendIcon,
-  WindowIcon,
-} from "./Icons";
+import { CloseIcon, Mark, MinusIcon, WindowIcon } from "./Icons";
+import { IdentityChip } from "./IdentityChip";
 
-export type View = "send" | "history" | "doctor" | "device";
+export type View = "send" | "history";
 
 const NAV = [
-  { id: "send" as const, label: "Send", icon: SendIcon },
-  { id: "history" as const, label: "History", icon: HistoryIcon },
-  { id: "doctor" as const, label: "Network", icon: PulseIcon },
+  { id: "send" as const, label: "Send" },
+  { id: "history" as const, label: "History" },
 ];
 
-/** The window's one piece of chrome: who you are on the left, where you are in
- * the middle, and this device on the right.
+/** The window's one piece of chrome: the wordmark, the two places you can be,
+ * and the chip that opens this device.
  *
  * It is a header, not a sidebar, because the devices are the picture and a
  * rail would crop it. The bar is also the window's drag handle, and in the
@@ -31,13 +23,26 @@ const NAV = [
 export function TopBar({
   view,
   status,
+  sheetOpen,
   onChange,
+  onOpenIdentity,
 }: {
   view: View;
   status: Status | null;
+  sheetOpen: boolean;
   onChange: (view: View) => void;
+  onOpenIdentity: () => void;
 }) {
   const shell = runningInShell();
+  const chip = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(sheetOpen);
+
+  // Closing the sheet puts focus back where it came from, so a keyboard user
+  // does not land at the top of the page again.
+  useEffect(() => {
+    if (wasOpen.current && !sheetOpen) chip.current?.focus();
+    wasOpen.current = sheetOpen;
+  }, [sheetOpen]);
 
   return (
     <header className="topbar" data-tauri-drag-region>
@@ -47,40 +52,25 @@ export function TopBar({
       </div>
 
       <nav className="tabs" aria-label="Flit">
-        {NAV.map((item) => {
-          const Icon = item.icon;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              className="tab"
-              aria-current={view === item.id ? "page" : undefined}
-              onClick={() => onChange(item.id)}
-            >
-              <Icon size={15} />
-              {item.label}
-            </button>
-          );
-        })}
+        {NAV.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className="tab"
+            aria-current={view === item.id ? "page" : undefined}
+            onClick={() => onChange(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
       </nav>
 
-      <button
-        type="button"
-        className="me"
-        aria-current={view === "device" ? "page" : undefined}
-        title={
-          status?.alias ? `This device · ${status.alias}` : "This device"
-        }
-        onClick={() => onChange("device")}
-      >
-        <DeviceIcon size={15} />
-        <span className="who">
-          <span className="name">{status?.alias ?? "This device"}</span>
-          <span className="sub">
-            {status === null ? "starting" : "this device"}
-          </span>
-        </span>
-      </button>
+      <IdentityChip
+        ref={chip}
+        status={status}
+        open={sheetOpen}
+        onClick={onOpenIdentity}
+      />
 
       {shell ? <WindowControls /> : null}
     </header>

@@ -15,9 +15,12 @@ const MARKS = {
 export function DoctorView({
   doctor,
   onRefresh,
+  embedded = false,
 }: {
   doctor: Doctor | null;
   onRefresh: () => void;
+  /** Drawn inside a sheet: no page frame, no second heading. */
+  embedded?: boolean;
 }) {
   const checks = doctor?.checks ?? [];
   const bad = checks.filter((check) => check.state === "bad");
@@ -34,18 +37,27 @@ export function DoctorView({
           : `All ${checks.length - unknown.length} checks that can run here pass.`;
 
   return (
-    <div className="page">
-      <header className="title-row">
-        <div>
-          <h1>Network doctor</h1>
+    <div className={embedded ? "sheet-pane" : "page"}>
+      {embedded ? (
+        <div className="pane-head">
           <p className="title-note">{headline}</p>
-        </div>
-        <div className="title-actions">
-          <button type="button" className="btn" onClick={onRefresh}>
+          <button type="button" className="btn btn-quiet" onClick={onRefresh}>
             Check again
           </button>
         </div>
-      </header>
+      ) : (
+        <header className="title-row">
+          <div>
+            <h1>Network doctor</h1>
+            <p className="title-note">{headline}</p>
+          </div>
+          <div className="title-actions">
+            <button type="button" className="btn" onClick={onRefresh}>
+              Check again
+            </button>
+          </div>
+        </header>
+      )}
 
       <section className="panel" aria-label="Checks">
         <div className="checks">
@@ -112,9 +124,12 @@ export function DoctorView({
         </section>
       ) : null}
 
-      <p className="foot-note">
-        Every value here can be copied. Nothing on this screen leaves the device.
-      </p>
+      {embedded ? null : (
+        <p className="foot-note">
+          Every value here can be copied. Nothing on this screen leaves the
+          device.
+        </p>
+      )}
     </div>
   );
 }
