@@ -110,7 +110,9 @@ fun HomeScreen(
     onNoticeShown: () -> Unit,
     onToggle: (String) -> Unit,
     onAddPayload: (List<Uri>) -> Unit,
+    onAddFolder: (Uri) -> Unit,
     onAddText: (String) -> Unit,
+    onCancelFolder: () -> Unit,
     onRemovePayload: (Long) -> Unit,
     onClearPayload: () -> Unit,
     onSend: () -> Unit,
@@ -151,6 +153,21 @@ fun HomeScreen(
         if (uris.isNotEmpty()) {
             if (forBrowser) onShare(uris) else onAddPayload(uris)
         }
+    }
+
+    // A tree is copied while it is staged, so the grant only has to outlive the
+    // walk: no persistable permission is taken, and nothing in the tray
+    // depends on a folder that may be revoked later.
+    val folderPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { tree ->
+        if (tree != null) onAddFolder(tree)
+    }
+
+    // A share from another app stages the payload before the screen exists;
+    // this brings Send forward so it is seen rather than guessed at.
+    LaunchedEffect(state.openSendAt) {
+        if (state.openSendAt > 0) tab = FlitTab.Send.name
     }
 
     // Renaming restarts the receiver, so the sentence arrives after the engine
@@ -203,6 +220,7 @@ fun HomeScreen(
                         state = state,
                         onToggle = onToggle,
                         onPick = { picker.launch(arrayOf("*/*")) },
+                        onFolder = { folderPicker.launch(null) },
                         onShare = {
                             sharingPicked = true
                             picker.launch(arrayOf("*/*"))
@@ -216,6 +234,7 @@ fun HomeScreen(
                         onSend = onSend,
                         onRemovePayload = onRemovePayload,
                         onClearPayload = onClearPayload,
+                        onCancelFolder = onCancelFolder,
                     )
                 }
             }
@@ -607,6 +626,7 @@ private fun SendTab(
     state: HomeState,
     onToggle: (String) -> Unit,
     onPick: () -> Unit,
+    onFolder: () -> Unit,
     onShare: () -> Unit,
     onStopShare: () -> Unit,
     onCancelSend: (ULong) -> Unit,
@@ -617,6 +637,7 @@ private fun SendTab(
     onSend: () -> Unit,
     onRemovePayload: (Long) -> Unit,
     onClearPayload: () -> Unit,
+    onCancelFolder: () -> Unit,
 ) {
     val lanes = state.transfers
 
@@ -720,12 +741,15 @@ private fun SendTab(
             deviceCount = state.peers.count { it.deviceId in state.selected },
             typed = state.manual?.addr,
             enabled = state.device != null,
+            preparing = state.preparing,
             onPick = onPick,
+            onFolder = onFolder,
             onText = onText,
             onRemove = onRemovePayload,
             onClear = onClearPayload,
             onClearTarget = onClearTarget,
             onSend = onSend,
+            onCancelFolder = onCancelFolder,
         )
     }
 }
@@ -1230,12 +1254,15 @@ private fun SendSlab(
     deviceCount: Int,
     typed: String?,
     enabled: Boolean,
+    preparing: String?,
     onPick: () -> Unit,
+    onFolder: () -> Unit,
     onText: () -> Unit,
     onRemove: (Long) -> Unit,
     onClear: () -> Unit,
     onClearTarget: () -> Unit,
     onSend: () -> Unit,
+    onCancelFolder: () -> Unit,
 ) {
     val colors = FlitPalette.colors
     val slab = MaterialTheme.colorScheme.onBackground
@@ -1342,34 +1369,49 @@ private fun SendSlab(
 
             Spacer(Modifier.height(10.dp))
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SlabAction(label = "Files", onClick = onPick, tint = paper)
-                SlabAction(label = "Folder", onClick = {}, tint = paper, enabled = false)
-                SlabAction(label = "Message", onClick = onText, tint = paper)
-                Spacer(Modifier.weight(1f))
-                if (reason != null) {
+            if (preparing != null) {
+                // Counting and copying happen before anything is sent; saying
+                // so is the difference between a slow phone and a broken one,
+                // and the cancel is what makes a slow folder not a trap.
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(start = 8.dp, end = 2.dp, bottom = 4.dp),
+                ) {
                     Text(
-                        text = reason,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = muted.copy(alpha = 0.85f),
+                        text = preparing,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = muted,
+                        modifier = Modifier.weight(1f),
                     )
+                    TextButton(onClick = onCancelFolder) {
+                        Text(
+                            text = "Cancel",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = paper.copy(alpha = 0.72f),
+                        )
+                    }
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SlabAction(label = "Files", onClick = onPick, tint = paper)
+                    SlabAction(label = "Folder", onClick = onFolder, tint = paper)
+                    SlabAction(label = "Message", onClick = onText, tint = paper)
+                    Spacer(Modifier.weight(1f))
+                    if (reason != null) {
+                        Text(
+                            text = reason,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = muted.copy(alpha = 0.85f),
+                        )
+                    }
                 }
             }
-
-            // The tree picker and its copy land in the next part of this batch;
-            // the button is here so the row does not move when it does.
-            Text(
-                text = "Folder sending arrives in the next build.",
-                style = MaterialTheme.typography.labelSmall,
-                color = muted.copy(alpha = 0.6f),
-                modifier = Modifier.padding(start = 8.dp, top = 2.dp),
-            )
 
             Spacer(Modifier.height(10.dp))
 
             Button(
                 onClick = onSend,
-                enabled = canSend,
+                enabled = canSend && preparing == null,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
@@ -1397,6 +1439,8 @@ private fun PayloadRow(item: PayloadItem, onRemove: () -> Unit) {
     val known = item.bytes
     val sizeText = when {
         item.text != null -> "message"
+        item.isDir && known != null ->
+            "${item.files} files · ${Formatter.formatShortFileSize(context, known)}"
         known != null -> Formatter.formatShortFileSize(context, known)
         else -> "size unknown"
     }

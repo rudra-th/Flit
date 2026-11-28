@@ -1,11 +1,14 @@
 package dev.flit.android
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /**
@@ -35,7 +38,9 @@ class MainActivity : ComponentActivity() {
                     onNoticeShown = home::clearNotice,
                     onToggle = home::toggle,
                     onAddPayload = home::addPayload,
+                    onAddFolder = home::addFolder,
                     onAddText = home::addText,
+                    onCancelFolder = home::cancelFolder,
                     onRemovePayload = home::removePayload,
                     onClearPayload = home::clearPayload,
                     onSend = home::send,
@@ -51,6 +56,69 @@ class MainActivity : ComponentActivity() {
                     onSetAutoAccept = home::setAutoAccept,
                     onForgetTrusted = home::forgetTrusted,
                 )
+            }
+        }
+
+        // The launch that carried the share is the one that is composed above.
+        takeShare(intent)
+    }
+
+    /**
+     * A second share arrives here, because the activity is `singleTask`.
+     *
+     * The new intent replaces the old one so [takeShare] has one source, and
+     * the screen is already up, so the payload only has to be staged.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        takeShare(intent)
+    }
+
+    /**
+     * Another app's share: files, or a link or a note.
+     *
+     * Nothing is sent from here. The files become the tray's payload and the
+     * screen comes forward to Send, so the device is still chosen by a person
+     * and the share cannot skip the "what am I sending" step.
+     */
+    private fun takeShare(intent: Intent?) {
+        intent ?: return
+        val action = intent.action
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
+
+        val single = IntentCompat.getParcelableExtra(
+            intent,
+            Intent.EXTRA_STREAM,
+            Uri::class.java,
+        )
+        val uris = if (action == Intent.ACTION_SEND_MULTIPLE) {
+            // Some senders put one Uri in a MULTIPLE intent; a list that is
+            // empty is not the same as "this app shared no files".
+            IntentCompat.getParcelableArrayListExtra(
+                intent,
+                Intent.EXTRA_STREAM,
+                Uri::class.java,
+            ).orEmpty().ifEmpty { listOfNotNull(single) }
+        } else {
+            listOfNotNull(single)
+        }
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+
+        // The intent is spent. A rotation re-delivers the same intent, and the
+        // tray must not end up with two copies of what was shared once.
+        intent.action = null
+        intent.removeExtra(Intent.EXTRA_STREAM)
+        intent.removeExtra(Intent.EXTRA_TEXT)
+
+        when {
+            uris.isNotEmpty() -> {
+                home.addPayload(uris)
+                home.openSend()
+            }
+            !text.isNullOrBlank() -> {
+                home.addText(text)
+                home.openSend()
             }
         }
     }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.provider.OpenableColumns
+import android.text.format.Formatter
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.flit.android.ffi.DeviceInfo
@@ -18,6 +19,7 @@ import dev.flit.android.ffi.TransferEvent
 import dev.flit.android.ffi.TransferListener
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -66,6 +68,17 @@ data class HomeState(
     /** One sentence to show once, then clear. */
     val notice: String? = null,
     val refreshing: Boolean = false,
+    /**
+     * A folder is being counted or copied, and this is what to say meanwhile.
+     * The tray shows it instead of its action row, so nothing looks idle while
+     * the disk is busy.
+     */
+    val preparing: String? = null,
+    /**
+     * Bumped when another app hands Flit a share. The screen watches it and
+     * comes back to Send, which is where the staged payload is.
+     */
+    val openSendAt: Int = 0,
 )
 
 /** A destination the person typed: an address and the key it must prove. */
@@ -88,9 +101,16 @@ data class PayloadItem(
     val name: String,
     /** Null when the provider will not say how big the file is. */
     val bytes: Long?,
+    /** How many files this row is, so a folder is honest about what it costs. */
+    val files: Int = 1,
     val isDir: Boolean = false,
     /** Set when this row is typed rather than picked. */
     val text: String? = null,
+    /**
+     * Where a folder was already copied. Set only for [isDir]; a picked file is
+     * copied when the send starts, so it has no path yet.
+     */
+    val outbox: String? = null,
 )
 
 /** One send, flattened for the row that draws it. */
@@ -143,9 +163,20 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private var starting = false
     /** Hands out payload row ids; a row is removed by id, never by index. */
     private val payloadIds = AtomicLong()
+    /** The folder being counted or copied, so it can be stopped. */
+    private var staging: Job? = null
+    /** The directory that job is filling, so cancelling deletes only its own. */
+    private var stagingDir: File? = null
     private lateinit var publicImporter: PublicImporter
 
     init {
+        // A send that was in flight when the process died left its copies
+        // behind. They are worthless without the tray that named them.
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                File(getApplication<Application>().cacheDir, "outbox").deleteRecursively()
+            }
+        }
         start()
     }
 
@@ -272,6 +303,21 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
 
+                // The tray is empty and every send has settled: nothing reads
+                // the outbox any more, so the copies go. A failed send keeps
+                // its tray, and therefore its files, for the retry.
+                if (event.kind == "finished" || event.kind == "cancelled" ||
+                    event.kind == "failed"
+                ) {
+                    val settled = _state.value.let {
+                        it.payload.isEmpty() && it.transfers.isNotEmpty() &&
+                            it.transfers.all { lane -> lane.done }
+                    }
+                    if (settled) {
+                        runCatching { File(app.cacheDir, "outbox").deleteRecursively() }
+                    }
+                }
+
                 when (event.kind) {
                     "started" -> TransferService.started(app, event.label)
                     "progress" -> TransferService.progress(
@@ -383,6 +429,17 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Another app handed Flit a share.
+     *
+     * The payload is already staged; this only brings the screen back to Send,
+     * which is where the tray is, so the share lands in front of the person
+     * instead of behind whichever destination they were reading.
+     */
+    fun openSend() {
+        _state.update { it.copy(openSendAt = it.openSendAt + 1) }
+    }
+
     /** Forget the destination, whichever kind it was. */
     fun clearTarget() {
         _state.update { it.copy(selected = emptyList(), manual = null) }
@@ -454,14 +511,141 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun removePayload(id: Long) {
-        _state.update { current ->
-            current.copy(payload = current.payload.filterNot { it.id == id })
+    /**
+     * Stage a folder picked as a SAF tree.
+     *
+     * The tree is counted first and copied second, so the cap is stated rather
+     * than discovered halfway through. The copy lands in the cache under a
+     * name no other row can take, and is deleted when the row goes, when the
+     * tray is cleared, and when a send of it succeeds.
+     */
+    fun addFolder(tree: Uri) {
+        val app = getApplication<Application>()
+        if (_state.value.payload.any { it.uri == tree }) {
+            _state.update { it.copy(notice = "That folder is already in the tray.") }
+            return
+        }
+        val id = payloadIds.incrementAndGet()
+        val container = File(outboxDir(app), "stage-$id")
+
+        staging?.cancel()
+        stagingDir = container
+        staging = viewModelScope.launch {
+            _state.update { it.copy(preparing = "Reading that folder…") }
+
+            val staged = withContext(Dispatchers.IO) {
+                runCatching {
+                    FolderStaging.stage(
+                        context = app,
+                        tree = tree,
+                        container = container,
+                        active = { isActive },
+                    ) { files, bytes ->
+                        _state.update {
+                            it.copy(
+                                preparing = "Preparing $files files · " +
+                                    Formatter.formatShortFileSize(app, bytes),
+                            )
+                        }
+                    }
+                }
+            }
+
+            val folder = staged.getOrNull()
+            if (folder == null) {
+                val failure = staged.exceptionOrNull()
+                withContext(Dispatchers.IO) { container.deleteRecursively() }
+                stagingDir = null
+                if (failure is CancellationException) {
+                    // The person cancelled; that is not an error to report.
+                    _state.update { it.copy(preparing = null) }
+                } else {
+                    _state.update {
+                        it.copy(
+                            preparing = null,
+                            notice = failure?.let(::describe) ?: "That folder could not be read.",
+                        )
+                    }
+                }
+                return@launch
+            }
+
+            if (_state.value.payload.any { it.uri == tree }) {
+                // The tray gained this tree while it was being copied; the
+                // later copy is the duplicate, so it is the one that goes.
+                withContext(Dispatchers.IO) { container.deleteRecursively() }
+                stagingDir = null
+                _state.update { it.copy(preparing = null) }
+                return@launch
+            }
+
+            val item = PayloadItem(
+                id = id,
+                uri = tree,
+                name = folder.name,
+                bytes = folder.bytes,
+                files = folder.files,
+                isDir = true,
+                outbox = folder.root.absolutePath,
+            )
+            _state.update { current ->
+                current.copy(payload = current.payload + item, preparing = null)
+            }
+            stagingDir = null
         }
     }
 
+    /**
+     * Stop the folder that is being counted or copied.
+     *
+     * The job is cancelled and the partial copy goes with it, so a person who
+     * changed their mind is not left holding two gigabytes of cache. Only the
+     * in-flight directory is deleted: a folder already in the tray is not the
+     * one being cancelled.
+     */
+    fun cancelFolder() {
+        val partial = stagingDir
+        staging?.cancel()
+        staging = null
+        stagingDir = null
+        _state.update { it.copy(preparing = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { partial?.deleteRecursively() }
+        }
+    }
+
+    fun removePayload(id: Long) {
+        val gone = _state.value.payload.firstOrNull { it.id == id } ?: return
+        _state.update { current ->
+            current.copy(payload = current.payload.filterNot { it.id == id })
+        }
+        // The staged folder is the only payload with bytes on disk; deleting a
+        // 2 GB tree belongs on a worker, not in the frame that drew the tap.
+        gone.outbox?.let { path ->
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { File(path).deleteRecursively() }
+            }
+        }
+    }
+
+    /**
+     * Empty the tray and the cache copy with it.
+     *
+     * A folder is the one payload that costs disk before a send starts, so
+     * clearing the tray has to reach the filesystem; leaving it to the next
+     * start would mean a phone quietly holding two gigabytes it never sent.
+     */
     fun clearPayload() {
-        _state.update { it.copy(payload = emptyList()) }
+        // A staging job would keep writing into the directory this deletes.
+        staging?.cancel()
+        staging = null
+        stagingDir = null
+        _state.update { it.copy(payload = emptyList(), preparing = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                File(getApplication<Application>().cacheDir, "outbox").deleteRecursively()
+            }
+        }
     }
 
     /**
@@ -489,15 +673,27 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
 
+        // The cache is the system's to clear under pressure. A folder whose
+        // copy went away should say so here, not fail inside the engine with a
+        // path nobody can read.
+        val gone = payload.firstOrNull { it.outbox != null && !File(it.outbox).exists() }
+        if (gone != null) {
+            _state.update {
+                it.copy(
+                    payload = it.payload.filterNot { item -> item.id == gone.id },
+                    notice = "The copy of ${gone.name} went away. Add it again.",
+                )
+            }
+            return
+        }
+
         // A new send starts a clean set of lanes; finished ones have been read.
         _state.update { it.copy(transfers = it.transfers.filterNot { lane -> lane.done }) }
 
         viewModelScope.launch {
             val prepared = withContext(Dispatchers.IO) {
                 runCatching {
-                    val paths = copyOutbox(
-                        payload.filter { it.text == null }.map { it.uri },
-                    )
+                    val paths = preparePaths(payload)
                     paths to payload.firstOrNull { it.text != null }
                 }
             }
@@ -624,9 +820,35 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Where a send's copies live while it is in flight.
+     *
+     * One directory, so clearing the tray is one delete and a process that dies
+     * mid-send leaves nothing that cannot be swept on the next start.
+     */
+    private fun outboxDir(app: Application): File =
+        File(app.cacheDir, "outbox").apply { if (!exists()) mkdirs() }
+
+    /**
+     * Turn the tray into the paths the engine reads.
+     *
+     * A staged folder already has its copy; a picked file is copied here, once,
+     * however many devices are ticked. Text is not a path at all.
+     */
+    private fun preparePaths(payload: List<PayloadItem>): List<String> {
+        val outbox = outboxDir(getApplication())
+        return payload.mapNotNull { item ->
+            when {
+                item.text != null -> null
+                item.outbox != null -> item.outbox
+                else -> copyIn(outbox, item.uri)?.absolutePath
+            }
+        }
+    }
+
     /** Copy picked `content://` documents into the cache and name them. */
     private fun copyOutbox(uris: List<Uri>): List<String> {
-        val outbox = File(getApplication<Application>().cacheDir, "outbox").apply { mkdirs() }
+        val outbox = outboxDir(getApplication())
         return uris.mapNotNull { copyIn(outbox, it) }.map { it.absolutePath }
     }
 

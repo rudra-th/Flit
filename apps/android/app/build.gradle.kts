@@ -102,5 +102,10 @@ dependencies {
     // everything else in JNA is only used by the FFI caller machinery.
     implementation("net.java.dev.jna:jna:5.14.0@aar")
 
+    // Walking a SAF tree and mirroring it on disk is DocumentFile's whole job;
+    // hand-rolling DocumentsContract queries for nested folders is more code
+    // and more ways to fail.
+    implementation("androidx.documentfile:documentfile:1.1.0")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
