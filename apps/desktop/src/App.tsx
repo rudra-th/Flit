@@ -92,12 +92,38 @@ export default function App() {
    * started before the change carries the old number, so its answer cannot
    * erase a share that opened while it was in flight. */
   const shareEpoch = useRef(0);
+  /** Transfer ids with a cancel in flight, so a second click is not a second
+   * request and a failure is reported once. */
+  const cancelling = useRef(new Set<number>());
+  /** Discovery is already known to be blocked; the warning is for the
+   * transition, not for every repeat of the event. */
+  const discoveryDown = useRef(false);
 
   const say = useCallback((text: string, tone: Toast["tone"] = "ok") => {
     setToast({ text, tone });
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 4600);
   }, []);
+
+  const cancelSend = useCallback(
+    (id: number) => {
+      const live = bridgeRef.current;
+      if (!live || cancelling.current.has(id)) return;
+      cancelling.current.add(id);
+      void live
+        .cancel(id)
+        .catch(() => {
+          say(
+            "That send could not be cancelled. It may have already finished.",
+            "bad",
+          );
+        })
+        .finally(() => {
+          cancelling.current.delete(id);
+        });
+    },
+    [say],
+  );
 
   // The view lives in the hash: the tray can open straight onto History, and
   // a screenshot of one screen is a URL instead of a clicked path.
@@ -290,10 +316,13 @@ export default function App() {
                   discovery: { state: "unavailable", reason: event.reason },
                 },
           );
-          say(
-            "Multicast is blocked on this network. Send by address instead; receiving still works.",
-            "bad",
-          );
+          if (!discoveryDown.current) {
+            discoveryDown.current = true;
+            say(
+              "Multicast is blocked on this network. Send by address instead; receiving still works.",
+              "bad",
+            );
+          }
           return;
 
         case "incomingOffer":
@@ -387,6 +416,17 @@ export default function App() {
 
         case "transferFinished": {
           const refused = event.items.filter((item) => item.error !== null);
+          const saved = event.items.filter((item) => item.error === null);
+          const savedBytes = saved.reduce((sum, item) => sum + item.bytes, 0);
+          // A lane is done only when every item is. A batch the receiver
+          // partly refused is a partial save, and "Saved" over it is the one
+          // thing this row must never say.
+          const outcome =
+            refused.length === 0
+              ? "done"
+              : saved.length === 0
+                ? "refused"
+                : "partial";
           setTransfers((current) => {
             const transfer = current[event.id];
             if (!transfer) return current;
@@ -394,9 +434,9 @@ export default function App() {
               ...current,
               [event.id]: {
                 ...transfer,
-                state: "done",
-                sent: transfer.total,
-                filesDone: transfer.files,
+                state: outcome,
+                sent: outcome === "done" ? transfer.total : savedBytes,
+                filesDone: outcome === "done" ? transfer.files : saved.length,
                 endedAt: Date.now(),
               },
             };
@@ -483,6 +523,7 @@ export default function App() {
         if (disposed) return;
 
         setStatus(me);
+        discoveryDown.current = me.discovery.state === "unavailable";
         setPeers(Object.fromEntries(list.map((peer) => [peer.deviceId, peer])));
         setHistory(sends);
         setDoctor(checks);
@@ -700,7 +741,26 @@ export default function App() {
       const live = bridgeRef.current;
       if (!live) return;
       setDoctor(null);
-      setDoctor(await live.doctor());
+      try {
+        setDoctor(await live.doctor());
+      } catch (error) {
+        // A check that could not run is itself a result. Showing it in the
+        // list keeps "Check again" reachable and stops a rejection from
+        // becoming a spinner with no end.
+        setDoctor({
+          checks: [
+            {
+              id: "doctor-unavailable",
+              name: "The network check could not run",
+              state: "bad",
+              detail: error instanceof Error ? error.message : String(error),
+              sub: "Check again. If it keeps failing, restart Flit.",
+              value: null,
+            },
+          ],
+          interfaces: [],
+        });
+      }
     })();
   }, []);
 
@@ -847,9 +907,7 @@ export default function App() {
             onSend={(deviceIds) => {
               void send(deviceIds);
             }}
-            onCancel={(id) => {
-              void bridgeRef.current?.cancel(id);
-            }}
+            onCancel={cancelSend}
             onResend={(entry) => {
               void resend(entry);
             }}

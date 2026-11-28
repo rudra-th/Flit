@@ -489,15 +489,99 @@ async fn answers_on(addr: &str) -> bool {
 }
 
 /// The machine's routable IPv4 address, if it has one.
+/// Whether another device could dial this address at all.
+fn is_usable_v4(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => !v4.is_loopback() && !v4.is_unspecified() && !v4.is_link_local(),
+        IpAddr::V6(_) => false,
+    }
+}
+
+/// Adapter names that are host-only, tunnelled, or a container bridge.
+///
+/// They are often the lexically first address on a machine and are reachable
+/// from nowhere else, so they must never win a tie.
+fn is_virtual_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    [
+        "vethernet",
+        "hyper-v",
+        "wsl",
+        "vmware",
+        "virtualbox",
+        "vbox",
+        "tailscale",
+        "zerotier",
+        "docker",
+        "loopback",
+        "tap-",
+        "tun",
+    ]
+    .iter()
+    .any(|marker| name.contains(marker))
+        || name.starts_with("br-")
+}
+
+/// Lower is better: a physical private address, then a physical public one,
+/// then link-local, then anything on a virtual adapter.
+fn rank_ipv4(name: &str, ip: IpAddr) -> (u8, u32) {
+    let IpAddr::V4(v4) = ip else {
+        return (u8::MAX, 0);
+    };
+    let virtual_link = is_virtual_name(name);
+    let private = v4.is_private();
+    let link_local = v4.is_link_local();
+    let tier = match (virtual_link, private, link_local) {
+        (false, true, _) => 0,
+        (false, false, false) => 1,
+        (false, false, true) => 2,
+        (true, true, _) => 3,
+        (true, false, false) => 4,
+        (true, false, true) => 5,
+    };
+    (tier, u32::from(v4))
+}
+
+/// Pick the address to advertise.
+///
+/// `routed` comes from the kernel and is right by construction. The candidate
+/// list is only consulted when there is no default route: a machine on a
+/// single LAN still has a correct answer, and it is the one on a physical
+/// private adapter.
+fn choose_ipv4(routed: Option<IpAddr>, candidates: &[(String, IpAddr)]) -> Option<IpAddr> {
+    if let Some(ip) = routed.filter(|ip| is_usable_v4(*ip)) {
+        return Some(ip);
+    }
+    candidates
+        .iter()
+        .filter(|(_, ip)| is_usable_v4(*ip))
+        .min_by_key(|(name, ip)| rank_ipv4(name, *ip))
+        .map(|(_, ip)| *ip)
+}
+
+/// The local address the OS would source traffic from.
+///
+/// Connecting a UDP socket sends nothing; it only asks the routing table for
+/// the source address of a route. `192.0.2.1` is TEST-NET-1 (RFC 5737), so
+/// even a host that answered could not be a real service.
+fn routed_ipv4() -> Option<IpAddr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    is_usable_v4(ip).then_some(ip)
+}
+
 fn primary_ipv4() -> Option<IpAddr> {
-    let mut candidates: Vec<IpAddr> = if_addrs::get_if_addrs()
+    let candidates: Vec<(String, IpAddr)> = if_addrs::get_if_addrs()
         .ok()?
         .into_iter()
-        .map(|iface| iface.ip())
-        .filter(|ip| ip.is_ipv4() && !ip.is_loopback())
+        .filter(|iface| !iface.is_loopback())
+        .map(|iface| {
+            let ip = iface.ip();
+            (iface.name, ip)
+        })
         .collect();
-    candidates.sort();
-    candidates.first().copied()
+    choose_ipv4(routed_ipv4(), &candidates)
 }
 
 /// Every address on this machine, loopback last.
@@ -596,4 +680,65 @@ fn spell(paths: &[PathBuf]) -> Vec<String> {
         .iter()
         .map(|path| path.to_string_lossy().into_owned())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ip(text: &str) -> IpAddr {
+        text.parse().unwrap()
+    }
+
+    fn iface(name: &str, addr: &str) -> (String, IpAddr) {
+        (name.to_string(), ip(addr))
+    }
+
+    #[test]
+    fn the_routed_address_wins() {
+        let candidates = vec![
+            iface("vEthernet (WSL)", "172.30.0.1"),
+            iface("Wi-Fi", "192.168.1.24"),
+        ];
+        assert_eq!(
+            choose_ipv4(Some(ip("192.168.1.24")), &candidates),
+            Some(ip("192.168.1.24"))
+        );
+    }
+
+    #[test]
+    fn a_virtual_adapter_loses_to_a_physical_one() {
+        let candidates = vec![
+            iface("vEthernet (WSL)", "172.30.0.1"),
+            iface("Wi-Fi", "192.168.1.24"),
+        ];
+        assert_eq!(choose_ipv4(None, &candidates), Some(ip("192.168.1.24")));
+    }
+
+    #[test]
+    fn a_private_address_wins_when_no_route_exists() {
+        let candidates = vec![iface("Ethernet", "8.8.4.4"), iface("Wi-Fi", "10.0.0.4")];
+        assert_eq!(choose_ipv4(None, &candidates), Some(ip("10.0.0.4")));
+    }
+
+    #[test]
+    fn loopback_and_link_local_are_never_chosen() {
+        let candidates = vec![
+            iface("Ethernet", "169.254.10.2"),
+            iface("Wi-Fi", "192.168.0.2"),
+        ];
+        assert_eq!(
+            choose_ipv4(Some(ip("127.0.0.1")), &candidates),
+            Some(ip("192.168.0.2"))
+        );
+        assert_eq!(
+            choose_ipv4(Some(ip("169.254.10.2")), &candidates),
+            Some(ip("192.168.0.2"))
+        );
+    }
+
+    #[test]
+    fn no_interfaces_means_no_answer() {
+        assert_eq!(choose_ipv4(None, &[]), None);
+    }
 }

@@ -176,7 +176,8 @@ pub struct Offered {
 }
 
 /// One past send, as the history file stores it.
-#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct HistoryEntry {
     /// When the send started, in milliseconds since the Unix epoch.
     pub at: u64,

@@ -35,6 +35,7 @@
   --danger-soft: #fdeceb;
   --on-danger: #ffffff;
   --ok: #0e7a5c;
+  --caution: #8a5a00;
 
   --r: 16px;
   --r-sm: 11px;
@@ -85,6 +86,7 @@
     --danger-soft: rgb(255 138 128 / 12%);
     --on-danger: #2b0f0c;
     --ok: #3ec49a;
+    --caution: #e0b15c;
   }
 }
 
@@ -1016,6 +1018,15 @@ button {
 .lane[data-state="done"] .lane-fill,
 .lane[data-state="done"] .lane-head {
   background: var(--ok);
+}
+
+.lane[data-state="partial"] .lane-fill,
+.lane[data-state="partial"] .lane-head {
+  background: var(--caution);
+}
+
+.lane[data-state="refused"] .lane-fill {
+  background: var(--danger);
 }
 
 .lane[data-state="failed"] .lane-fill {

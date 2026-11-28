@@ -27,9 +27,13 @@ export function Lane({
     ? `${transfer.filesDone} of ${transfer.files} ${transfer.files === 1 ? "file" : "files"} · ${bytes(transfer.sent)} of ${bytes(transfer.total)}`
     : transfer.state === "done"
       ? `Saved · ${duration((transfer.endedAt ?? Date.now()) - transfer.startedAt)}`
-      : transfer.state === "cancelled"
-        ? `Cancelled after ${bytes(transfer.sent)}`
-        : `Failed · ${transfer.reason ?? "the peer stopped answering"}`;
+      : transfer.state === "partial"
+        ? `Saved ${transfer.filesDone} of ${transfer.files} · ${transfer.files - transfer.filesDone} refused`
+        : transfer.state === "refused"
+          ? "Nothing saved · every item refused"
+          : transfer.state === "cancelled"
+            ? `Cancelled after ${bytes(transfer.sent)}`
+            : `Failed · ${transfer.reason ?? "the peer stopped answering"}`;
 
   return (
     <div className="lane" data-state={transfer.state}>

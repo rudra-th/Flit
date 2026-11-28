@@ -433,8 +433,16 @@ impl Data {
             Ok(bytes) => {
                 serde_json::from_slice::<Vec<HistoryEntry>>(&bytes).unwrap_or_else(|err| {
                     // A history file is convenience data. Refusing to start the
-                    // app over it would be worse than losing it.
+                    // app over it would be worse than losing it; silently
+                    // replacing it on the next send would lose the evidence.
                     log::warn!("history at {} could not be read: {err}", path.display());
+                    let backup = path.with_extension(format!("json.bak.{}", now_ms()));
+                    if let Err(move_err) = std::fs::rename(&path, &backup) {
+                        log::warn!(
+                            "history at {} could not be moved aside: {move_err}",
+                            path.display()
+                        );
+                    }
                     Vec::new()
                 })
             }
@@ -616,4 +624,33 @@ pub fn now_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as u64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_field_gets_its_default() {
+        let entries: Vec<HistoryEntry> = serde_json::from_str(r#"[{"at":7}]"#).unwrap();
+        assert_eq!(entries[0].at, 7);
+        assert_eq!(entries[0].peer, "");
+        assert!(entries[0].paths.is_empty());
+    }
+
+    #[test]
+    fn a_bad_history_file_is_moved_aside() {
+        let dir = std::env::temp_dir().join(format!("flit-history-{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("history.json");
+        std::fs::write(&path, b"{ not json").unwrap();
+
+        let data = Data::load(path.clone());
+
+        assert!(data.history().is_empty());
+        assert!(!path.exists());
+        let files = std::fs::read_dir(&dir).unwrap().count();
+        assert_eq!(files, 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

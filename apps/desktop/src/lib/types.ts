@@ -161,7 +161,7 @@ export interface Transfer {
   sent: number;
   total: number;
   filesDone: number;
-  state: "running" | "done" | "failed" | "cancelled";
+  state: "running" | "done" | "partial" | "refused" | "failed" | "cancelled";
   reason: string | null;
   startedAt: number;
   endedAt: number | null;

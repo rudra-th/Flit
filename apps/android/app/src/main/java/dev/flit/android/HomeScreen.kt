@@ -1449,7 +1449,7 @@ private fun SettingsTab(
                 }.getOrNull()
             }
             Text(
-                text = "Flit $version \u00b7 pre-alpha. Files stay on the devices; " +
+                text = "Flit $version \u00b7 preview. Files stay on the devices; " +
                     "transfers are encrypted on this Wi-Fi.",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.ink3,
