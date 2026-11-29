@@ -62,6 +62,18 @@ the phone were receiving from a screen, which is the opposite direction.
    the run passed. It is deliberately labeled a preview; the Windows installer
    is still unsigned, and a store listing is remaining release work, not engine
    work.
+5. **Two destinations.** `v0.2.0` replaces the three-tab window with Send and
+   History, moves identity, the network doctor and every setting behind the
+   identity chip, and makes the tray the first thing you fill rather than the
+   devices. The desktop raises a toast for the two things worth interrupting
+   for, and the phone does the same through its own two channels. History holds
+   both directions, with a filter and a resend.
+6. **Updating itself.** The same release is the first that can replace itself:
+   a signed manifest, a download checked against Flit's own key, and an install
+   that restarts the app. Automatic checks are opt-in and off by default; the
+   phone opens the release page instead of installing anything. What this does
+   not do is make the Windows installer Authenticode-signed, which is still the
+   one thing standing between a first install and a warning screen.
 
 ## Not planned
 

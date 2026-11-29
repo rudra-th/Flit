@@ -842,14 +842,21 @@ export default function App() {
    * Delayed so it does not compete with the first paint or an arrival already
    * in flight, and once per session: a window that reopened from the tray is
    * not a new session, and a check every time would be a poll.
+   *
+   * The flag is spent the moment the stored preferences arrive, whether or not
+   * checks are on. Turning the switch on later already checks at once, so a
+   * second run here would be two requests for one decision. The timer is also
+   * left to run rather than torn down with the effect: changing any other
+   * preference inside those four seconds would otherwise cancel the check that
+   * launch had already decided on.
    */
   const checkedOnStart = useRef(false);
   useEffect(() => {
-    if (!settings?.updates || checkedOnStart.current) return;
+    if (settings === null || checkedOnStart.current) return;
     checkedOnStart.current = true;
-    const timer = window.setTimeout(() => void checkForUpdate(), 4000);
-    return () => window.clearTimeout(timer);
-  }, [settings?.updates, checkForUpdate]);
+    if (!settings.updates) return;
+    window.setTimeout(() => void checkForUpdate(), 4000);
+  }, [settings, checkForUpdate]);
 
   const peerList = useMemo(
     () =>
