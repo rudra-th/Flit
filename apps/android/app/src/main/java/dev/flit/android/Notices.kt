@@ -1,0 +1,148 @@
+package dev.flit.android
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
+
+/**
+ * The two things this app says while nobody is looking.
+ *
+ * A phone that is in a pocket cannot show a sheet, and a file that arrives with
+ * no word about it is a file the person finds days later. So exactly two
+ * moments earn a notification: a device asking to send something, and a receive
+ * that has finished. Progress has its own foreground notification and is
+ * already on screen; anything else would be an app that talks to itself.
+ *
+ * The offer one is tappable, and tapping it is the whole point: the activity
+ * comes forward and the question is already there to answer. A toast that only
+ * says something happened is a toast that wastes the trip.
+ */
+internal object Notices {
+    /** Which screen the tap wanted. Read by [MainActivity]. */
+    const val EXTRA_TARGET = "dev.flit.android.target"
+    const val TARGET_OFFER = "offer"
+    const val TARGET_RECEIVED = "received"
+
+    private const val OFFERS = "offers"
+    private const val SAVED = "saved"
+
+    /** One of each at a time: a second offer replaces the first, and the newest
+     * receive is the one worth pointing at. */
+    private const val OFFER_ID = 51
+    private const val SAVED_ID = 52
+
+    /** Create both channels. Cheap and idempotent, so it runs at every start. */
+    fun channels(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        manager.createNotificationChannel(
+            NotificationChannel(
+                OFFERS,
+                "Incoming transfers",
+                // A question needs to be seen; this is the one notification that
+                // is allowed to make a sound.
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = "A device asking to send you something"
+                setShowBadge(true)
+            },
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(
+                SAVED,
+                "Received files",
+                // Already happened, nothing to do: the list is there when the
+                // person opens it.
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = "Where a received file landed"
+                setShowBadge(false)
+            },
+        )
+    }
+
+    /**
+     * Whether anything may be posted at all.
+     *
+     * Android 13 is the first version where this is the person's decision; on
+     * older ones the only switch is the system's, and this cannot see it.
+     */
+    fun allowed(context: Context): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+
+    /** A device is asking to send something. */
+    fun offer(context: Context, from: String, files: Int) {
+        if (!allowed(context)) return
+        channels(context)
+        val who = from.trim().ifEmpty { "A device" }
+        val toast = base(context, OFFERS)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("$who wants to send ${count(files)}")
+            .setContentText("Tap to accept or decline.")
+            .setContentIntent(tap(context, OFFER_ID, TARGET_OFFER))
+            .setAutoCancel(true)
+            .build()
+        post(context, OFFER_ID, toast)
+    }
+
+    /** Files landed. The folder is the only thing worth adding to the count. */
+    fun saved(context: Context, files: Int, folder: String?) {
+        if (!allowed(context)) return
+        channels(context)
+        val where = folder?.trim().orEmpty()
+        val title = if (where.isEmpty()) {
+            "${count(files)} saved"
+        } else {
+            "${count(files)} saved to $where"
+        }
+        val toast = base(context, SAVED)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle(title)
+            .setContentIntent(tap(context, SAVED_ID, TARGET_RECEIVED))
+            .setAutoCancel(true)
+            .build()
+        post(context, SAVED_ID, toast)
+    }
+
+    /** The question was answered, or ran out: the notification goes with it. */
+    fun clearOffer(context: Context) {
+        context.getSystemService(NotificationManager::class.java)?.cancel(OFFER_ID)
+    }
+
+    private fun base(context: Context, channel: String): Notification.Builder =
+        Notification.Builder(context, channel)
+
+    private fun tap(context: Context, id: Int, target: String): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java)
+            .putExtra(EXTRA_TARGET, target)
+            // A tap on a notification is not a share, and must not be mistaken
+            // for one by [MainActivity.takeShare].
+            .setAction(Intent.ACTION_MAIN)
+        return PendingIntent.getActivity(
+            context,
+            id,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+    }
+
+    private fun post(context: Context, id: Int, toast: Notification) {
+        runCatching {
+            context.getSystemService(NotificationManager::class.java)?.notify(id, toast)
+        }
+    }
+
+    /** `1 file`, `3 files`. A count of one with an `s` is machine-written. */
+    private fun count(files: Int): String =
+        if (files == 1) "1 file" else "$files files"
+}

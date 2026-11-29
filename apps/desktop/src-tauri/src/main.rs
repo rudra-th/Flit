@@ -15,6 +15,7 @@ mod commands;
 mod config;
 mod dto;
 mod events;
+mod notify;
 mod state;
 mod tray;
 
@@ -28,6 +29,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             commands::status,
             commands::open_receive_folder,
@@ -60,10 +62,14 @@ fn main() {
             commands::answer_offer,
             commands::auto_accept,
             commands::set_auto_accept,
+            commands::set_notifications,
             commands::trusted_devices,
             commands::forget_trusted,
         ])
         .setup(|app| {
+            // Before the engine starts, because the first offer can arrive
+            // while this function is still running.
+            notify::listen(app.handle());
             match Shell::start(app.handle()) {
                 Ok(shell) => {
                     app.manage(shell);

@@ -250,6 +250,13 @@ function shareWanted(): boolean {
   return new URLSearchParams(location.search).get("demo") === "share";
 }
 
+/** `?demo=focus` points at the newest receive the way a toast click would, so
+ * the highlight can be reviewed without a notification to click. */
+function focusWanted(): boolean {
+  if (typeof location === "undefined") return false;
+  return new URLSearchParams(location.search).get("demo") === "focus";
+}
+
 interface Runner {
   timer: number;
   cancelled: boolean;
@@ -726,6 +733,10 @@ export function createDemo(): FlitBridge {
       policy.autoAccept = enabled;
     },
 
+    async setNotifications(enabled) {
+      settings.notifications = enabled;
+    },
+
     async trustedDevices() {
       return [...policy.trusted];
     },
@@ -775,6 +786,19 @@ export function createDemo(): FlitBridge {
         );
       }
       return () => listeners.delete(handler);
+    },
+
+    /** A browser has no toasts to click, so nothing ever points anywhere —
+     * except in `?demo=focus`, where the click is simulated once. */
+    async onOpen(handler) {
+      if (!focusWanted()) return () => {};
+      const newest = history.find((entry) => entry.direction === "received");
+      if (!newest) return () => {};
+      const timer = window.setTimeout(
+        () => handler({ target: "received", at: newest.at }),
+        700,
+      );
+      return () => window.clearTimeout(timer);
     },
   };
 }

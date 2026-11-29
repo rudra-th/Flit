@@ -88,6 +88,16 @@ data class HomeState(
      * comes back to Send, which is where the staged payload is.
      */
     val openSendAt: Int = 0,
+    /**
+     * Bumped when a notification is tapped. The screen watches it and comes
+     * back to Received, which is where the file it named is.
+     */
+    val openReceivedAt: Int = 0,
+    /**
+     * Whether the system has already been asked about notifications. Asked
+     * once, from the Received list, and never again after a no.
+     */
+    val noticesAsked: Boolean = false,
 )
 
 /** A destination the person typed: an address and the key it must prove. */
@@ -181,6 +191,19 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     /** The destination the last receive was written to, and where it went. */
     private var writer: DestinationWriter? = null
     private var writerKey: String? = null
+    /**
+     * Whether the screen is on. A notification is for the moments the person is
+     * somewhere else; an arrival they are already watching needs no toast.
+     */
+    @Volatile
+    private var visible = false
+    /**
+     * The names already accounted for in the receive folder. Null until the
+     * first read: what is in the folder at start is history, not news, and
+     * announcing twenty old files on launch is the kind of first impression an
+     * app never recovers from.
+     */
+    private var seenReceived: Set<String>? = null
 
     init {
         // A send that was in flight when the process died left its copies
@@ -227,8 +250,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                         trusted = trusted,
                         trustedNames = trustedNames,
                         receiveTreeName = settings.receiveTreeName,
+                        noticesAsked = settings.noticesAsked,
                     )
                 }
+                // The channels exist before the first offer can need one.
+                Notices.channels(app)
                 listen(open)
                 listenOffers(open)
                 poll()
@@ -357,15 +383,24 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
      * only has to take the sheet down.
      */
     private fun listenOffers(open: MobileEngine) {
+        val app = getApplication<Application>()
         open.watchOffers(object : OfferListener {
             override fun onOffer(offer: OfferEvent) {
                 _state.update { it.copy(offer = offer) }
+                // A question the person can already see needs no toast, and a
+                // toast on top of a sheet is two ways to answer one question.
+                if (!visible) {
+                    Notices.offer(app, offer.alias, offer.items.size)
+                }
             }
 
             override fun onOfferClosed(id: ULong, outcome: String) {
                 _state.update { current ->
                     if (current.offer?.id == id) current.copy(offer = null) else current
                 }
+                // The question is gone, so the notification that asked it goes
+                // too: a tap on it would now land on nothing.
+                Notices.clearOffer(app)
                 if (outcome == "timed_out") {
                     _state.update { it.copy(notice = "That offer timed out.") }
                 }
@@ -455,6 +490,55 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun openSend() {
         _state.update { it.copy(openSendAt = it.openSendAt + 1) }
+    }
+
+    /** A notification was tapped and it named the receive list. */
+    fun openReceived() {
+        _state.update { it.copy(openReceivedAt = it.openReceivedAt + 1) }
+    }
+
+    /**
+     * A notification was tapped.
+     *
+     * The activity has already come forward; this only puts the screen where
+     * the toast pointed. A question that closed while the toast sat in the
+     * shade is the one case worth a sentence, because the tap would otherwise
+     * do nothing at all.
+     */
+    fun openFromNotification(target: String) {
+        when (target) {
+            Notices.TARGET_RECEIVED -> openReceived()
+            Notices.TARGET_OFFER ->
+                if (_state.value.offer == null) {
+                    _state.update { it.copy(notice = "That transfer already closed.") }
+                }
+        }
+    }
+
+    /** Whether the screen is on, so arrivals know whether to speak. */
+    fun setVisible(on: Boolean) {
+        visible = on
+    }
+
+    /**
+     * The system was asked about notifications, and the answer is in.
+     *
+     * Written down whatever it was: a card that comes back after a no is a card
+     * that nags, and Android will not ask twice anyway.
+     */
+    fun markNoticesAsked() {
+        if (_state.value.noticesAsked) return
+        _state.update { it.copy(noticesAsked = true) }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                store.saveSettings(store.settings().copy(noticesAsked = true))
+            }
+        }
+    }
+
+    /** One sentence on screen, then gone. */
+    fun say(text: String) {
+        _state.update { it.copy(notice = text) }
     }
 
     /** Forget the destination, whichever kind it was. */
@@ -1004,6 +1088,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun refreshReceived() {
         val open = engine ?: return
+        val app = getApplication<Application>()
         viewModelScope.launch {
             val files = withContext(Dispatchers.IO) {
                 runCatching { open.received() }.getOrDefault(emptyList())
@@ -1011,6 +1096,27 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             val settings = withContext(Dispatchers.IO) { store.settings() }
             val notes = withContext(Dispatchers.IO) {
                 writerFor(settings).writeAll(files)
+            }
+            // The engine has no event for a receive on this side of the FFI,
+            // so the folder itself is the signal: names that were not here on
+            // the last read are the ones that just landed.
+            val seen = seenReceived
+            seenReceived = files.map { it.name }.toSet()
+            if (seen != null) {
+                val fresh = files.filterNot { it.name in seen }
+                // The person is looking at the list; a toast about a row that
+                // just appeared in front of them is noise.
+                if (fresh.isNotEmpty() && !visible) {
+                    // The folder is named only when every one of them actually
+                    // reached it: a copy that was refused is still a received
+                    // file, but it is not in the folder the toast would claim.
+                    val folder = if (fresh.all { notes[it.name]?.ok == true }) {
+                        notes[fresh.first().name]?.folder?.takeIf { it.isNotBlank() }
+                    } else {
+                        null
+                    }
+                    Notices.saved(app, fresh.size, folder)
+                }
             }
             // A row the person removed stays removed even when the folder is
             // re-read before the delete commits: it is still on disk.
@@ -1064,7 +1170,12 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             withContext(Dispatchers.IO) {
-                store.saveSettings(Settings(receiveTree = tree.toString(), receiveTreeName = name))
+                // The folder is the only thing this changes; everything else in
+                // settings, including whether Android has been asked about
+                // notifications, is carried over.
+                store.saveSettings(
+                    store.settings().copy(receiveTree = tree.toString(), receiveTreeName = name),
+                )
             }
             writer = null
             writerKey = null
@@ -1086,7 +1197,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                             Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
                     )
                 }
-                store.saveSettings(Settings())
+                store.saveSettings(
+                    store.settings().copy(receiveTree = null, receiveTreeName = null),
+                )
             }
             writer = null
             writerKey = null

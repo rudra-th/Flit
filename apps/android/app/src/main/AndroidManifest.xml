@@ -11,10 +11,13 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
     <!-- A transfer outlives the screen going dark, so it runs as a dataSync
-         foreground service. No notification permission is requested: on
-         Android 13+ the service still runs with the notification hidden. -->
+         foreground service. The service's own notification is the price of
+         that and stays hidden; the visible ones are asked for separately, in
+         the Received list, on the versions of Android that have a runtime
+         permission for them. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- A received .apk can be opened into the installer. This is a normal
          permission: the system only asks the user to allow installs from

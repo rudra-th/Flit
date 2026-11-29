@@ -17,6 +17,7 @@ import type {
   Doctor,
   EngineEvent,
   HistoryEntry,
+  OpenTarget,
   Peer,
   Settings,
   SetFolder,
@@ -39,6 +40,8 @@ export interface FlitBridge {
   setDeviceType(kind: DeviceType): Promise<Applied>;
   /** Turn discovery on or off. The shell restarts to apply it. */
   setDiscovery(enabled: boolean): Promise<Applied>;
+  /** Turn operating-system notifications on or off. Immediate. */
+  setNotifications(enabled: boolean): Promise<void>;
   /** Save both ports at once, so one decision is one restart. */
   setPorts(control: number, discovery: number): Promise<Applied>;
   /** Change the name other devices see. The shell restarts to announce it. */
@@ -92,6 +95,9 @@ export interface FlitBridge {
   trustedDevices(): Promise<string[]>;
   forgetTrusted(fingerprint: string): Promise<boolean>;
   subscribe(handler: (event: EngineEvent) => void): Promise<() => void>;
+  /** Where a clicked notification points. About the window, not a transfer,
+   * so it is its own channel rather than a kind of engine event. */
+  onOpen(handler: (target: OpenTarget) => void): Promise<() => void>;
 }
 
 function inShell(): boolean {
@@ -157,6 +163,7 @@ const shell: FlitBridge = {
     invoke<boolean>("answer_offer", { id, accept, remember }),
   autoAccept: () => invoke<boolean>("auto_accept"),
   setAutoAccept: (enabled) => invoke<void>("set_auto_accept", { enabled }),
+  setNotifications: (enabled) => invoke<void>("set_notifications", { enabled }),
   trustedDevices: () => invoke<string[]>("trusted_devices"),
   forgetTrusted: (fingerprint) =>
     invoke<boolean>("forget_trusted", { fingerprint }),
@@ -178,6 +185,9 @@ const shell: FlitBridge = {
   },
   async subscribe(handler) {
     return listen<EngineEvent>("flit://event", (event) => handler(event.payload));
+  },
+  async onOpen(handler) {
+    return listen<OpenTarget>("flit://open", (event) => handler(event.payload));
   },
 };
 

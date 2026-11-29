@@ -14,6 +14,7 @@ import type {
   HistoryEntry,
   ItemOutcome,
   Offer,
+  OpenTarget,
   Peer,
   ReceivingPolicy,
   Settings,
@@ -70,6 +71,8 @@ export default function App() {
   const [toast, setToast] = useState<Toast | null>(null);
   /** The question on screen, if a device is waiting for an answer. */
   const [offer, setOffer] = useState<Offer | null>(null);
+  /** A row a notification sent the person to, until it has been shown. */
+  const [focusAt, setFocusAt] = useState<number | null>(null);
   /** The browser share whose address is on screen, if one is open. */
   const [share, setShare] = useState<Share | null>(null);
   /** The share picker is being answered; a second click would open another. */
@@ -94,6 +97,10 @@ export default function App() {
   trayRef.current = tray;
   const statusRef = useRef(status);
   statusRef.current = status;
+  /** The question on screen, for the notification handler: a click that lands
+   * after the offer closed must say so instead of doing nothing. */
+  const offerRef = useRef(offer);
+  offerRef.current = offer;
   const bridgeRef = useRef<FlitBridge | null>(null);
   bridgeRef.current = bridge;
   const samples = useRef(new Map<number, Sample>());
@@ -143,6 +150,28 @@ export default function App() {
     const hash = `#${next}`;
     if (window.location.hash !== hash) window.location.hash = hash;
   }, []);
+
+  /**
+   * A notification was clicked.
+   *
+   * The shell has already brought the window forward, so this is only where the
+   * click lands: the row that arrived, or the question that is waiting. A toast
+   * can outlive what it pointed at, and a click that does nothing is worse than
+   * one that says why.
+   */
+  const openFromNotification = useCallback(
+    (target: OpenTarget) => {
+      if (target.target === "received" && typeof target.at === "number") {
+        go("history");
+        setFocusAt(target.at);
+        return;
+      }
+      if (target.target === "offer" && offerRef.current === null) {
+        say("That transfer already closed.", "bad");
+      }
+    },
+    [go, say],
+  );
 
   /** Save a new name. The shell restarts to announce it, so the toast is the
    * last thing this window says. */
@@ -303,6 +332,29 @@ export default function App() {
           if (applied.restarting) say("Saved. Flit is restarting to use it.");
         })
         .catch((error) => say(describe(error), "bad"));
+    },
+    [say],
+  );
+
+  /**
+   * Turn operating-system notifications on or off.
+   *
+   * Drawn at once and undone if the shell refuses, for the same reason as the
+   * switch above: the switch is the only feedback there is.
+   */
+  const toggleNotifications = useCallback(
+    (enabled: boolean) => {
+      const live = bridgeRef.current;
+      if (!live) return;
+      setSettings((current) =>
+        current === null ? current : { ...current, notifications: enabled },
+      );
+      void live.setNotifications(enabled).catch((error) => {
+        setSettings((current) =>
+          current === null ? current : { ...current, notifications: !enabled },
+        );
+        say(describe(error), "bad");
+      });
     },
     [say],
   );
@@ -689,6 +741,7 @@ export default function App() {
         setShare(open);
 
         cleanups.push(await live.subscribe(handleEvent));
+        cleanups.push(await live.onOpen(openFromNotification));
         cleanups.push(
           await watchDrag((event) => {
             if (event.type === "drop") {
@@ -710,7 +763,7 @@ export default function App() {
       disposed = true;
       for (const off of cleanups) off();
     };
-  }, [addPaths, handleEvent, say]);
+  }, [addPaths, handleEvent, openFromNotification, say]);
 
   const peerList = useMemo(
     () =>
@@ -1154,6 +1207,8 @@ export default function App() {
         ) : (
           <HistoryView
             history={history}
+            focus={focusAt}
+            onFocused={() => setFocusAt(null)}
             onResend={(entry) => {
               void resend(entry);
             }}
@@ -1185,6 +1240,7 @@ export default function App() {
           onDeviceType={chooseDeviceType}
           onDiscovery={toggleDiscovery}
           onPorts={savePorts}
+          onNotifications={toggleNotifications}
           onOpenFolder={() => {
             void bridgeRef.current?.openReceiveFolder().catch((error) => {
               say(describe(error), "bad");

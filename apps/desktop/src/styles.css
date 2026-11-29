@@ -1234,10 +1234,21 @@ button {
   gap: 14px;
   padding: 10px 18px;
   font-size: 13.5px;
+  /* The notification highlight is the only thing that changes a row's ground,
+     so the fade lives here: a class that comes and goes cannot animate its own
+     departure. */
+  transition: background-color 260ms ease;
 }
 
 .row + .row {
   border-top: 1px solid var(--line);
+}
+
+/* Pointed at by a notification. A tone step, not a flash: the row has to be
+   findable in a list of two hundred without the window looking like it wants
+   applause. It fades in over the row and out again on its own. */
+.row-lit {
+  background: var(--accent-soft);
 }
 
 .row-head {

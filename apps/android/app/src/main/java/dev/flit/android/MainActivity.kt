@@ -27,6 +27,9 @@ class MainActivity : ComponentActivity() {
         // pads itself with the safe area instead of guessing the heights.
         enableEdgeToEdge()
 
+        // Both channels exist before anything can need one.
+        Notices.channels(this)
+
         setContent {
             FlitTheme {
                 val state by home.state.collectAsStateWithLifecycle()
@@ -57,12 +60,15 @@ class MainActivity : ComponentActivity() {
                     onForgetTrusted = home::forgetTrusted,
                     onChooseReceiveTree = home::chooseReceiveTree,
                     onForgetReceiveTree = home::forgetReceiveTree,
+                    onNoticesAsked = home::markNoticesAsked,
+                    onSay = home::say,
                 )
             }
         }
 
         // The launch that carried the share is the one that is composed above.
         takeShare(intent)
+        takeTarget(intent)
     }
 
     /**
@@ -75,6 +81,32 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         takeShare(intent)
+        takeTarget(intent)
+    }
+
+    /**
+     * A tap on one of Flit's own notifications.
+     *
+     * The activity is already in front by the time this runs; the extra only
+     * says where inside it the toast pointed. It is removed so a relaunch of
+     * the same intent does not open the list a second time.
+     */
+    private fun takeTarget(intent: Intent?) {
+        val target = intent?.getStringExtra(Notices.EXTRA_TARGET) ?: return
+        intent.removeExtra(Notices.EXTRA_TARGET)
+        home.openFromNotification(target)
+    }
+
+    /** Whether the screen is on, which is what decides between a sheet and a
+     * notification for the same event. */
+    override fun onStart() {
+        super.onStart()
+        home.setVisible(true)
+    }
+
+    override fun onStop() {
+        home.setVisible(false)
+        super.onStop()
     }
 
     /**

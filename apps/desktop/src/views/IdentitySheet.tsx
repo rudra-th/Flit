@@ -265,16 +265,21 @@ function NameHead({
  * cannot be taken back from here. */
 function Receiving({
   policy,
+  settings,
   devices,
   onAutoAccept,
+  onNotifications,
   onForget,
 }: {
   policy: ReceivingPolicy;
+  settings: Settings | null;
   devices: Device[];
   onAutoAccept: (enabled: boolean) => void;
+  onNotifications: (enabled: boolean) => void;
   onForget: (fingerprint: string) => void;
 }) {
   const trusted = policy.trusted;
+  const told = settings?.notifications ?? true;
 
   return (
     <section className="sheet-section" aria-label="Receiving">
@@ -306,6 +311,30 @@ function Receiving({
       <p className="setting-note">
         Off is the default. While it is off, Flit asks before each transfer
         except for the devices you trust below.
+      </p>
+
+      <div className="setting-row">
+        <div className="setting-body">
+          <span className="setting-label">Tell me when a file arrives</span>
+          <span className="setting-value">
+            {told ? "On" : "Off — the window comes forward instead"}
+          </span>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={told}
+          aria-label="Tell me when a file arrives"
+          className="switch"
+          onClick={() => onNotifications(!told)}
+        >
+          <span className="switch-knob" aria-hidden />
+        </button>
+      </div>
+
+      <p className="setting-note">
+        One notification when a device asks to send something, and one when a
+        receive finishes. Nothing for progress you can already see.
       </p>
 
       <div className="sheet-subhead">Trusted devices</div>
@@ -363,6 +392,7 @@ export function IdentitySheet({
   onDeviceType,
   onDiscovery,
   onPorts,
+  onNotifications,
   onOpenFolder,
   onChangeFolder,
   onClose,
@@ -381,6 +411,7 @@ export function IdentitySheet({
   onDeviceType: (kind: DeviceType) => void;
   onDiscovery: (enabled: boolean) => void;
   onPorts: (control: number, discovery: number) => void;
+  onNotifications: (enabled: boolean) => void;
   onOpenFolder: () => void;
   onChangeFolder: () => void;
   onClose: () => void;
@@ -518,8 +549,10 @@ export function IdentitySheet({
 
           <Receiving
             policy={policy}
+            settings={settings}
             devices={devices}
             onAutoAccept={onAutoAccept}
+            onNotifications={onNotifications}
             onForget={onForget}
           />
 

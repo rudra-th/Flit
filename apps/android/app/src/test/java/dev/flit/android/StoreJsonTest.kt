@@ -114,6 +114,29 @@ class StoreJsonTest {
     }
 
     @Test
+    fun `having asked about notifications survives a folder that is forgotten`() {
+        // The two live in one file, and forgetting a destination must not make
+        // the permission card come back after the person already answered it.
+        val settings = Settings(
+            receiveTree = "content://tree/x",
+            receiveTreeName = "Documents",
+            noticesAsked = true,
+        )
+
+        assertEquals(settings, SettingsJson.read(SettingsJson.write(settings)))
+
+        val noFolder = Settings(noticesAsked = true)
+        assertEquals(noFolder, SettingsJson.read(SettingsJson.write(noFolder)))
+    }
+
+    @Test
+    fun `a settings file written before the permission existed reads as unasked`() {
+        val read = SettingsJson.read("""{"version":1,"receiveTree":"","receiveTreeName":""}""")
+
+        assertFalse(read.noticesAsked)
+    }
+
+    @Test
     fun `an older settings version is not read as this one`() {
         val read = SettingsJson.read("""{"version":0,"receiveTree":"content://tree/x"}""")
 

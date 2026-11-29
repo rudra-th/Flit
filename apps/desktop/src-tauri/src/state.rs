@@ -15,7 +15,7 @@ use std::{
 
 use flit_api::{DeviceType, ItemKind};
 use flit_core::{Engine, EngineConfig, Event, OfferId, OfferOutcome, PeerView, Received};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::{
@@ -377,6 +377,21 @@ impl Inner {
         }
         settings.control_port = control_port;
         settings.discovery_port = discovery_port;
+        save_settings(&self.settings_path, &settings);
+    }
+
+    /// Whether an arrival may raise an operating-system notification.
+    pub fn notifications(&self) -> bool {
+        self.lock_settings().notifications
+    }
+
+    /// Turn toasts on or off. Immediate: the next arrival reads this.
+    pub fn set_notifications(&self, enabled: bool) {
+        let mut settings = self.lock_settings();
+        if settings.notifications == enabled {
+            return;
+        }
+        settings.notifications = enabled;
         save_settings(&self.settings_path, &settings);
     }
 
@@ -867,6 +882,16 @@ impl Data {
     }
 }
 
+/// Whether the window is on screen and in front.
+///
+/// A hidden window reports unfocused on every platform, which is the answer
+/// wanted here: the person is not looking at Flit.
+fn in_front(app: &AppHandle) -> bool {
+    app.get_webview_window("main")
+        .and_then(|window| window.is_focused().ok())
+        .unwrap_or(false)
+}
+
 /// Forward engine events to the window until the engine is dropped.
 fn pump(inner: Arc<Inner>, app: AppHandle) {
     tauri::async_runtime::spawn(async move {
@@ -875,14 +900,33 @@ fn pump(inner: Arc<Inner>, app: AppHandle) {
             match events.recv().await {
                 Ok(event) => {
                     if let Some(ready) = inner.observe(event).await {
-                        // A question with no window in front is a question
-                        // nobody answers, and an unanswered offer becomes a
-                        // decline when it times out. Bring the window back for
-                        // the one event that is waiting on a person; an offer
-                        // the policy settled on its own never asks, so this
-                        // does not interrupt anything.
-                        if matches!(&ready, EngineEvent::IncomingOffer { .. }) {
-                            crate::tray::reveal(&app);
+                        // One interruption, not two. An offer with a window in
+                        // front is already a question on screen, so nothing is
+                        // raised; with the window in the tray the toast is what
+                        // asks, and the window stays where it is. Notifications
+                        // that are switched off fall back to bringing the
+                        // window forward, because a question nobody sees is a
+                        // decline, and a decline the person never saw is the
+                        // one outcome this app must not produce.
+                        let quiet = !inner.notifications() || in_front(&app);
+                        match &ready {
+                            EngineEvent::IncomingOffer { sender, items, .. } => {
+                                if quiet {
+                                    crate::tray::reveal(&app);
+                                } else {
+                                    crate::notify::offer(&app, sender, items.len());
+                                }
+                            }
+                            EngineEvent::Received { entry } if !quiet => {
+                                crate::notify::received(
+                                    &app,
+                                    inner.engine.root(),
+                                    entry.files,
+                                    &entry.paths,
+                                    entry.at,
+                                );
+                            }
+                            _ => {}
                         }
                         // A closed window is not an error: the engine keeps
                         // running in the tray until the user quits.

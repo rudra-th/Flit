@@ -26,6 +26,7 @@ function landingFolder(path: string | undefined): string {
 export function HistoryRow({
   entry,
   now,
+  lit,
   onResend,
   onOpen,
   onReveal,
@@ -33,6 +34,8 @@ export function HistoryRow({
   entry: HistoryEntry;
   /** Shared clock, so every row agrees on what "Today" means. */
   now?: number;
+  /** Pointed at by a notification, for the moment after it was clicked. */
+  lit?: boolean;
   /** Absent where the row is shown without actions, such as Recent. */
   onResend?: (entry: HistoryEntry) => void;
   onOpen?: (entry: HistoryEntry) => void;
@@ -46,7 +49,7 @@ export function HistoryRow({
   const folder = received ? landingFolder(entry.paths[0]) : "";
 
   return (
-    <div className="row">
+    <div className={lit ? "row row-lit" : "row"} data-at={entry.at}>
       <span className="when">{when(entry.at, now)}</span>
 
       <span className="who">

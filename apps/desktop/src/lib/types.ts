@@ -71,6 +71,17 @@ export interface Settings {
   updates: boolean;
 }
 
+/** Where a clicked notification points.
+ *
+ * Written by the shell onto the toast, and handed back on the click. It names
+ * a place in the window rather than carrying data, because the window already
+ * knows everything the toast said. */
+export interface OpenTarget {
+  target?: "offer" | "received";
+  /** The `at` of the row a received toast points at. */
+  at?: number;
+}
+
 /** What this computer does when another device asks to send something.
  *
  * Off is the default, and trust is always a fingerprint: a name is a claim, a

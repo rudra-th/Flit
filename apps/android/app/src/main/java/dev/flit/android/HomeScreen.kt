@@ -1,5 +1,6 @@
 ﻿package dev.flit.android
 
+import android.Manifest
 import android.net.Uri
 import android.os.Build
 import android.os.StatFs
@@ -77,6 +78,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.flit.android.ffi.OfferEvent
 import dev.flit.android.ffi.PeerInfo
 import dev.flit.android.ffi.ReceivedFile
@@ -129,6 +132,8 @@ fun HomeScreen(
     onForgetTrusted: (String) -> Unit,
     onChooseReceiveTree: (Uri) -> Unit,
     onForgetReceiveTree: () -> Unit,
+    onNoticesAsked: () -> Unit,
+    onSay: (String) -> Unit,
 ) {
     val colors = FlitPalette.colors
     val context = LocalContext.current
@@ -181,6 +186,31 @@ fun HomeScreen(
         if (state.openSendAt > 0) tab = FlitTab.Send.name
     }
 
+    // A tap on a "files saved" notification opens the list the files are in.
+    LaunchedEffect(state.openReceivedAt) {
+        if (state.openReceivedAt > 0) tab = FlitTab.Received.name
+    }
+
+    // Android 13 asks about notifications at runtime. The card in Received is
+    // the only place that asks, and the answer is checked again on every
+    // return, because it can also be changed in the system settings.
+    var noticesAllowed by remember { mutableStateOf(Notices.allowed(context)) }
+    val noticesPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        noticesAllowed = granted
+        onNoticesAsked()
+        if (!granted) {
+            onSay(
+                "Notifications are off. Flit still receives files; they are in " +
+                    "Received when you open it.",
+            )
+        }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        noticesAllowed = Notices.allowed(context)
+    }
+
     // Renaming restarts the receiver, so the sentence arrives after the engine
     // is already coming back up. A toast keeps it out of the screen's layout.
     LaunchedEffect(state.notice) {
@@ -226,6 +256,11 @@ fun HomeScreen(
                     FlitTab.Received -> ReceiveTab(
                         state = state,
                         onActions = { fileActions = it },
+                        askNotices = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            !noticesAllowed && !state.noticesAsked,
+                        onAllowNotices = {
+                            noticesPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        },
                     )
                     FlitTab.Send -> SendTab(
                         state = state,
@@ -452,7 +487,13 @@ private fun IconTap(
  * as a thing, because this is the screen other devices send to.
  */
 @Composable
-private fun ReceiveTab(state: HomeState, onActions: (ReceivedFile) -> Unit) {
+private fun ReceiveTab(
+    state: HomeState,
+    onActions: (ReceivedFile) -> Unit,
+    /** Android has not been asked yet, and this version of it can be. */
+    askNotices: Boolean,
+    onAllowNotices: () -> Unit,
+) {
     val colors = FlitPalette.colors
 
     LazyColumn(
@@ -503,6 +544,37 @@ private fun ReceiveTab(state: HomeState, onActions: (ReceivedFile) -> Unit) {
                     else -> "${state.received.size} files"
                 },
             )
+        }
+
+        // Asked here, once, and not on first launch: a permission dialog before
+        // the person has received anything is a dialog about nothing. After a
+        // no the row is gone for good — the system will not ask again either.
+        if (askNotices) {
+            item(key = "notices") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Get told when a file arrives",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "One notification for an offer, and one when a " +
+                                "file has landed.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.ink3,
+                        )
+                    }
+                    TextButton(onClick = onAllowNotices) {
+                        Text("Allow", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
         }
 
         // A copy is written out as each file lands, so the answer to "where did

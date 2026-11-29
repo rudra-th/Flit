@@ -27,6 +27,10 @@ tauri-plugin-dialog = "2"
 # (`explorer /select,`, `open -R`, `xdg-open` on the parent). The plugin is the
 # official wrapper for exactly that, so the row's two actions are one call each.
 tauri-plugin-opener = "2"
+# Native toasts. Windows notifications are WinRT; doing them by hand is more
+# code than a plugin, and a notification that does not appear is worse than
+# none because the person waits for a file nobody told them about.
+tauri-plugin-notification = "2"
 tokio = { version = "1", features = ["sync", "net", "time"] }
 
 # This shell is its own workspace so a Rust gate or CI job that only builds the

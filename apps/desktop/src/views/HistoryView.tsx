@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { HistoryHead, HistoryRow } from "../components/HistoryRow";
 import { bytes, when } from "../lib/format";
@@ -19,12 +19,20 @@ const FILTERS: { id: Filter; label: string }[] = [
  * looking for a file rarely remembers which way it went. */
 export function HistoryView({
   history,
+  focus,
+  onFocused,
   onResend,
   onOpen,
   onReveal,
   onClear,
 }: {
   history: HistoryEntry[];
+  /** The `at` of a row a notification pointed at, if one is waiting to be
+   * shown. */
+  focus?: number | null;
+  /** Called once the row has been pointed at, so the same toast can point at it
+   * again later. */
+  onFocused?: () => void;
   onResend: (entry: HistoryEntry) => void;
   onOpen: (entry: HistoryEntry) => void;
   onReveal: (entry: HistoryEntry) => void;
@@ -32,11 +40,49 @@ export function HistoryView({
 }) {
   const [now, setNow] = useState(() => Date.now());
   const [filter, setFilter] = useState<Filter>("all");
+  /** The row a notification sent the person to, while it is still worth
+   * pointing out. */
+  const [lit, setLit] = useState<number | null>(null);
+  const rows = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
+
+  /** The callback is read through a ref so the effect below depends on the row
+   * it was asked for and nothing else. */
+  const pointed = useRef(onFocused);
+  pointed.current = onFocused;
+
+  // A click on a notification is a promise that the row is there. If the
+  // current filter would hide it, the filter gives way: the person asked for
+  // that row, not for the filter they left behind.
+  useEffect(() => {
+    if (focus === undefined || focus === null) return;
+    setFilter((current) => (current === "sent" ? "all" : current));
+    setLit(focus);
+    pointed.current?.();
+  }, [focus]);
+
+  // The highlight owns its own clock. The parent clears `focus` as soon as the
+  // row has been pointed at, so a timer that lived in the effect above would be
+  // torn down before it ever fired and the row would stay lit all session.
+  useEffect(() => {
+    if (lit === null) return;
+    // One frame later, so a row the filter was hiding exists by the time it is
+    // looked for.
+    const frame = window.requestAnimationFrame(() => {
+      rows.current
+        ?.querySelector<HTMLElement>(`[data-at="${lit}"]`)
+        ?.scrollIntoView({ block: "center", behavior: "smooth" });
+    });
+    const timer = window.setTimeout(() => setLit(null), 2600);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [lit]);
 
   const sent = useMemo(
     () => history.filter((entry) => entry.direction === "sent"),
@@ -92,7 +138,7 @@ export function HistoryView({
       </div>
 
       <section className="panel" aria-label="Transfers">
-        <div className="rows">
+        <div className="rows" ref={rows}>
           {shown.length === 0 ? (
             <p className="lines-empty">
               {history.length === 0
@@ -109,6 +155,7 @@ export function HistoryView({
                   key={`${entry.at}-${entry.direction}-${entry.fingerprint}-${index}`}
                   entry={entry}
                   now={now}
+                  lit={lit !== null && entry.at === lit}
                   onResend={onResend}
                   onOpen={onOpen}
                   onReveal={onReveal}

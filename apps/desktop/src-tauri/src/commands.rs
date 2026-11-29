@@ -620,6 +620,13 @@ pub fn set_auto_accept(shell: State<'_, Shell>, enabled: bool) {
     shell.inner.set_auto_accept(enabled);
 }
 
+/// Turn operating-system notifications on or off. Persisted, and immediate:
+/// the next arrival reads it.
+#[tauri::command]
+pub fn set_notifications(shell: State<'_, Shell>, enabled: bool) {
+    shell.inner.set_notifications(enabled);
+}
+
 /// The fingerprints this computer takes without asking, sorted.
 #[tauri::command]
 pub fn trusted_devices(shell: State<'_, Shell>) -> Vec<String> {

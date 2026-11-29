@@ -42,6 +42,12 @@ internal data class Settings(
     val receiveTree: String? = null,
     /** The name that tree calls itself, for the sentence that says where. */
     val receiveTreeName: String? = null,
+    /**
+     * Whether Android has already been asked to let Flit post notifications.
+     * Not a choice the person made — the system's answer is — but the fact of
+     * having asked is what keeps the card from coming back after a no.
+     */
+    val noticesAsked: Boolean = false,
 )
 
 /**
@@ -137,14 +143,21 @@ internal object SettingsJson {
         if (json.optInt("version", 0) < VERSION) return Settings()
         val tree = json.optString("receiveTree").trim().ifEmpty { null }
         val name = json.optString("receiveTreeName").trim().ifEmpty { null }
-        // A name without a tree would be a sentence pointing nowhere.
-        return if (tree == null) Settings() else Settings(tree, name)
+        val asked = json.optBoolean("noticesAsked", false)
+        // A name without a tree would be a sentence pointing nowhere. The
+        // notification answer is not about the folder, so it survives.
+        return if (tree == null) {
+            Settings(noticesAsked = asked)
+        } else {
+            Settings(tree, name, asked)
+        }
     }
 
     fun write(settings: Settings): String = JSONObject().apply {
         put("version", VERSION)
         put("receiveTree", settings.receiveTree ?: "")
         put("receiveTreeName", settings.receiveTreeName ?: "")
+        put("noticesAsked", settings.noticesAsked)
     }.toString()
 }
 
