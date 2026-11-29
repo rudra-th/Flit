@@ -127,9 +127,12 @@ jobs:
       # A release build has to be signed, or the updater will refuse what it
       # downloads. A build on a branch also has to succeed where the secret is
       # not available (a fork's pull request), so: the real key when there is
-      # one, a throwaway key otherwise. A signature from a throwaway key is
-      # worthless, which is why the tag-only release job below refuses to
-      # publish without one made by the real key.
+      # one, a throwaway key otherwise.
+      #
+      # A throwaway key still produces a `.sig`, which is why the release job's
+      # "is there a signature" check cannot tell the two apart — it would find
+      # one and publish a manifest no installed Flit can verify. So a tag with
+      # no secret stops here, in a minute, instead of after a full build.
       - name: Updater signing key
         shell: pwsh
         env:
@@ -145,6 +148,8 @@ jobs:
             if ($env:RELEASE_PASSWORD) {
               "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$env:RELEASE_PASSWORD" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
             }
+          } elseif ($env:GITHUB_REF_TYPE -eq "tag") {
+            throw "TAURI_SIGNING_PRIVATE_KEY is not set. A release signed with a throwaway key cannot be verified by any installed Flit, so there is no point building one."
           } else {
             Write-Host "::warning::TAURI_SIGNING_PRIVATE_KEY is not set; signing with a throwaway key."
             npm run tauri -- signer generate --ci -w "$env:RUNNER_TEMP\flit-ci.key" -f | Out-Null
