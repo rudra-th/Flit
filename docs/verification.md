@@ -60,10 +60,15 @@ answer was delivered.
 The desktop shell runs the same engine and the same two rules, with a dialog
 instead of a sheet. What to check once, on Windows:
 
-- With the window hidden in the tray, an offer brings it back to the front.
-  Without that, nobody would answer and the offer would time out.
-- "Accept every device" survives a restart, and so does the trusted list
-  (`consent.json`, beside the identity).
+- One interruption, not two. With notifications on and the window not in front,
+  an offer raises a toast and the window stays where it is; with notifications
+  off, the window comes forward instead, because a question nobody sees is a
+  decline. With the window in front, the offer is the dialog and nothing else is
+  raised.
+- "Accept every device" survives a restart, and so does the trusted list. Both
+  live in `policy.json`, beside the identity; a `consent.json` from an older
+  build is migrated into it once, and a file that will not parse is moved to
+  `policy.json.bad` rather than quietly reset.
 - A trusted row shows the device's current name and its key; Forget makes the
   next send ask again.
 - Escape and a click outside the dialog both decline, and a late answer says
@@ -72,4 +77,45 @@ instead of a sheet. What to check once, on Windows:
   computer on the same Wi-Fi opens the address and downloads the file under its
   own name. Stop makes the address stop answering, and a share left alone
   closes itself after ten minutes and takes the panel with it.
+
+## The update path
+
+The desktop can replace itself, and the parts of that are worth checking by hand
+are the ones a unit test cannot reach: a real download, a real restart, and a
+signature that must be refused.
+
+Start with the manifest, which is what the app actually reads:
+
+```sh
+curl -s https://github.com/rudra-th/Flit/releases/latest/download/latest.json
+```
+
+It should name the released version and, under `windows-x86_64`, a `signature`
+and the URL of that version's setup executable. That URL has to match the asset
+the release job uploads (`Flit-<version>-windows-x64-setup.exe`); a mismatch is a
+404 at install time, not at check time, so it is worth reading once per release.
+
+Then, in the identity sheet:
+
+| # | Case | Expected |
+|---|------|----------|
+| 1 | A fresh install, checks never turned on | The row says "New versions" and offers Check now; nothing is requested at start |
+| 2 | Check now with no newer release | "Flit <version> is the newest version", and the switch stays off |
+| 3 | Turn the switch on | A check starts at once, and another runs four seconds after the next launch — once per session, not per window |
+| 4 | Check now with a newer release | "Flit <version> is available" and an accent **Install and restart** |
+| 5 | Install and restart | The download shows bytes and a percentage, the app closes and reopens, and the sheet's Build line reads the new version |
+| 6 | Pull the network mid-download | The install fails with a sentence and the old app is still running |
+| 7 | A manifest whose `signature` is wrong | Refused before anything runs, with a sentence; nothing is executed |
+| 8 | The phone's Settings → Check for updates | The release page opens in a browser; the app does not install anything itself |
+
+Case 7 is the one that matters. To exercise it without publishing anything, point
+`plugins.updater.endpoints` at a local server in a development build and serve a
+copy of `latest.json` with one character changed in the `signature`; the install
+must fail rather than start the executable. A hand-written verifier for a
+signature format is worse than no updater, so this is the case that says whether
+the plugin is being trusted for the right reason.
+
+Case 3 is the one that is easy to get wrong: the check has to be once per
+session. A window reopened from the tray is not a new session, and a check every
+time the window appears would be a poll.
 

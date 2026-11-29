@@ -3,21 +3,27 @@
 **Files, straight across.** Send a folder from one device to another over your
 own network. No account, no cloud, no configuration.
 
-> **Status: pre-alpha, feature-complete for v1.** The protocol is specified, and
+> **Status: preview, feature-complete for v1.** The protocol is specified, and
 > the engine works: identity, path safety, the pinned TLS 1.3 transport,
 > discovery, multi-file sessions, inline text items, and resume across a sender
 > restart. A folder with ten thousand files goes over in one session, every item
 > is verified end to end before it gets its real name, and re-running an
 > interrupted send streams only the bytes the receiver still needs. Nothing
 > lands without an answer: the receiver asks before a transfer, and "always
-> accept" remembers a key rather than a name. The desktop window is built on the
-> engine facade (`flit-core`): nearby devices, drag and drop, live progress with
-> a cancel, past sends, a network doctor, the consent question, and a browser
-> share. The Android app is in `apps/android`, with the same receiving rules and
-> the same browser share. A borrowed computer needs nothing installed: the
-> sender serves a read-only page on port 47822, and nothing is uploaded. The
-> [0.1.2 preview](https://github.com/rudra-th/Flit/releases/tag/v0.1.2) is the
-> first build with signing on the phone: the Windows installer is still unsigned,
+> accept" remembers a key rather than a name.
+>
+> 0.2 is one window with two destinations. **Send** is the tray: put files, a
+> folder or a line of text in it, tick the devices, send. **History** is one list
+> of everything that crossed, in both directions, and it is where a notification
+> takes you. Identity, the network doctor and every setting live behind the chip
+> in the corner, because they are things you check rather than places you work.
+> The desktop can replace itself with a signed download, and the sheet says so
+> plainly. The Android app is in `apps/android`, with the same receiving rules,
+> the same browser share and the same two destinations. A borrowed computer needs
+> nothing installed: the sender serves a read-only page on port 47822, and
+> nothing is uploaded. The
+> [0.2.0 preview](https://github.com/rudra-th/Flit/releases/tag/v0.2.0) is the
+> first build that can update itself: the Windows installer is still unsigned,
 > the APK is signed with Flit's own release key, and both say so.
 
 **[getflit.surge.sh](https://getflit.surge.sh)** is the page that explains it: the
@@ -106,13 +112,15 @@ npm install
 npm run tauri dev
 ```
 
-The window puts the devices on the network in front of you: drop files on it,
-pick a device, and the lane shows what has crossed the wire with a cancel beside
-it. Paste puts whatever is on the clipboard in the tray as text — a link or a
-note leaves without a file ever touching the disk. Closing the window does not
-stop receiving — Flit stays in the tray, and quitting is a tray menu item,
-because a transfer app that stops listening the moment its window is dismissed
-is not doing its job.
+The window is the tray and the list. Drop files on it, or add a folder or a line
+of text, then tick the devices you want and send once; the lane shows what has
+crossed the wire with a cancel beside it. Paste puts whatever is on the clipboard
+in the tray as text — a link or a note leaves without a file ever touching the
+disk. History holds everything that crossed, in both directions, with a filter
+and a way to send the same thing again. Closing the window does not stop
+receiving — Flit stays in the tray, and quitting is a tray menu item, because a
+transfer app that stops listening the moment its window is dismissed is not doing
+its job.
 
 `npm run dev` opens the same window in a browser against a demo engine, which is
 how the design gets reviewed without a display. That demo code is compiled out of
@@ -131,19 +139,30 @@ CI runs the same check, plus the frontend build, on every push.
 
 ### Install on Windows
 
-The [0.1.2 pre-release](https://github.com/rudra-th/Flit/releases/tag/v0.1.2)
+The [0.2.0 preview](https://github.com/rudra-th/Flit/releases/tag/v0.2.0)
 contains the two ways to run the window:
 
-- `Flit-0.1.2-windows-x64-setup.exe` — a per-user NSIS installer. No administrator
+- `Flit-0.2.0-windows-x64-setup.exe` — a per-user NSIS installer. No administrator
   prompt, no `Program Files`; it installs under `%LOCALAPPDATA%\Flit` and adds a
   Start menu entry.
-- `Flit-0.1.2-windows-x64.zip` — the executable and this README, for machines
+- `Flit-0.2.0-windows-x64.zip` — the executable and this README, for machines
   where an installer is not allowed. Unzip it anywhere and run
   `flit-desktop.exe`.
 
 The Windows installer is unsigned. SmartScreen will warn the first time it runs;
 choose **More info → Run anyway** if the checksum in `SHA256SUMS.txt` matches the
-file you downloaded. A signed installer is the next release, not this one.
+file you downloaded.
+
+From 0.2 the installed app can replace itself. The release carries
+`latest.json`, a small manifest naming the version and the signature of the setup
+executable; Flit reads it, and **Install and restart** downloads that file,
+checks it against Flit's own key and swaps itself in. That signature is not a
+Windows certificate and does not stop SmartScreen warning on a first install —
+it proves the download is the file this project published, which is the part a
+person cannot check by eye. Automatic checks are off until you turn them on in
+the identity sheet; **Check now** works either way and does not opt you in. The
+request carries nothing about the machine, and it is the only thing Flit does
+that reaches outside your network.
 
 The installer fetches the WebView2 runtime if Windows 10 does not have it yet,
 so that first install needs a network connection. Windows 11 and an up-to-date
@@ -163,22 +182,22 @@ artifact, `flit-windows-x64`, for a commit that has no tag yet.
 
 ### Install on Android
 
-The same release carries `Flit-0.1.2-android.apk`, signed with Flit's release key
-for `arm64-v8a` and `x86_64`. It is a sideload build: no store, no update channel.
-With USB debugging on:
+The same release carries `Flit-0.2.0-android.apk`, signed with Flit's release key
+for `arm64-v8a` and `x86_64`. It is a sideload build: no store, and the app does
+not replace itself — Settings → **Check for updates** opens the release page in
+your browser, and installing stays a deliberate step. With USB debugging on:
 
 ```sh
 adb uninstall dev.flit.android   # only if a 0.1.1 debug build is installed
-adb install Flit-0.1.2-android.apk
+adb install Flit-0.2.0-android.apk
 ```
 
 The uninstall is a one-time cost. The 0.1.1 build was signed with CI's throwaway
 debug key, so Android refuses to upgrade across it; uninstalling wipes the
 identity, the trust list and the received files. From 0.1.2 on, every release
 carries the same signature, so `adb install -r` upgrades in place and keeps them.
-The release key lives in CI secrets; the debug APK that
-`android (apk)` builds on every push is still a test artifact and is not
-published.
+The release key lives in CI secrets; the debug APK that `android (apk)` builds on
+every push is still a test artifact and is not published.
 
 Received files are copied to the phone's public storage as they land:
 `Download/Flit` for documents and archives, `Pictures/Flit` and `Movies/Flit` for

@@ -72,9 +72,10 @@ The debug APK is signed with the debug key: fine for a phone you own, not for
 distribution. It carries `arm64-v8a` and `x86_64`; an old 32-bit phone will
 install and then fail to load the library.
 
-The published 0.1.2 build is signed with the release key, so it installs over
-itself from then on. The 0.1.1 debug build has to be uninstalled once, because
-its signature came from CI's throwaway key.
+Every published build since 0.1.2 is signed with the release key, so it installs
+over the last one; the app itself never replaces its own APK, and Settings →
+Check for updates opens the release page. The 0.1.1 debug build has to be
+uninstalled once, because its signature came from CI's throwaway key.
 
 ## What it asks for
 
