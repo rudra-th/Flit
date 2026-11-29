@@ -2,7 +2,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 
 import { CopyButton } from "../components/CopyButton";
 import { Sheet } from "../components/Sheet";
-import { hostPart, shortFingerprint } from "../lib/format";
+import { hostPart, percent, shortFingerprint, bytes } from "../lib/format";
 import type {
   Device,
   DeviceType,
@@ -10,6 +10,7 @@ import type {
   ReceivingPolicy,
   Settings,
   Status,
+  UpdateState,
 } from "../lib/types";
 import { DoctorView } from "./DoctorView";
 
@@ -376,6 +377,111 @@ function Receiving({
   );
 }
 
+/**
+ * Looking for a newer version, and installing one.
+ *
+ * The switch and the button are separate on purpose: checking by hand must not
+ * sign a person up for automatic checks. A switch that checks the moment it is
+ * turned on is the only way to tell it took.
+ */
+function Updates({
+  settings,
+  version,
+  update,
+  onUpdates,
+  onCheck,
+  onInstall,
+}: {
+  settings: Settings | null;
+  version: string | null;
+  update: UpdateState;
+  onUpdates: (enabled: boolean) => void;
+  onCheck: () => void;
+  onInstall: () => void;
+}) {
+  const auto = settings?.updates ?? false;
+  const checking = update.state === "checking";
+  const downloading = update.state === "downloading";
+
+  let headline = "New versions";
+  let detail: string | null = null;
+  if (checking) {
+    headline = "Checking\u2026";
+  } else if (update.state === "newest") {
+    headline = `Flit ${version ?? "this build"} is the newest version.`;
+  } else if (update.state === "found") {
+    headline = `Flit ${update.info.version} is available.`;
+  } else if (downloading) {
+    headline = "Downloading the update";
+    const { downloaded, total } = update.progress;
+    detail =
+      total === null
+        ? bytes(downloaded)
+        : `${bytes(downloaded)} of ${bytes(total)} \u00b7 ${percent(downloaded, total)}%`;
+  } else if (update.state === "failed") {
+    headline = "The check did not finish.";
+    detail = update.reason;
+  }
+
+  return (
+    <section className="sheet-section" aria-label="Updates">
+      <div className="sheet-subhead">Updates</div>
+
+      <div className="setting-row">
+        <div className="setting-body">
+          <span className="setting-label">Look for new versions</span>
+          <span className="setting-value">
+            {auto ? "On" : "Off \u2014 check yourself when you like"}
+          </span>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={auto}
+          aria-label="Look for new versions"
+          className="switch"
+          onClick={() => onUpdates(!auto)}
+        >
+          <span className="switch-knob" aria-hidden />
+        </button>
+      </div>
+
+      <div className="setting-row">
+        <div className="setting-body">
+          <span className="setting-label">{headline}</span>
+          {detail === null ? null : (
+            <span className="setting-value">{detail}</span>
+          )}
+        </div>
+        {update.state === "found" ? (
+          <button
+            type="button"
+            className="btn btn-accent"
+            onClick={onInstall}
+          >
+            Install and restart
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-quiet"
+            onClick={onCheck}
+            disabled={checking || downloading}
+          >
+            Check now
+          </button>
+        )}
+      </div>
+
+      <p className="setting-note">
+        A download is checked against Flit's own signature before it runs. The
+        Windows installer is not Authenticode-signed, so SmartScreen may still
+        warn on a first install.
+      </p>
+    </section>
+  );
+}
+
 /** Who this device is to everyone else: the name they see, the fingerprint
  * they pin, where it answers, and the network behind it. */
 export function IdentitySheet({
@@ -393,6 +499,10 @@ export function IdentitySheet({
   onDiscovery,
   onPorts,
   onNotifications,
+  onUpdates,
+  update,
+  onCheckUpdate,
+  onInstallUpdate,
   onOpenFolder,
   onChangeFolder,
   onClose,
@@ -412,6 +522,10 @@ export function IdentitySheet({
   onDiscovery: (enabled: boolean) => void;
   onPorts: (control: number, discovery: number) => void;
   onNotifications: (enabled: boolean) => void;
+  onUpdates: (enabled: boolean) => void;
+  update: UpdateState;
+  onCheckUpdate: () => void;
+  onInstallUpdate: () => void;
   onOpenFolder: () => void;
   onChangeFolder: () => void;
   onClose: () => void;
@@ -536,6 +650,15 @@ export function IdentitySheet({
                 &rsaquo;
               </span>
             </button>
+
+            <Updates
+              settings={settings}
+              version={status?.version ?? null}
+              update={update}
+              onUpdates={onUpdates}
+              onCheck={onCheckUpdate}
+              onInstall={onInstallUpdate}
+            />
 
             <Row
               label="Build"

@@ -15,18 +15,25 @@ use std::{
 use flit_api::MULTICAST_GROUP;
 use flit_core::{DiscoveryState, collect_targets};
 use if_addrs::IfAddr;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_opener::OpenerExt;
+use tauri_plugin_updater::UpdaterExt;
 use tokio::{net::TcpStream, time::timeout};
 
 use crate::{
     config::Settings,
     dto::{
         Applied, Check, Device, Discovery, Doctor, HistoryEntry, NetInterface, Peer, SetFolder,
-        ShareInfo, Status, TrayEntry,
+        ShareInfo, Status, TrayEntry, UpdateInfo, UpdateProgress,
     },
     state::Shell,
 };
+
+/// Where a download's progress is reported.
+///
+/// Separate from the engine channel because it is about this window's update
+/// row, not about a transfer.
+pub const UPDATE_PROGRESS: &str = "flit://update-progress";
 
 /// This device: the name, the fingerprint, and where it is listening.
 #[tauri::command]
@@ -625,6 +632,74 @@ pub fn set_auto_accept(shell: State<'_, Shell>, enabled: bool) {
 #[tauri::command]
 pub fn set_notifications(shell: State<'_, Shell>, enabled: bool) {
     shell.inner.set_notifications(enabled);
+}
+
+/// Turn automatic update checks on or off. Persisted.
+#[tauri::command]
+pub fn set_updates(shell: State<'_, Shell>, enabled: bool) {
+    shell.inner.set_updates(enabled);
+}
+
+/// Look for a newer version. `None` means this is the newest one.
+///
+/// The check reads a small JSON file from the release page and compares it to
+/// this build; it sends nothing about this machine, which is why it can be a
+/// single request rather than a telemetry decision.
+#[tauri::command]
+pub async fn check_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
+    let update = updater(&app)?
+        .check()
+        .await
+        .map_err(|err| format!("Could not reach the update server: {err}"))?;
+    Ok(update.map(|update| UpdateInfo {
+        version: update.version.clone(),
+        current: update.current_version.clone(),
+    }))
+}
+
+/// Download, verify and install the newer version, then reopen.
+///
+/// The check is repeated rather than reusing the sheet's answer: that answer
+/// can be minutes old, and installing a version the server has withdrawn is
+/// worse than asking again.
+#[tauri::command]
+pub async fn install_update(app: AppHandle) -> Result<(), String> {
+    let update = updater(&app)?
+        .check()
+        .await
+        .map_err(|err| format!("Could not reach the update server: {err}"))?
+        .ok_or_else(|| "Flit is already the newest version.".to_string())?;
+
+    let progress = app.clone();
+    update
+        .download_and_install(
+            move |downloaded, total| {
+                let _ = progress.emit(
+                    UPDATE_PROGRESS,
+                    UpdateProgress {
+                        downloaded: downloaded as u64,
+                        total,
+                    },
+                );
+            },
+            || {},
+        )
+        .await
+        .map_err(|err| format!("The update could not be installed: {err}"))?;
+
+    // The new binary is in place; this one is the old one. Nothing after this
+    // point runs, which is why the return type does not need a value.
+    app.restart();
+}
+
+/// The updater, or the reason this build has none.
+///
+/// A build without a public key cannot verify anything, and the plugin says so
+/// by refusing to be built — which is a startup failure, not something a person
+/// can act on from the sheet. This turns the impossible case into a sentence.
+fn updater(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, String> {
+    app.updater()
+        .map_err(|err| format!("This build cannot check for updates: {err}"))
 }
 
 /// The fingerprints this computer takes without asking, sorted.

@@ -82,6 +82,32 @@ export interface OpenTarget {
   at?: number;
 }
 
+/** A newer version the update server is offering. `null` from the check is
+ * "nothing newer", which is an answer, not an error. */
+export interface UpdateInfo {
+  version: string;
+  current: string;
+}
+
+/** How far a download has got. `total` is null when the server did not say. */
+export interface UpdateProgress {
+  downloaded: number;
+  total: number | null;
+}
+
+/** What the sheet's Updates group is showing.
+ *
+ * Not a wire shape: `newest` and `found` are answers a check produced, kept on
+ * screen long enough to be read. `downloading` carries the last progress event.
+ */
+export type UpdateState =
+  | { state: "idle" }
+  | { state: "checking" }
+  | { state: "newest" }
+  | { state: "found"; info: UpdateInfo }
+  | { state: "downloading"; progress: UpdateProgress }
+  | { state: "failed"; reason: string };
+
 /** What this computer does when another device asks to send something.
  *
  * Off is the default, and trust is always a fingerprint: a name is a claim, a

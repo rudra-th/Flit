@@ -30,6 +30,7 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             commands::status,
             commands::open_receive_folder,
@@ -63,6 +64,9 @@ fn main() {
             commands::auto_accept,
             commands::set_auto_accept,
             commands::set_notifications,
+            commands::set_updates,
+            commands::check_update,
+            commands::install_update,
             commands::trusted_devices,
             commands::forget_trusted,
         ])

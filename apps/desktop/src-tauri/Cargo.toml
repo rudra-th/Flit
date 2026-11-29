@@ -1,7 +1,7 @@
 [package]
 name = "flit-desktop"
 description = "Flit desktop shell: a small Tauri window over the engine"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
@@ -31,6 +31,11 @@ tauri-plugin-opener = "2"
 # code than a plugin, and a notification that does not appear is worse than
 # none because the person waits for a file nobody told them about.
 tauri-plugin-notification = "2"
+# Signed update check, download and install. The alternative is asking people to
+# re-download an installer by hand, and the signature is the part that makes a
+# download safe to run: a hand-written verifier for a signature format is worse
+# than no updater at all.
+tauri-plugin-updater = "2"
 tokio = { version = "1", features = ["sync", "net", "time"] }
 
 # This shell is its own workspace so a Rust gate or CI job that only builds the

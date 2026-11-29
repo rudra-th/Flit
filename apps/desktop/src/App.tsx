@@ -22,6 +22,7 @@ import type {
   Status,
   Transfer,
   TrayEntry,
+  UpdateState,
 } from "./lib/types";
 import { HistoryView } from "./views/HistoryView";
 import { IdentitySheet } from "./views/IdentitySheet";
@@ -84,6 +85,8 @@ export default function App() {
   });
   /** The stored preferences: device type, ports, discovery. */
   const [settings, setSettings] = useState<Settings | null>(null);
+  /** What the last update check said, and how far a download has got. */
+  const [update, setUpdate] = useState<UpdateState>({ state: "idle" });
 
   // Event handlers run outside React's render, so they read live values from
   // refs instead of from a closure captured at subscribe time.
@@ -357,6 +360,65 @@ export default function App() {
       });
     },
     [say],
+  );
+
+  /**
+   * Ask the release page whether it has something newer.
+   *
+   * A check in flight is not cancelled by a second press: the button is inert
+   * while it runs, and two answers would race each other into the same row.
+   */
+  const checkForUpdate = useCallback(async () => {
+    const live = bridgeRef.current;
+    if (!live) return;
+    setUpdate((current) => (current.state === "checking" ? current : { state: "checking" }));
+    try {
+      const info = await live.checkUpdate();
+      setUpdate(info === null ? { state: "newest" } : { state: "found", info });
+    } catch (error) {
+      setUpdate({ state: "failed", reason: describe(error) });
+    }
+  }, []);
+
+  /**
+   * Download and install, then reopen.
+   *
+   * The shell restarts the app on success, so nothing after the await runs; the
+   * catch is what the person sees when it does not.
+   */
+  const installUpdate = useCallback(async () => {
+    const live = bridgeRef.current;
+    if (!live) return;
+    setUpdate({ state: "downloading", progress: { downloaded: 0, total: null } });
+    try {
+      await live.installUpdate();
+    } catch (error) {
+      setUpdate({ state: "failed", reason: describe(error) });
+    }
+  }, []);
+
+  /**
+   * Turn automatic update checks on or off.
+   *
+   * Turning it on checks at once, because a switch that appears to do nothing
+   * is a switch people turn off again.
+   */
+  const toggleUpdates = useCallback(
+    (enabled: boolean) => {
+      const live = bridgeRef.current;
+      if (!live) return;
+      setSettings((current) =>
+        current === null ? current : { ...current, updates: enabled },
+      );
+      void live.setUpdates(enabled).catch((error) => {
+        setSettings((current) =>
+          current === null ? current : { ...current, updates: !enabled },
+        );
+        say(describe(error), "bad");
+      });
+      if (enabled) void checkForUpdate();
+    },
+    [checkForUpdate, say],
   );
 
   const addPaths = useCallback(
@@ -743,6 +805,15 @@ export default function App() {
         cleanups.push(await live.subscribe(handleEvent));
         cleanups.push(await live.onOpen(openFromNotification));
         cleanups.push(
+          await live.onUpdateProgress((progress) => {
+            setUpdate((current) =>
+              current.state === "downloading"
+                ? { state: "downloading", progress }
+                : current,
+            );
+          }),
+        );
+        cleanups.push(
           await watchDrag((event) => {
             if (event.type === "drop") {
               setDragging(false);
@@ -764,6 +835,21 @@ export default function App() {
       for (const off of cleanups) off();
     };
   }, [addPaths, handleEvent, openFromNotification, say]);
+
+  /**
+   * One check on start, when the person asked for them.
+   *
+   * Delayed so it does not compete with the first paint or an arrival already
+   * in flight, and once per session: a window that reopened from the tray is
+   * not a new session, and a check every time would be a poll.
+   */
+  const checkedOnStart = useRef(false);
+  useEffect(() => {
+    if (!settings?.updates || checkedOnStart.current) return;
+    checkedOnStart.current = true;
+    const timer = window.setTimeout(() => void checkForUpdate(), 4000);
+    return () => window.clearTimeout(timer);
+  }, [settings?.updates, checkForUpdate]);
 
   const peerList = useMemo(
     () =>
@@ -1241,6 +1327,14 @@ export default function App() {
           onDiscovery={toggleDiscovery}
           onPorts={savePorts}
           onNotifications={toggleNotifications}
+          onUpdates={toggleUpdates}
+          update={update}
+          onCheckUpdate={() => {
+            void checkForUpdate();
+          }}
+          onInstallUpdate={() => {
+            void installUpdate();
+          }}
           onOpenFolder={() => {
             void bridgeRef.current?.openReceiveFolder().catch((error) => {
               say(describe(error), "bad");

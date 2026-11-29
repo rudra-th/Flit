@@ -395,6 +395,16 @@ impl Inner {
         save_settings(&self.settings_path, &settings);
     }
 
+    /// Turn automatic update checks on or off, and write it down.
+    pub fn set_updates(&self, enabled: bool) {
+        let mut settings = self.lock_settings();
+        if settings.updates == enabled {
+            return;
+        }
+        settings.updates = enabled;
+        save_settings(&self.settings_path, &settings);
+    }
+
     /// Answer the question on screen. False when it had already closed.
     pub async fn answer(&self, id: u64, accept: bool, remember: bool) -> bool {
         let Some(pending) = self.take_offer(id) else {

@@ -1,6 +1,7 @@
 ﻿package dev.flit.android
 
 import android.Manifest
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.StatFs
@@ -339,6 +340,7 @@ fun HomeScreen(
                     onForgetTrusted = onForgetTrusted,
                     onChooseFolder = { receivePicker.launch(null) },
                     onForgetFolder = onForgetReceiveTree,
+                    onSay = onSay,
                 )
             }
         }
@@ -1622,6 +1624,7 @@ private fun SettingsSheet(
     onForgetTrusted: (String) -> Unit,
     onChooseFolder: () -> Unit,
     onForgetFolder: () -> Unit,
+    onSay: (String) -> Unit,
 ) {
     val colors = FlitPalette.colors
     val clipboard = LocalClipboardManager.current
@@ -1907,6 +1910,30 @@ private fun SettingsSheet(
             }
         }
 
+        item(key = "updates") {
+            Spacer(Modifier.height(20.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Check for updates",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = "Opens the release page in your browser. Installing " +
+                            "stays a deliberate sideload.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.ink3,
+                    )
+                }
+                TextButton(onClick = { openReleases(context, onSay) }) {
+                    Text("Open")
+                }
+            }
+        }
+
         item(key = "about") {
             Spacer(Modifier.height(24.dp))
             Text(
@@ -1923,6 +1950,23 @@ private fun SettingsSheet(
             )
         }
     }
+}
+
+/** Where the releases live. `latest` is the same address the desktop updater
+ * reads, so a person and an app arrive at the same page. */
+private const val RELEASES = "https://github.com/rudra-th/Flit/releases/latest"
+
+/**
+ * Hand the update to the browser.
+ *
+ * The phone does not self-install: an app that can replace itself from a URL is
+ * a much larger promise than this one makes, and installing stays a deliberate
+ * sideload until a store exists.
+ */
+private fun openReleases(context: android.content.Context, onSay: (String) -> Unit) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(RELEASES))
+    runCatching { context.startActivity(intent) }
+        .onFailure { onSay("No browser is available to open the release page.") }
 }
 
 // ------------------------------------------------------------- bottom bar --

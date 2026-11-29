@@ -32,7 +32,7 @@ const THIS_MACHINE: Status = {
   addr: "192.168.1.18:47821",
   root: "C:\\Users\\rhea\\Flit",
   proto: 1,
-  version: "0.1.0",
+  version: "0.2.0",
   discovery: { state: "running" },
 };
 
@@ -255,6 +255,13 @@ function shareWanted(): boolean {
 function focusWanted(): boolean {
   if (typeof location === "undefined") return false;
   return new URLSearchParams(location.search).get("demo") === "focus";
+}
+
+/** `?demo=update` makes the check find a version, so the one state that only
+ * appears after a real release can be reviewed before there is one. */
+function updateWanted(): boolean {
+  if (typeof location === "undefined") return false;
+  return new URLSearchParams(location.search).get("demo") === "update";
 }
 
 interface Runner {
@@ -737,6 +744,21 @@ export function createDemo(): FlitBridge {
       settings.notifications = enabled;
     },
 
+    async setUpdates(enabled) {
+      settings.updates = enabled;
+    },
+
+    /** A browser has no release page to ask, and pretending one exists would
+     * make the demo claim a version it cannot install. */
+    async checkUpdate() {
+      if (!updateWanted()) return null;
+      return { version: "0.3.0", current: "0.2.0" };
+    },
+
+    async installUpdate() {
+      throw new Error("The demo cannot install an update.");
+    },
+
     async trustedDevices() {
       return [...policy.trusted];
     },
@@ -799,6 +821,10 @@ export function createDemo(): FlitBridge {
         700,
       );
       return () => window.clearTimeout(timer);
+    },
+
+    async onUpdateProgress() {
+      return () => {};
     },
   };
 }

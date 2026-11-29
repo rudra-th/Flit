@@ -24,6 +24,8 @@ import type {
   Share,
   Status,
   TrayEntry,
+  UpdateInfo,
+  UpdateProgress,
 } from "./types";
 
 export interface FlitBridge {
@@ -42,6 +44,12 @@ export interface FlitBridge {
   setDiscovery(enabled: boolean): Promise<Applied>;
   /** Turn operating-system notifications on or off. Immediate. */
   setNotifications(enabled: boolean): Promise<void>;
+  /** Turn automatic update checks on or off. Persisted. */
+  setUpdates(enabled: boolean): Promise<void>;
+  /** Ask the release page whether it has something newer. `null` is "no". */
+  checkUpdate(): Promise<UpdateInfo | null>;
+  /** Download, verify and install it, then reopen. Does not return. */
+  installUpdate(): Promise<void>;
   /** Save both ports at once, so one decision is one restart. */
   setPorts(control: number, discovery: number): Promise<Applied>;
   /** Change the name other devices see. The shell restarts to announce it. */
@@ -98,6 +106,10 @@ export interface FlitBridge {
   /** Where a clicked notification points. About the window, not a transfer,
    * so it is its own channel rather than a kind of engine event. */
   onOpen(handler: (target: OpenTarget) => void): Promise<() => void>;
+  /** How far an update download has got. */
+  onUpdateProgress(
+    handler: (progress: UpdateProgress) => void,
+  ): Promise<() => void>;
 }
 
 function inShell(): boolean {
@@ -164,6 +176,9 @@ const shell: FlitBridge = {
   autoAccept: () => invoke<boolean>("auto_accept"),
   setAutoAccept: (enabled) => invoke<void>("set_auto_accept", { enabled }),
   setNotifications: (enabled) => invoke<void>("set_notifications", { enabled }),
+  setUpdates: (enabled) => invoke<void>("set_updates", { enabled }),
+  checkUpdate: () => invoke<UpdateInfo | null>("check_update"),
+  installUpdate: () => invoke<void>("install_update"),
   trustedDevices: () => invoke<string[]>("trusted_devices"),
   forgetTrusted: (fingerprint) =>
     invoke<boolean>("forget_trusted", { fingerprint }),
@@ -188,6 +203,11 @@ const shell: FlitBridge = {
   },
   async onOpen(handler) {
     return listen<OpenTarget>("flit://open", (event) => handler(event.payload));
+  },
+  async onUpdateProgress(handler) {
+    return listen<UpdateProgress>("flit://update-progress", (event) =>
+      handler(event.payload),
+    );
   },
 };
 

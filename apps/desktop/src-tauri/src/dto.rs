@@ -357,3 +357,27 @@ pub struct TrayEntry {
     /// How many bytes those files hold.
     pub bytes: u64,
 }
+
+/// A newer version the update server is offering.
+///
+/// `None` from the check is "nothing newer", which is an answer rather than an
+/// error, so it is not modelled here.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    /// Version the server has.
+    pub version: String,
+    /// Version running now.
+    pub current: String,
+}
+
+/// How far a download has got.
+///
+/// `total` is `None` when the server did not say how large the file is; a
+/// percentage invented from nothing would be a lie the sheet repeats.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProgress {
+    pub downloaded: u64,
+    pub total: Option<u64>,
+}

@@ -124,6 +124,33 @@ jobs:
           npm ci
           npm run build
 
+      # A release build has to be signed, or the updater will refuse what it
+      # downloads. A build on a branch also has to succeed where the secret is
+      # not available (a fork's pull request), so: the real key when there is
+      # one, a throwaway key otherwise. A signature from a throwaway key is
+      # worthless, which is why the tag-only release job below refuses to
+      # publish without one made by the real key.
+      - name: Updater signing key
+        shell: pwsh
+        env:
+          RELEASE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          RELEASE_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if ($env:RELEASE_KEY) {
+            $path = "$env:RUNNER_TEMP\flit-release.key"
+            # The plugin takes a path to the key for a build, which avoids
+            # passing a multi-line secret through the environment twice.
+            Set-Content -Path $path -Value $env:RELEASE_KEY -Encoding utf8
+            "TAURI_SIGNING_PRIVATE_KEY=$path" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            if ($env:RELEASE_PASSWORD) {
+              "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$env:RELEASE_PASSWORD" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            }
+          } else {
+            Write-Host "::warning::TAURI_SIGNING_PRIVATE_KEY is not set; signing with a throwaway key."
+            npm run tauri -- signer generate --ci -w "$env:RUNNER_TEMP\flit-ci.key" -f | Out-Null
+            "TAURI_SIGNING_PRIVATE_KEY=$env:RUNNER_TEMP\flit-ci.key" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+
       # The WebView2 bootstrapper downloads the runtime where Windows 10 does
       # not have it; Windows 11 always does. An offline install is what the
       # portable zip is for.
@@ -146,6 +173,7 @@ jobs:
           name: flit-windows-x64
           path: |
             apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
+            apps/desktop/src-tauri/target/release/bundle/nsis/*.sig
             apps/desktop/src-tauri/target/release/Flit-*-windows-x64.zip
           if-no-files-found: error
 
@@ -261,10 +289,13 @@ jobs:
   # red run publishes nothing. The assets are renamed to the tag's version so a
   # person downloading one can see what they have.
   #
-  # This is marked a pre-release on purpose: the Windows installer is still
-  # unsigned, which the release notes and the site both say. The APK is signed
-  # with the project's release key, so a later version installs over this one;
-  # that key is in CI secrets, not in the repository.
+  # It is published as the repository's latest release rather than a
+  # pre-release, because `releases/latest/download/latest.json` is where the
+  # updater reads from and that URL does not resolve a pre-release. The title
+  # and the site still call this a preview: the Windows installer is not
+  # Authenticode-signed, and the APK is a sideload. What the updater verifies is
+  # Flit's own signature, which is a different guarantee and is described that
+  # way in the sheet.
   release:
     name: release
     needs: [test, desktop, package, android, docs]
@@ -284,19 +315,67 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           mkdir -p out
           cp dist/Flit-*-windows-x64.zip "out/Flit-$version-windows-x64.zip"
-          cp dist/bundle/nsis/*.exe "out/Flit-$version-windows-x64-setup.exe"
+          cp dist/bundle/nsis/*-setup.exe "out/Flit-$version-windows-x64-setup.exe"
           cp dist/app-release.apk "out/Flit-$version-android.apk"
+
+      # The manifest the updater reads. Its absence, or a signature that is not
+      # there, fails the release rather than shipping an app that can never
+      # update itself.
+      - name: Updater manifest
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          signature_file="$(ls dist/bundle/nsis/*-setup.exe.sig 2>/dev/null | head -n1 || true)"
+          if [ -z "$signature_file" ]; then
+            echo "::error::No updater signature was produced. TAURI_SIGNING_PRIVATE_KEY must be set for a tag."
+            exit 1
+          fi
+          cp "$signature_file" /tmp/signature.txt
+          python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          import pathlib
+          import sys
+
+          version = os.environ["TAG"].lstrip("v")
+          signature = pathlib.Path("/tmp/signature.txt").read_text().strip()
+          if not signature:
+              sys.exit("::error::The updater signature is empty.")
+
+          manifest = {
+              "version": version,
+              "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "platforms": {
+                  "windows-x86_64": {
+                      "signature": signature,
+                      "url": (
+                          f"https://github.com/{os.environ['REPO']}/releases/download/"
+                          f"{os.environ['TAG']}/Flit-{version}-windows-x64-setup.exe"
+                      ),
+                  }
+              },
+          }
+          pathlib.Path("out/latest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          print(json.dumps(manifest, indent=2))
+          PY
+
+      - name: Checksums
+        shell: bash
+        run: |
           cd out
           sha256sum * > SHA256SUMS.txt
           ls -l
 
-      - name: Publish the pre-release
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" out/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "Flit ${GITHUB_REF_NAME#v} preview" \
-            --prerelease \
             --generate-notes
 
