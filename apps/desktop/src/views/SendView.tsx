@@ -15,8 +15,8 @@ import { Tray } from "../components/Tray";
 import { rate, shortFingerprint } from "../lib/format";
 import type { AddressTarget } from "../components/AddressDialog";
 import type {
+  Device,
   HistoryEntry,
-  Peer,
   Share,
   Status,
   Transfer,
@@ -31,7 +31,7 @@ import type {
  * recent sends only once there is history: an empty panel is not information. */
 export function SendView({
   status,
-  peers,
+  devices,
   selected,
   tray,
   transfers,
@@ -40,6 +40,9 @@ export function SendView({
   sharing,
   manual,
   onSelect,
+  onSelectByAddress,
+  onPin,
+  onTrust,
   onOpenAddress,
   onClearAddress,
   onAdd,
@@ -57,7 +60,7 @@ export function SendView({
   onOpenNetwork,
 }: {
   status: Status | null;
-  peers: Peer[];
+  devices: Device[];
   selected: string[];
   tray: TrayEntry[];
   transfers: Transfer[];
@@ -65,7 +68,10 @@ export function SendView({
   share: Share | null;
   sharing: boolean;
   manual: AddressTarget | null;
-  onSelect: (deviceId: string) => void;
+  onSelect: (device: Device) => void;
+  onSelectByAddress: (device: Device) => void;
+  onPin: (device: Device, pinned: boolean) => void;
+  onTrust: (device: Device, trusted: boolean) => void;
   onOpenAddress: () => void;
   onClearAddress: () => void;
   onAdd: () => void;
@@ -92,10 +98,15 @@ export function SendView({
   }, []);
 
   const running = transfers.filter((transfer) => transfer.state === "running");
-  const chosen = peers.filter((peer) => selected.includes(peer.deviceId));
+  const online = devices.filter((device) => device.online);
+  const pinnedRows = devices.filter((device) => device.pinned);
+  const nearbyRows = devices.filter((device) => device.online && !device.pinned);
+  const chosen = devices.filter(
+    (device) => device.deviceId !== null && selected.includes(device.deviceId),
+  );
   const target =
     manual !== null
-      ? manual.addr
+      ? (manual.label ?? manual.addr)
       : chosen.length === 1
         ? chosen[0].alias
         : chosen.length > 1
@@ -116,23 +127,40 @@ export function SendView({
       <>
         Discovery is off.{" "}
         <button type="button" className="link" onClick={onOpenAddress}>
-          Send by address
+          Connect by address
         </button>
         .
       </>
-    ) : peers.length === 0 ? (
+    ) : online.length === 0 ? (
       <>
         No device has answered yet.{" "}
         <strong>Check the other device is running Flit.</strong>
       </>
     ) : (
       <>
-        <strong>{peers.length === 1 ? "1 device" : `${peers.length} devices`}</strong>{" "}
+        <strong>
+          {online.length === 1 ? "1 device" : `${online.length} devices`}
+        </strong>{" "}
         {discovery?.state === "running"
           ? "on the local network"
           : "already found"}
       </>
     );
+
+  const row = (device: Device) => (
+    <DeviceRow
+      key={device.fingerprint}
+      device={device}
+      selected={device.deviceId !== null && selected.includes(device.deviceId)}
+      onSelect={() =>
+        device.online && device.deviceId !== null
+          ? onSelect(device)
+          : onSelectByAddress(device)
+      }
+      onPin={(pinned) => onPin(device, pinned)}
+      onTrust={(trusted) => onTrust(device, trusted)}
+    />
+  );
 
   return (
     <div className="page">
@@ -175,85 +203,103 @@ export function SendView({
       ) : null}
 
       <section className="panel" aria-label="Devices">
-        <div className="section-label">
-          Nearby
-          <span className="count">{peers.length}</span>
-          <span className="right">
-            {manual !== null ? (
-              "sending by address"
-            ) : peers.length > 0 ? (
-              <button
-                type="button"
-                className="link"
-                onClick={onOpenAddress}
-                title="Send to a device whose announcement did not arrive"
-              >
-                Send by address
-              </button>
-            ) : (
-              ""
-            )}
-          </span>
-        </div>
-
-        {manual !== null ? (
-          <div className="manual-target">
-            <span className="manual-icon" aria-hidden>
-              <AddressIcon size={16} />
-            </span>
-            <span className="manual-body">
-              <span className="manual-name mono">{manual.addr}</span>
-              <span className="manual-key">
-                key {shortFingerprint(manual.fingerprint)}&hellip; · chosen by
-                address
-              </span>
-            </span>
-            <button
-              type="button"
-              className="btn btn-quiet manual-action"
-              onClick={onOpenAddress}
-            >
-              Change
-            </button>
-            <button
-              type="button"
-              className="btn btn-quiet manual-action"
-              onClick={onClearAddress}
-            >
-              Remove
-            </button>
-          </div>
+        {pinnedRows.length > 0 ? (
+          <>
+            <div className="section-label">
+              Pinned
+              <span className="count">{pinnedRows.length}</span>
+              <span className="right">kept, online or not</span>
+            </div>
+            <div className="devices">{pinnedRows.map(row)}</div>
+          </>
         ) : null}
 
-        {peers.length === 0 ? (
-          manual !== null ? null : (
-            <div className="devices-empty">
-              <AlertIcon size={18} />
-              <span>
-                <strong>Nothing nearby.</strong> Both devices must be on the
-                same network.{" "}
-                <button type="button" className="link" onClick={onOpenAddress}>
-                  Send by address
-                </button>{" "}
-                <span className="dot">·</span>{" "}
-                <button type="button" className="link" onClick={onOpenNetwork}>
-                  Check the network
-                </button>
+        {/* A typed address is not a nearby device, and counting it as one would
+         * make the list's own number wrong. It gets its own group above them. */}
+        {manual !== null ? (
+          <>
+            <div className="section-label">
+              Address
+              <span className="right">not announced nearby</span>
+            </div>
+            <div className="manual-target">
+              <span className="manual-icon" aria-hidden>
+                <AddressIcon size={16} />
+              </span>
+              <span className="manual-body">
+                <span className="manual-name">
+                  {manual.label ?? manual.addr}
+                </span>
+                <span className="manual-key">
+                  {manual.label !== undefined ? (
+                    <span className="mono">{manual.addr}</span>
+                  ) : null}
+                  {manual.label !== undefined ? " · " : null}
+                  key {shortFingerprint(manual.fingerprint)}&hellip; ·{" "}
+                  {manual.pinned === true
+                    ? "pinned, sent by its saved address"
+                    : "chosen by address"}
+                </span>
+              </span>
+              <button
+                type="button"
+                className="btn btn-quiet manual-action"
+                onClick={onOpenAddress}
+              >
+                Change
+              </button>
+              <button
+                type="button"
+                className="btn btn-quiet manual-action"
+                onClick={onClearAddress}
+              >
+                Remove
+              </button>
+            </div>
+          </>
+        ) : null}
+
+        {manual === null || nearbyRows.length > 0 ? (
+          <>
+            <div className="section-label">
+              Nearby
+              <span className="count">{nearbyRows.length}</span>
+              <span className="right">
+                {manual === null && nearbyRows.length > 0 ? (
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={onOpenAddress}
+                    title="Send to a device whose announcement did not arrive"
+                  >
+                    Send by address
+                  </button>
+                ) : (
+                  ""
+                )}
               </span>
             </div>
-          )
-        ) : (
-          <div className="devices">
-            {peers.map((peer) => (
-              <DeviceRow
-                key={peer.deviceId}
-                peer={peer}
-                selected={selected.includes(peer.deviceId)}
-                onSelect={() => onSelect(peer.deviceId)}
-              />
-            ))}
-          </div>
-        )}
+
+            {nearbyRows.length === 0 ? (
+              <div className="devices-empty">
+                <AlertIcon size={18} />
+                <span>
+                  <strong>Nothing nearby.</strong> Both devices must be on the
+                  same network.{" "}
+                  <button type="button" className="link" onClick={onOpenAddress}>
+                    Send by address
+                  </button>{" "}
+                  <span className="dot">·</span>{" "}
+                  <button type="button" className="link" onClick={onOpenNetwork}>
+                    Check the network
+                  </button>
+                </span>
+              </div>
+            ) : (
+              <div className="devices">{nearbyRows.map(row)}</div>
+            )}
+          </>
+        ) : null}
       </section>
 
       <div className="section-gap">

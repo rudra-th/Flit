@@ -11,12 +11,16 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 
 import type {
+  Applied,
+  Device,
+  DeviceType,
   Doctor,
   EngineEvent,
   HistoryEntry,
   Peer,
-  Share,
+  Settings,
   SetFolder,
+  Share,
   Status,
   TrayEntry,
 } from "./types";
@@ -29,9 +33,25 @@ export interface FlitBridge {
   openReceiveFolder(): Promise<void>;
   /** Choose where received files land. The shell restarts to use a new one. */
   setReceiveFolder(path: string): Promise<SetFolder>;
+  /** The stored preferences, including the ports the listener uses. */
+  settings(): Promise<Settings>;
+  /** Change the announced device class. The shell restarts to announce it. */
+  setDeviceType(kind: DeviceType): Promise<Applied>;
+  /** Turn discovery on or off. The shell restarts to apply it. */
+  setDiscovery(enabled: boolean): Promise<Applied>;
+  /** Save both ports at once, so one decision is one restart. */
+  setPorts(control: number, discovery: number): Promise<Applied>;
   /** Change the name other devices see. The shell restarts to announce it. */
   rename(name: string): Promise<string>;
   peers(): Promise<Peer[]>;
+  /** Remembered devices and live peers, pinned first. */
+  devices(): Promise<Device[]>;
+  /** Pin or unpin a device. Pinning creates the record that outlives a restart. */
+  pinDevice(device: Device, pinned: boolean): Promise<void>;
+  /** Trust or stop trusting a device's key. */
+  trustDevice(device: Device, trusted: boolean): Promise<void>;
+  /** Remove a record that is neither pinned nor trusted. */
+  forgetDevice(fingerprint: string): Promise<void>;
   history(): Promise<HistoryEntry[]>;
   doctor(): Promise<Doctor>;
   /** Expand dropped paths into what the tray shows. */
@@ -84,8 +104,30 @@ const shell: FlitBridge = {
   status: () => invoke<Status>("status"),
   openReceiveFolder: () => invoke<void>("open_receive_folder"),
   setReceiveFolder: (path) => invoke<SetFolder>("set_receive_folder", { path }),
+  settings: () => invoke<Settings>("settings"),
+  setDeviceType: (kind) => invoke<Applied>("set_device_type", { kind }),
+  setDiscovery: (enabled) => invoke<Applied>("set_discovery", { enabled }),
+  setPorts: (control, discovery) =>
+    invoke<Applied>("set_ports", { control, discovery }),
   rename: (name) => invoke<string>("rename", { name }),
   peers: () => invoke<Peer[]>("peers"),
+  devices: () => invoke<Device[]>("devices"),
+  pinDevice: (device, pinned) =>
+    invoke<void>("pin_device", {
+      fingerprint: device.fingerprint,
+      alias: device.alias,
+      addr: device.addr,
+      pinned,
+    }),
+  trustDevice: (device, trusted) =>
+    invoke<void>("trust_device", {
+      fingerprint: device.fingerprint,
+      alias: device.alias,
+      addr: device.addr,
+      trusted,
+    }),
+  forgetDevice: (fingerprint) =>
+    invoke<void>("forget_device", { fingerprint }),
   history: () => invoke<HistoryEntry[]>("history"),
   doctor: () => invoke<Doctor>("doctor"),
   inspect: (paths) => invoke<TrayEntry[]>("inspect_paths", { paths }),

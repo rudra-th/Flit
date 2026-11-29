@@ -230,14 +230,35 @@ impl Policy {
 
     /// Mark a key trusted, learning everything the caller knows about it.
     pub fn trust(&mut self, fingerprint: &str, alias: &str, addr: &str) {
+        self.set_trusted(fingerprint, true, alias, addr);
+    }
+
+    /// Trust or stop trusting a key. Returns whether anything changed.
+    ///
+    /// Trust is created here and nowhere else, always against a fingerprint. A
+    /// record with a different key is a different device, so a pin never
+    /// follows a key that changed.
+    pub fn set_trusted(
+        &mut self,
+        fingerprint: &str,
+        trusted: bool,
+        alias: &str,
+        addr: &str,
+    ) -> bool {
         let fingerprint = clean(fingerprint);
         if fingerprint.is_empty() {
-            return;
+            return false;
         }
         if let Some(record) = self.record_mut(&fingerprint) {
-            record.trusted = true;
             remember(record, alias, addr);
-            return;
+            if record.trusted == trusted {
+                return false;
+            }
+            record.trusted = trusted;
+            return true;
+        }
+        if !trusted {
+            return false;
         }
         let mut record = DeviceRecord {
             fingerprint,
@@ -247,6 +268,7 @@ impl Policy {
         remember(&mut record, alias, addr);
         self.devices.push(record);
         self.sort();
+        true
     }
 
     /// Stop trusting a key. Returns whether it was trusted.
@@ -254,13 +276,50 @@ impl Policy {
     /// The record stays, because a pin or the last address may still be worth
     /// keeping. Forgetting a device outright is a different act.
     pub fn forget(&mut self, fingerprint: &str) -> bool {
-        let Some(record) = self.record_mut(fingerprint) else {
-            return false;
-        };
-        if !record.trusted {
+        self.set_trusted(fingerprint, false, "", "")
+    }
+
+    /// Pin or unpin a key. Returns whether anything changed.
+    pub fn set_pinned(&mut self, fingerprint: &str, pinned: bool, alias: &str, addr: &str) -> bool {
+        let fingerprint = clean(fingerprint);
+        if fingerprint.is_empty() {
             return false;
         }
-        record.trusted = false;
+        if let Some(record) = self.record_mut(&fingerprint) {
+            remember(record, alias, addr);
+            if record.pinned == pinned {
+                return false;
+            }
+            record.pinned = pinned;
+            return true;
+        }
+        if !pinned {
+            return false;
+        }
+        let mut record = DeviceRecord {
+            fingerprint,
+            pinned: true,
+            ..DeviceRecord::default()
+        };
+        remember(&mut record, alias, addr);
+        self.devices.push(record);
+        self.sort();
+        true
+    }
+
+    /// Remove a record that neither pins nor trusts the device.
+    ///
+    /// A pinned or trusted device is not forgettable in one click: the person
+    /// has to unpin and untrust first. That keeps "forget" from quietly undoing
+    /// a decision that still has a switch on screen.
+    pub fn forget_device(&mut self, fingerprint: &str) -> bool {
+        let fingerprint = clean(fingerprint);
+        let Some(index) = self.devices.iter().position(|record| {
+            record.fingerprint == fingerprint && !record.pinned && !record.trusted
+        }) else {
+            return false;
+        };
+        self.devices.remove(index);
         true
     }
 
@@ -636,5 +695,56 @@ mod tests {
         assert!(policy.note("aa", "silk otter", "192.168.1.31:47821"));
         assert_eq!(policy.record("aa").unwrap().alias, "silk otter");
         assert!(!policy.note("bb", "unknown", "192.168.1.40:47821"));
+    }
+
+    #[test]
+    fn a_pin_survives_a_reload_and_keeps_its_key() {
+        let dir = temp_dir("pin");
+        let path = dir.join("policy.json");
+        let mut policy = Policy::default();
+
+        assert!(policy.set_pinned("AA", true, "copper fox", "192.168.1.24:47821"));
+        // Repeating the same pin changes nothing, so no write is needed.
+        assert!(!policy.set_pinned("aa", true, "copper fox", "192.168.1.24:47821"));
+        save_policy(&path, &policy);
+
+        let reread = Policy::load(&path, &dir.join("consent.json"));
+        let record = reread.record("aa").unwrap();
+        assert!(record.pinned);
+        assert!(!record.trusted);
+        assert_eq!(record.alias, "copper fox");
+        assert_eq!(record.last_addr, "192.168.1.24:47821");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_changed_key_is_a_different_device() {
+        let mut policy = Policy::default();
+        policy.trust("aa", "copper fox", "192.168.1.24:47821");
+
+        // The same name and address arriving under a new key is a new record,
+        // not an update of the trusted one.
+        policy.set_pinned("bb", true, "copper fox", "192.168.1.24:47821");
+
+        assert_eq!(policy.devices.len(), 2);
+        assert_eq!(policy.trusted(), vec!["aa".to_string()]);
+        let fresh = policy.record("bb").unwrap();
+        assert!(fresh.pinned);
+        assert!(!fresh.trusted);
+    }
+
+    #[test]
+    fn a_pinned_device_is_not_forgotten_in_one_click() {
+        let mut policy = Policy::default();
+        policy.set_pinned("aa", true, "copper fox", "192.168.1.24:47821");
+
+        assert!(!policy.forget_device("aa"));
+        assert!(policy.record("aa").is_some());
+
+        policy.set_pinned("aa", false, "", "");
+        // The record still remembers the name and address after unpinning.
+        assert_eq!(policy.record("aa").unwrap().alias, "copper fox");
+        assert!(policy.forget_device("aa"));
+        assert!(policy.record("aa").is_none());
     }
 }

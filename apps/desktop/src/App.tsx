@@ -8,12 +8,15 @@ import { getBridge, watchDrag, type FlitBridge } from "./lib/bridge";
 import { hostPart } from "./lib/format";
 import type {
   Doctor,
+  Device,
+  DeviceType,
   EngineEvent,
   HistoryEntry,
   ItemOutcome,
   Offer,
   Peer,
   ReceivingPolicy,
+  Settings,
   Share,
   Status,
   Transfer,
@@ -46,6 +49,9 @@ export default function App() {
   const [bridge, setBridge] = useState<FlitBridge | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [peers, setPeers] = useState<Record<string, Peer>>({});
+  /** Remembered devices and live peers, pinned first. Rows read this; `peers`
+   * is what a send can address right now. */
+  const [devices, setDevices] = useState<Device[]>([]);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [doctor, setDoctor] = useState<Doctor | null>(null);
   const [transfers, setTransfers] = useState<Record<number, Transfer>>({});
@@ -73,6 +79,8 @@ export default function App() {
     autoAccept: false,
     trusted: [],
   });
+  /** The stored preferences: device type, ports, discovery. */
+  const [settings, setSettings] = useState<Settings | null>(null);
 
   // Event handlers run outside React's render, so they read live values from
   // refs instead of from a closure captured at subscribe time.
@@ -181,17 +189,123 @@ export default function App() {
   const reload = useCallback(async () => {
     const live = bridgeRef.current;
     if (!live) return;
-    const [list, sends, checks, receiving] = await Promise.all([
+    const [list, devices, sends, checks, receiving, prefs] = await Promise.all([
       live.peers(),
+      live.devices(),
       live.history(),
       live.doctor(),
       readPolicy(live),
+      live.settings(),
     ]);
     setPeers(Object.fromEntries(list.map((peer) => [peer.deviceId, peer])));
+    setDevices(devices);
     setHistory(sends);
     setDoctor(checks);
     setPolicy(receiving);
+    setSettings(prefs);
   }, []);
+
+  /** Re-read the device rows after a pin, a trust change or an announce. */
+  const refreshDevices = useCallback(async () => {
+    const live = bridgeRef.current;
+    if (!live) return;
+    try {
+      setDevices(await live.devices());
+    } catch (error) {
+      // A row list that cannot be read is not worth a toast over; the next
+      // announce tries again.
+      console.warn("devices could not be read", error);
+    }
+  }, []);
+
+  /** A burst of announces becomes one read, not one per device. */
+  const deviceRefresh = useRef<number | undefined>(undefined);
+  const scheduleDevices = useCallback(() => {
+    window.clearTimeout(deviceRefresh.current);
+    deviceRefresh.current = window.setTimeout(() => {
+      void refreshDevices();
+    }, 600);
+  }, [refreshDevices]);
+
+  const togglePin = useCallback(
+    (device: Device, pinned: boolean) => {
+      const live = bridgeRef.current;
+      if (!live) return;
+      void live
+        .pinDevice(device, pinned)
+        .then(refreshDevices)
+        .catch((error) => say(describe(error), "bad"));
+    },
+    [refreshDevices, say],
+  );
+
+  const toggleTrust = useCallback(
+    (device: Device, trusted: boolean) => {
+      const live = bridgeRef.current;
+      if (!live) return;
+      void live
+        .trustDevice(device, trusted)
+        .then(async () => {
+          await refreshDevices();
+          setPolicy(await readPolicy(live));
+        })
+        .catch((error) => say(describe(error), "bad"));
+    },
+    [refreshDevices, say],
+  );
+
+  const chooseDeviceType = useCallback(
+    (kind: DeviceType) => {
+      const live = bridgeRef.current;
+      if (!live) return;
+      void live
+        .setDeviceType(kind)
+        .then((applied) => {
+          setSettings((current) =>
+            current === null ? current : { ...current, deviceType: kind },
+          );
+          if (applied.restarting) say("Saved. Flit is restarting to use it.");
+        })
+        .catch((error) => say(describe(error), "bad"));
+    },
+    [say],
+  );
+
+  const toggleDiscovery = useCallback(
+    (enabled: boolean) => {
+      const live = bridgeRef.current;
+      if (!live) return;
+      void live
+        .setDiscovery(enabled)
+        .then((applied) => {
+          setSettings((current) =>
+            current === null ? current : { ...current, discovery: enabled },
+          );
+          if (applied.restarting) say("Saved. Flit is restarting to use it.");
+        })
+        .catch((error) => say(describe(error), "bad"));
+    },
+    [say],
+  );
+
+  const savePorts = useCallback(
+    (control: number, discovery: number) => {
+      const live = bridgeRef.current;
+      if (!live) return;
+      void live
+        .setPorts(control, discovery)
+        .then((applied) => {
+          setSettings((current) =>
+            current === null
+              ? current
+              : { ...current, controlPort: control, discoveryPort: discovery },
+          );
+          if (applied.restarting) say("Saved. Flit is restarting to use it.");
+        })
+        .catch((error) => say(describe(error), "bad"));
+    },
+    [say],
+  );
 
   const addPaths = useCallback(
     async (paths: string[]) => {
@@ -327,6 +441,7 @@ export default function App() {
             ...current,
             [event.peer.deviceId]: event.peer,
           }));
+          scheduleDevices();
           return;
 
         case "peerLost":
@@ -335,6 +450,7 @@ export default function App() {
             delete next[event.deviceId];
             return next;
           });
+          scheduleDevices();
           return;
 
         case "discoveryUnavailable":
@@ -542,22 +658,27 @@ export default function App() {
         if (disposed) return;
         setBridge(live);
 
-        const [me, list, sends, checks, receiving, open] = await Promise.all([
-          live.status(),
-          live.peers(),
-          live.history(),
-          live.doctor(),
-          readPolicy(live),
-          live.share(),
-        ]);
+        const [me, list, rows, sends, checks, receiving, prefs, open] =
+          await Promise.all([
+            live.status(),
+            live.peers(),
+            live.devices(),
+            live.history(),
+            live.doctor(),
+            readPolicy(live),
+            live.settings(),
+            live.share(),
+          ]);
         if (disposed) return;
 
         setStatus(me);
         discoveryDown.current = me.discovery.state === "unavailable";
         setPeers(Object.fromEntries(list.map((peer) => [peer.deviceId, peer])));
+        setDevices(rows);
         setHistory(sends);
         setDoctor(checks);
         setPolicy(receiving);
+        setSettings(prefs);
         setShare(open);
 
         cleanups.push(await live.subscribe(handleEvent));
@@ -616,14 +737,30 @@ export default function App() {
   }, []);
 
   // Choosing is a toggle, because one send can go to several devices.
-  const toggle = useCallback((deviceId: string) => {
+  const toggle = useCallback((device: Device) => {
+    const id = device.deviceId;
+    if (id === null) return;
     setManual(null);
     setSelected((current) =>
-      current.includes(deviceId)
-        ? current.filter((id) => id !== deviceId)
-        : [...current, deviceId],
+      current.includes(id)
+        ? current.filter((known) => known !== id)
+        : [...current, id],
     );
   }, []);
+
+  // An offline pin is the same decision as a typed address, already filled in:
+  // the saved address, and the key that was pinned.
+  const selectByAddress = useCallback(
+    (device: Device) => {
+      useAddress({
+        addr: device.lastAddr || device.addr,
+        fingerprint: device.fingerprint,
+        label: device.alias,
+        pinned: true,
+      });
+    },
+    [useAddress],
+  );
 
   const send = useCallback(async () => {
     const live = bridgeRef.current;
@@ -684,7 +821,7 @@ export default function App() {
           }))
         : [
             {
-              label: typed.addr,
+              label: typed.label ?? typed.addr,
               run: async () => {
                 if (paths.length > 0) {
                   noteExtra(
@@ -710,7 +847,12 @@ export default function App() {
     const results = await Promise.allSettled(jobs.map((job) => job.run()));
     const refused = results.flatMap((result, index) =>
       result.status === "rejected"
-        ? [{ alias: jobs[index].label, error: describe(result.reason) }]
+        ? [
+            {
+              alias: jobs[index].label,
+              error: pinnedFailure(typed, result.reason),
+            },
+          ]
         : [],
     );
 
@@ -902,7 +1044,7 @@ export default function App() {
         {view === "send" ? (
           <SendView
             status={status}
-            peers={peerList}
+            devices={devices}
             selected={selected}
             tray={tray}
             transfers={Object.values(transfers)}
@@ -911,6 +1053,9 @@ export default function App() {
             sharing={sharing}
             manual={manual}
             onSelect={toggle}
+            onSelectByAddress={selectByAddress}
+            onPin={togglePin}
+            onTrust={toggleTrust}
             onOpenAddress={() => setAskingAddress(true)}
             onClearAddress={() => setManual(null)}
             onAdd={() => {
@@ -965,12 +1110,17 @@ export default function App() {
         <IdentitySheet
           status={status}
           policy={policy}
-          peers={peerList}
+          devices={devices}
+          settings={settings}
           doctor={doctor}
+          initialPane={sheet === "network" ? "network" : "identity"}
           onRefreshDoctor={refreshDoctor}
           onRename={rename}
           onAutoAccept={setAutoAccept}
           onForget={forgetTrusted}
+          onDeviceType={chooseDeviceType}
+          onDiscovery={toggleDiscovery}
+          onPorts={savePorts}
           onOpenFolder={() => {
             void bridgeRef.current?.openReceiveFolder().catch((error) => {
               say(describe(error), "bad");
@@ -1030,6 +1180,20 @@ function describe(error: unknown): string {
   if (error instanceof Error) return error.message;
   if (typeof error === "string") return error;
   return "Something went wrong.";
+}
+
+/** The one failure a pinned device is expected to produce.
+ *
+ * A saved address is a guess about where a device still is. When nothing
+ * answers there, "could not reach" is true but says nothing about why the row
+ * was there; naming the Wi-Fi and the address it tried is what makes the next
+ * step obvious. Every other failure is worth reading as it is. */
+function pinnedFailure(target: AddressTarget | null, reason: unknown): string {
+  const message = describe(reason);
+  if (target?.pinned === true && /could not reach/i.test(message)) {
+    return `Not on this Wi-Fi. Tried ${target.addr}.`;
+  }
+  return message;
 }
 
 /** What to say when everything arrived. Files and pasted text read differently:

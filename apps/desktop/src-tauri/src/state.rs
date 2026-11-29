@@ -13,14 +13,14 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use flit_api::ItemKind;
+use flit_api::{DeviceType, ItemKind};
 use flit_core::{Engine, EngineConfig, Event, OfferId, OfferOutcome, PeerView};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::{
     config::{Policy, Settings, save_policy, save_settings},
-    dto::{HistoryEntry, Item, Offered},
+    dto::{Device, HistoryEntry, Item, Offered},
     events::{CHANNEL, EngineEvent},
 };
 
@@ -219,6 +219,119 @@ impl Inner {
         if policy.note(&view.fingerprint, &view.alias, &addr) {
             save_policy(&self.policy_path, &policy);
         }
+    }
+
+    /// Every device worth showing: remembered ones, online or not, then any
+    /// live peer this computer has not been asked to remember.
+    ///
+    /// Pinned devices come first so the rows a person uses most are the rows
+    /// nearest their hand, and an offline pin still has a name and an address.
+    pub async fn devices(&self) -> Vec<Device> {
+        let live = self.engine.peers().await;
+        let policy = self.lock_policy();
+        let mut out: Vec<Device> = Vec::with_capacity(policy.devices.len() + live.len());
+        for record in &policy.devices {
+            let peer = live
+                .iter()
+                .find(|peer| peer.fingerprint.eq_ignore_ascii_case(&record.fingerprint));
+            out.push(Device::new(
+                &record.fingerprint,
+                &record.alias,
+                &record.last_addr,
+                record.pinned,
+                record.trusted,
+                peer,
+            ));
+        }
+        for peer in &live {
+            if out
+                .iter()
+                .any(|device| device.fingerprint.eq_ignore_ascii_case(&peer.fingerprint))
+            {
+                continue;
+            }
+            out.push(Device::new(
+                &peer.fingerprint,
+                &peer.alias,
+                &peer.addr.to_string(),
+                false,
+                false,
+                Some(peer),
+            ));
+        }
+        out.sort_by(|left, right| {
+            right
+                .pinned
+                .cmp(&left.pinned)
+                .then_with(|| left.alias.to_lowercase().cmp(&right.alias.to_lowercase()))
+        });
+        out
+    }
+
+    /// Pin or unpin a device, learning its name and address on the way.
+    pub fn set_pinned(&self, fingerprint: &str, alias: &str, addr: &str, pinned: bool) {
+        let mut policy = self.lock_policy();
+        if policy.set_pinned(fingerprint, pinned, alias, addr) {
+            save_policy(&self.policy_path, &policy);
+        }
+    }
+
+    /// Trust or stop trusting a device, and tell the running receiver.
+    pub fn set_trusted(&self, fingerprint: &str, alias: &str, addr: &str, trusted: bool) {
+        let mut policy = self.lock_policy();
+        if !policy.set_trusted(fingerprint, trusted, alias, addr) {
+            return;
+        }
+        let auto = policy.auto_accept;
+        let keys = policy.trusted();
+        save_policy(&self.policy_path, &policy);
+        drop(policy);
+        self.engine.set_auto_accept(auto, keys);
+    }
+
+    /// Remove a record that is neither pinned nor trusted.
+    pub fn forget_device(&self, fingerprint: &str) -> Result<(), String> {
+        let mut policy = self.lock_policy();
+        if policy.forget_device(fingerprint) {
+            save_policy(&self.policy_path, &policy);
+            return Ok(());
+        }
+        if policy.record(fingerprint).is_some() {
+            return Err("Unpin and stop trusting this device before forgetting it.".to_string());
+        }
+        Ok(())
+    }
+
+    /// Change the device class this machine announces. Takes effect on restart.
+    pub fn set_device_type(&self, kind: DeviceType) {
+        let mut settings = self.lock_settings();
+        if settings.device_type == kind {
+            return;
+        }
+        settings.device_type = kind;
+        save_settings(&self.settings_path, &settings);
+    }
+
+    /// Turn discovery on or off. Takes effect on restart: the listener's
+    /// announce is fixed when it starts.
+    pub fn set_discovery(&self, enabled: bool) {
+        let mut settings = self.lock_settings();
+        if settings.discovery == enabled {
+            return;
+        }
+        settings.discovery = enabled;
+        save_settings(&self.settings_path, &settings);
+    }
+
+    /// Save both ports. Takes effect on restart.
+    pub fn set_ports(&self, control_port: u16, discovery_port: u16) {
+        let mut settings = self.lock_settings();
+        if settings.control_port == control_port && settings.discovery_port == discovery_port {
+            return;
+        }
+        settings.control_port = control_port;
+        settings.discovery_port = discovery_port;
+        save_settings(&self.settings_path, &settings);
     }
 
     /// Answer the question on screen. False when it had already closed.

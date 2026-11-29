@@ -10,6 +10,8 @@ import type { FlitBridge } from "./bridge";
 import { baseName } from "./format";
 import type {
   Check,
+  Device,
+  DeviceType,
   Doctor,
   EngineEvent,
   HistoryEntry,
@@ -17,6 +19,7 @@ import type {
   NetInterface,
   Offer,
   Peer,
+  Settings,
   Share,
   Status,
   TrayEntry,
@@ -62,6 +65,35 @@ const PEERS: Peer[] = [
     source: "scan",
   },
 ];
+
+/** A pinned device that is not on this network right now. It exists so the
+ * Pinned section, and the send that dials a saved address, can be reviewed
+ * without a second machine. */
+const OFFLINE: Device = {
+  fingerprint:
+    "9d4e7a1c5b8f2036d9a6c4e8b1f5a7d30c2e9b6d4f8a1c5e7b3d0f2a6c9e4b71",
+  alias: "linen wren",
+  lastAddr: "192.168.1.44:47821",
+  addr: "192.168.1.44:47821",
+  deviceId: null,
+  deviceType: "laptop",
+  source: null,
+  online: false,
+  pinned: true,
+  trusted: false,
+};
+
+const DEFAULT_SETTINGS: Settings = {
+  version: 1,
+  deviceType: "desktop",
+  receiveDir: null,
+  controlPort: 47821,
+  discoveryPort: 47820,
+  discovery: true,
+  notifications: true,
+  autostart: false,
+  updates: false,
+};
 
 const FILES: Record<string, { bytes: number; files: number; isDir: boolean }> = {
   "C:/Users/rhea/Pictures/Q3 handover": {
@@ -207,6 +239,10 @@ export function createDemo(): FlitBridge {
   let nextId = 1;
   /** Mirrors the shell's consent policy, so the panel behaves like it will. */
   const policy = { autoAccept: false, trusted: [] as string[] };
+  /** Which keys the demo has pinned, by fingerprint. */
+  const pinned = new Set<string>([OFFLINE.fingerprint]);
+  /** Mirrors `settings.json`; a browser cannot restart, so nothing here does. */
+  const settings: Settings = { ...DEFAULT_SETTINGS };
   /** The question on screen, if one is waiting for an answer. */
   let offer: Offer | null = null;
   /** The browser share, as its deadline; the panel reads the time left. */
@@ -236,6 +272,32 @@ export function createDemo(): FlitBridge {
 
   const emit = (event: EngineEvent) => {
     for (const listener of listeners) listener(event);
+  };
+
+  /** Remembered and live devices, pinned first, the way the shell builds them. */
+  const deviceRows = (): Device[] => {
+    const rows: Device[] = [...peers.values()].map((peer) => ({
+      fingerprint: peer.fingerprint,
+      alias: peer.alias,
+      lastAddr: peer.addr,
+      addr: peer.addr,
+      deviceId: peer.deviceId,
+      deviceType: peer.deviceType,
+      source: peer.source,
+      online: true,
+      pinned: pinned.has(peer.fingerprint),
+      trusted: policy.trusted.includes(peer.fingerprint),
+    }));
+    rows.push({
+      ...OFFLINE,
+      pinned: pinned.has(OFFLINE.fingerprint),
+      trusted: policy.trusted.includes(OFFLINE.fingerprint),
+    });
+    return rows.sort(
+      (left, right) =>
+        Number(right.pinned) - Number(left.pinned) ||
+        left.alias.localeCompare(right.alias),
+    );
   };
 
   const run = (
@@ -438,6 +500,50 @@ export function createDemo(): FlitBridge {
 
     async peers() {
       return [...peers.values()];
+    },
+
+    async devices() {
+      return deviceRows();
+    },
+
+    async pinDevice(device: Device, want: boolean) {
+      if (want) pinned.add(device.fingerprint);
+      else pinned.delete(device.fingerprint);
+    },
+
+    async trustDevice(device: Device, want: boolean) {
+      const at = policy.trusted.indexOf(device.fingerprint);
+      if (want && at < 0) policy.trusted.push(device.fingerprint);
+      if (!want && at >= 0) policy.trusted.splice(at, 1);
+    },
+
+    async forgetDevice(fingerprint: string) {
+      // The shell refuses while a device is still pinned or trusted; the demo
+      // is only reachable after both switches are off, so it just forgets.
+      pinned.delete(fingerprint);
+      const at = policy.trusted.indexOf(fingerprint);
+      if (at >= 0) policy.trusted.splice(at, 1);
+    },
+
+    async settings() {
+      return { ...settings };
+    },
+
+    async setDeviceType(kind: DeviceType) {
+      settings.deviceType = kind;
+      return { restarting: false };
+    },
+
+    async setDiscovery(enabled: boolean) {
+      settings.discovery = enabled;
+      THIS_MACHINE.discovery = enabled ? { state: "running" } : { state: "off" };
+      return { restarting: false };
+    },
+
+    async setPorts(control: number, discovery: number) {
+      settings.controlPort = control;
+      settings.discoveryPort = discovery;
+      return { restarting: false };
     },
 
     async history() {

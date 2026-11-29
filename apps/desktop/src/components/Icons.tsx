@@ -221,3 +221,23 @@ export function AlertIcon(props: IconProps) {
     </svg>
   );
 }
+
+/** Pinned: a star that fills when the pin is on. */
+export function StarIcon({ filled = false, ...rest }: IconProps & { filled?: boolean }) {
+  return (
+    <svg {...base(rest)} fill={filled ? "currentColor" : "none"}>
+      <path d="M12 4.4l2.42 4.9 5.41.79-3.92 3.82.93 5.39L12 16.76l-4.84 2.54.93-5.39-3.92-3.82 5.41-.79Z" />
+    </svg>
+  );
+}
+
+/** The row menu: one control that holds the switches that do not fit. */
+export function MoreIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="5.5" cy="12" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="18.5" cy="12" r="1.1" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}

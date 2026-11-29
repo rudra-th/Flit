@@ -36,6 +36,41 @@ export interface SetFolder {
   restarting: boolean;
 }
 
+/** A saved setting was written and a restart will apply it. */
+export interface Applied {
+  restarting: boolean;
+}
+
+/** One device: what this computer remembers, and whether it is here now.
+ *
+ * A pinned device that is not announcing is still a destination: its row sends
+ * to `lastAddr` and the engine refuses any key but `fingerprint`. */
+export interface Device {
+  fingerprint: string;
+  alias: string;
+  lastAddr: string;
+  addr: string;
+  deviceId: string | null;
+  deviceType: DeviceType | null;
+  source: PeerSource | null;
+  online: boolean;
+  pinned: boolean;
+  trusted: boolean;
+}
+
+/** What this computer prefers. Mirrors `Settings` in `src-tauri/src/config.rs`. */
+export interface Settings {
+  version: number;
+  deviceType: DeviceType;
+  receiveDir: string | null;
+  controlPort: number;
+  discoveryPort: number;
+  discovery: boolean;
+  notifications: boolean;
+  autostart: boolean;
+  updates: boolean;
+}
+
 /** What this computer does when another device asks to send something.
  *
  * Off is the default, and trust is always a fingerprint: a name is a claim, a

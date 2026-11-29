@@ -24,6 +24,78 @@ pub struct SetFolder {
     pub restarting: bool,
 }
 
+/// A saved setting was written, and a restart will apply it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Applied {
+    /// Always true today: every setting here is fixed when the engine starts.
+    pub restarting: bool,
+}
+
+/// One device: what this computer remembers about it, and whether it is here.
+///
+/// A row for a device that is online is a peer; a row for a pinned device that
+/// is not is still a destination, reached by the address it last answered on.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Device {
+    /// The key. Never the name, which is a claim.
+    pub fingerprint: String,
+    /// The name to show: live when the device is announcing, remembered when not.
+    pub alias: String,
+    /// The address it last answered on, for sending without discovery.
+    pub last_addr: String,
+    /// Address to dial right now: live when online, remembered when not.
+    pub addr: String,
+    /// Engine id when the device is announcing, so a send can address it.
+    pub device_id: Option<String>,
+    /// Cosmetic device class, when a live announce says.
+    pub device_type: Option<&'static str>,
+    /// How the live device was found, when it is live.
+    pub source: Option<&'static str>,
+    /// Whether it is announcing on this network right now.
+    pub online: bool,
+    /// Show it first and keep it when it is not on the network.
+    pub pinned: bool,
+    /// Accept its offers without asking.
+    pub trusted: bool,
+}
+
+impl Device {
+    /// One device from what is remembered and what the engine can see.
+    pub fn new(
+        fingerprint: &str,
+        alias: &str,
+        last_addr: &str,
+        pinned: bool,
+        trusted: bool,
+        peer: Option<&PeerView>,
+    ) -> Self {
+        let remembered = if alias.trim().is_empty() {
+            "Unknown device"
+        } else {
+            alias.trim()
+        };
+        let addr = peer
+            .map(|seen| seen.addr.to_string())
+            .unwrap_or_else(|| last_addr.to_string());
+        Self {
+            fingerprint: fingerprint.to_string(),
+            alias: peer
+                .map(|seen| seen.alias.clone())
+                .unwrap_or_else(|| remembered.to_string()),
+            last_addr: last_addr.to_string(),
+            addr,
+            device_id: peer.map(|seen| seen.device_id.clone()),
+            device_type: peer.map(|seen| device_type(seen.device_type)),
+            source: peer.map(|seen| source(seen.source)),
+            online: peer.is_some(),
+            pinned,
+            trusted,
+        }
+    }
+}
+
 /// One device the engine can see.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

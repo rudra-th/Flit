@@ -3,7 +3,14 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { CopyButton } from "../components/CopyButton";
 import { Sheet } from "../components/Sheet";
 import { hostPart, shortFingerprint } from "../lib/format";
-import type { Doctor, Peer, ReceivingPolicy, Status } from "../lib/types";
+import type {
+  Device,
+  DeviceType,
+  Doctor,
+  ReceivingPolicy,
+  Settings,
+  Status,
+} from "../lib/types";
 import { DoctorView } from "./DoctorView";
 
 /** Longest name the shell will announce or a peer list can show. */
@@ -19,6 +26,133 @@ function verdict(status: Status | null): string {
   if (status.discovery.state === "running") return "Ready on this Wi-Fi";
   if (status.discovery.state === "off") return "Discovery is off";
   return "Multicast is blocked";
+}
+
+/** What this device calls itself in other people's lists. */
+const KINDS: { kind: DeviceType; label: string }[] = [
+  { kind: "phone", label: "Phone" },
+  { kind: "tablet", label: "Tablet" },
+  { kind: "laptop", label: "Laptop" },
+  { kind: "desktop", label: "Desktop" },
+];
+
+/** The device class, as four choices rather than a dropdown: there are only
+ * four, and the current one should be visible without opening anything. */
+function DeviceTypeRow({
+  current,
+  onChoose,
+}: {
+  current: DeviceType;
+  onChoose: (kind: DeviceType) => void;
+}) {
+  return (
+    <div className="setting-row setting-block">
+      <span className="setting-label">Device type</span>
+      <div className="segmented" role="group" aria-label="Device type">
+        {KINDS.map(({ kind, label }) => (
+          <button
+            key={kind}
+            type="button"
+            className="segment"
+            aria-pressed={current === kind}
+            onClick={() => {
+              if (current !== kind) onChoose(kind);
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** The two ports, under Advanced.
+ *
+ * They are one form because they are one restart: saving the control port and
+ * then the discovery port would restart twice for a single decision. */
+function Ports({
+  settings,
+  onSave,
+}: {
+  settings: Settings;
+  onSave: (control: number, discovery: number) => void;
+}) {
+  const [control, setControl] = useState(String(settings.controlPort));
+  const [discovery, setDiscovery] = useState(String(settings.discoveryPort));
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const nextControl = Number(control);
+    const nextDiscovery = Number(discovery);
+    const bad = (value: number) =>
+      !Number.isInteger(value) || value < 1 || value > 65_535;
+    if (bad(nextControl) || bad(nextDiscovery)) {
+      setError("Ports are whole numbers between 1 and 65535.");
+      return;
+    }
+    if (nextControl === 47822 || nextDiscovery === 47822) {
+      setError("47822 is kept for browser shares. Choose another port.");
+      return;
+    }
+    if (
+      nextControl === settings.controlPort &&
+      nextDiscovery === settings.discoveryPort
+    ) {
+      setError(null);
+      return;
+    }
+    setError(null);
+    onSave(nextControl, nextDiscovery);
+  };
+
+  return (
+    <form className="ports" onSubmit={submit}>
+      <label className="setting-row">
+        <span className="setting-body">
+          <span className="setting-label">Control port</span>
+        </span>
+        <input
+          className="mono port-input"
+          inputMode="numeric"
+          value={control}
+          aria-label="Control port"
+          onChange={(event) => {
+            setControl(event.target.value);
+            setError(null);
+          }}
+        />
+      </label>
+      <label className="setting-row">
+        <span className="setting-body">
+          <span className="setting-label">Discovery port</span>
+        </span>
+        <input
+          className="mono port-input"
+          inputMode="numeric"
+          value={discovery}
+          aria-label="Discovery port"
+          onChange={(event) => {
+            setDiscovery(event.target.value);
+            setError(null);
+          }}
+        />
+      </label>
+      <p className="setting-note">
+        Other devices find the port automatically. Change this only if another
+        program needs the default.
+      </p>
+      {error !== null ? (
+        <p className="address-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <button type="submit" className="btn">
+        Save ports
+      </button>
+    </form>
+  );
 }
 
 /** A line of facts: a label, a value, and whatever acts on it. */
@@ -131,12 +265,12 @@ function NameHead({
  * cannot be taken back from here. */
 function Receiving({
   policy,
-  peers,
+  devices,
   onAutoAccept,
   onForget,
 }: {
   policy: ReceivingPolicy;
-  peers: Peer[];
+  devices: Device[];
   onAutoAccept: (enabled: boolean) => void;
   onForget: (fingerprint: string) => void;
 }) {
@@ -183,16 +317,16 @@ function Receiving({
       ) : (
         <ul className="trusted">
           {trusted.map((fingerprint) => {
-            // A live peer name is the current one, which is easier to
+            // A remembered name is the current one, which is easier to
             // recognise than a key and grants nothing on its own.
-            const live = peers.find(
-              (peer) =>
-                peer.fingerprint.toLowerCase() === fingerprint.toLowerCase(),
+            const known = devices.find(
+              (device) =>
+                device.fingerprint.toLowerCase() === fingerprint.toLowerCase(),
             );
             return (
               <li key={fingerprint}>
                 <span className="trusted-name">
-                  {live?.alias ?? "Trusted device"}
+                  {known?.alias ?? "Trusted device"}
                 </span>
                 <span className="trusted-key" title={fingerprint}>
                   {shortFingerprint(fingerprint)}&hellip;
@@ -218,38 +352,40 @@ function Receiving({
 export function IdentitySheet({
   status,
   policy,
-  peers,
+  devices,
+  settings,
   doctor,
+  initialPane = "identity",
   onRefreshDoctor,
   onRename,
   onAutoAccept,
   onForget,
+  onDeviceType,
+  onDiscovery,
+  onPorts,
   onOpenFolder,
   onChangeFolder,
   onClose,
 }: {
   status: Status | null;
   policy: ReceivingPolicy;
-  peers: Peer[];
+  devices: Device[];
+  settings: Settings | null;
   doctor: Doctor | null;
+  /** The pane to open on. "Check the network" asks for the network one. */
+  initialPane?: Pane;
   onRefreshDoctor: () => void;
   onRename: (name: string) => Promise<void>;
   onAutoAccept: (enabled: boolean) => void;
   onForget: (fingerprint: string) => void;
+  onDeviceType: (kind: DeviceType) => void;
+  onDiscovery: (enabled: boolean) => void;
+  onPorts: (control: number, discovery: number) => void;
   onOpenFolder: () => void;
   onChangeFolder: () => void;
   onClose: () => void;
 }) {
-  const [pane, setPane] = useState<Pane>("identity");
-
-  const discovery =
-    status === null
-      ? null
-      : status.discovery.state === "running"
-        ? "On"
-        : status.discovery.state === "off"
-          ? "Off"
-          : "Blocked";
+  const [pane, setPane] = useState<Pane>(initialPane);
 
   return (
     <Sheet
@@ -265,6 +401,41 @@ export function IdentitySheet({
           >
             <span aria-hidden>&lsaquo;</span> Back
           </button>
+
+          {settings !== null ? (
+            <section className="sheet-section" aria-label="Network settings">
+              <div className="setting-row">
+                <div className="setting-body">
+                  <span className="setting-label">Discovery</span>
+                  <span className="setting-value">
+                    {settings.discovery
+                      ? "On · announced to this network"
+                      : "Off · connect by address"}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.discovery}
+                  aria-label="Discovery"
+                  className="switch"
+                  onClick={() => onDiscovery(!settings.discovery)}
+                >
+                  <span className="switch-knob" aria-hidden />
+                </button>
+              </div>
+              <p className="setting-note">
+                Off means no announce and no listening for announces. Addresses
+                and pinned devices still work.
+              </p>
+
+              <details className="advanced">
+                <summary>Advanced</summary>
+                <Ports settings={settings} onSave={onPorts} />
+              </details>
+            </section>
+          ) : null}
+
           <DoctorView doctor={doctor} onRefresh={onRefreshDoctor} embedded />
         </div>
       ) : (
@@ -310,7 +481,12 @@ export function IdentitySheet({
               </button>
             </Row>
 
-            <Row label="Discovery" value={discovery} />
+            {settings !== null ? (
+              <DeviceTypeRow
+                current={settings.deviceType}
+                onChoose={onDeviceType}
+              />
+            ) : null}
 
             <button
               type="button"
@@ -342,7 +518,7 @@ export function IdentitySheet({
 
           <Receiving
             policy={policy}
-            peers={peers}
+            devices={devices}
             onAutoAccept={onAutoAccept}
             onForget={onForget}
           />

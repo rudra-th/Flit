@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use flit_api::{DISCOVERY_PORT, MULTICAST_GROUP};
+use flit_api::MULTICAST_GROUP;
 use flit_core::{DiscoveryState, collect_targets};
 use if_addrs::IfAddr;
 use tauri::{AppHandle, State};
@@ -21,8 +21,8 @@ use tokio::{net::TcpStream, time::timeout};
 use crate::{
     config::Settings,
     dto::{
-        Check, Discovery, Doctor, HistoryEntry, NetInterface, Peer, SetFolder, ShareInfo, Status,
-        TrayEntry,
+        Applied, Check, Device, Discovery, Doctor, HistoryEntry, NetInterface, Peer, SetFolder,
+        ShareInfo, Status, TrayEntry,
     },
     state::Shell,
 };
@@ -123,17 +123,120 @@ pub async fn set_receive_folder(
     let current = shell.inner.engine.root().to_path_buf();
     let restarting = !same_folder(&chosen, &current);
     if restarting {
-        tauri::async_runtime::spawn(async move {
-            // Long enough for the window to say it is restarting, short enough
-            // that the next receive already lands in the new folder.
-            tokio::time::sleep(Duration::from_millis(900)).await;
-            app.restart();
-        });
+        restart_after(app);
     }
     Ok(SetFolder {
         path: chosen.to_string_lossy().into_owned(),
         restarting,
     })
+}
+
+/// Restart once the window has had a beat to say so.
+///
+/// Every setting the engine reads at start is stored first and applied here.
+/// There is no half-applied state: the file is the truth on the next start, and
+/// this run keeps the old listener until it restarts.
+fn restart_after(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        app.restart();
+    });
+}
+
+/// Change the device class this machine announces.
+#[tauri::command]
+pub async fn set_device_type(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    kind: String,
+) -> Result<Applied, String> {
+    let kind = match kind.as_str() {
+        "phone" => flit_api::DeviceType::Phone,
+        "tablet" => flit_api::DeviceType::Tablet,
+        "laptop" => flit_api::DeviceType::Laptop,
+        "desktop" => flit_api::DeviceType::Desktop,
+        other => return Err(format!("{other} is not a device type Flit can announce.")),
+    };
+    shell.inner.set_device_type(kind);
+    restart_after(app);
+    Ok(Applied { restarting: true })
+}
+
+/// Turn discovery on or off.
+#[tauri::command]
+pub async fn set_discovery(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    enabled: bool,
+) -> Result<Applied, String> {
+    shell.inner.set_discovery(enabled);
+    restart_after(app);
+    Ok(Applied { restarting: true })
+}
+
+/// Save both ports.
+///
+/// They are one form because they are one restart: saving the control port and
+/// then the discovery port would restart twice for a single decision.
+#[tauri::command]
+pub async fn set_ports(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    control: u16,
+    discovery: u16,
+) -> Result<Applied, String> {
+    if control == 0 || discovery == 0 {
+        return Err("A port must be between 1 and 65535.".to_string());
+    }
+    if control == flit_api::BROWSER_PORT || discovery == flit_api::BROWSER_PORT {
+        return Err(format!(
+            "{} is kept for browser shares. Choose another port.",
+            flit_api::BROWSER_PORT
+        ));
+    }
+    shell.inner.set_ports(control, discovery);
+    restart_after(app);
+    Ok(Applied { restarting: true })
+}
+
+/// Every device worth showing: remembered ones, then live peers.
+#[tauri::command]
+pub async fn devices(shell: State<'_, Shell>) -> Result<Vec<Device>, String> {
+    Ok(shell.inner.devices().await)
+}
+
+/// Pin or unpin a device.
+#[tauri::command]
+pub fn pin_device(
+    shell: State<'_, Shell>,
+    fingerprint: String,
+    alias: String,
+    addr: String,
+    pinned: bool,
+) -> Result<(), String> {
+    shell.inner.set_pinned(&fingerprint, &alias, &addr, pinned);
+    Ok(())
+}
+
+/// Trust or stop trusting a device's key.
+#[tauri::command]
+pub fn trust_device(
+    shell: State<'_, Shell>,
+    fingerprint: String,
+    alias: String,
+    addr: String,
+    trusted: bool,
+) -> Result<(), String> {
+    shell
+        .inner
+        .set_trusted(&fingerprint, &alias, &addr, trusted);
+    Ok(())
+}
+
+/// Remove a device this computer no longer remembers.
+#[tauri::command]
+pub fn forget_device(shell: State<'_, Shell>, fingerprint: String) -> Result<(), String> {
+    shell.inner.forget_device(&fingerprint)
 }
 
 /// Devices visible right now.
@@ -161,6 +264,9 @@ pub async fn doctor(shell: State<'_, Shell>) -> Result<Doctor, String> {
     let engine = &shell.inner.engine;
     let addr = reachable(engine.addr());
     let root = engine.root().to_path_buf();
+    // The multicast line names the port this machine actually listens on, which
+    // is the saved one, not the default the protocol was built with.
+    let discovery_port = shell.inner.settings().discovery_port;
     // Asked before the checks are built: a receiver that does not answer on its
     // own address will not answer a phone either, and that is worth saying with
     // evidence rather than a shrug.
@@ -183,7 +289,7 @@ pub async fn doctor(shell: State<'_, Shell>) -> Result<Doctor, String> {
                 "Announcing and listening.",
             )
             .sub("Devices on this network appear on their own.")
-            .value(multicast()),
+            .value(multicast(discovery_port)),
             DiscoveryState::Off => {
                 Check::new("nearby", "Nearby devices", "unknown", "Discovery is off.")
                     .sub("Send to a device by its address instead.")
@@ -195,7 +301,7 @@ pub async fn doctor(shell: State<'_, Shell>) -> Result<Doctor, String> {
                 "Multicast is blocked on this network.",
             )
             .sub(format!("{reason} Send by address; receiving still works."))
-            .value(multicast()),
+            .value(multicast(discovery_port)),
         },
         match probe(&root) {
             Ok(()) => Check::new("folder", "Receive folder", "ok", "Writable.")
@@ -678,9 +784,9 @@ fn probe(root: &Path) -> Result<(), String> {
 }
 
 /// The multicast group and port discovery uses.
-fn multicast() -> String {
+fn multicast(port: u16) -> String {
     let [a, b, c, d] = MULTICAST_GROUP;
-    format!("{a}.{b}.{c}.{d}:{DISCOVERY_PORT}")
+    format!("{a}.{b}.{c}.{d}:{port}")
 }
 
 /// One dropped path, as the tray row for it.

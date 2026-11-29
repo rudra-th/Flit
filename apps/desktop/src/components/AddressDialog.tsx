@@ -4,10 +4,14 @@ import { useEffect, useRef, useState } from "react";
  *
  * The address is what to dial; the fingerprint is what to believe. Both are
  * required, because the engine pins before it sends and refuses anything else.
- */
+ *
+ * A pinned device that is not announcing is the same destination with a saved
+ * address: `label` names it and `pinned` says why it is reachable. */
 export interface AddressTarget {
   addr: string;
   fingerprint: string;
+  label?: string;
+  pinned?: boolean;
 }
 
 /** `192.168.1.8:47821` or `[fe80::1]:47821`. Hostnames are left out on
