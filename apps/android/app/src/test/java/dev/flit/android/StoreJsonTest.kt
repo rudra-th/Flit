@@ -1,0 +1,122 @@
+package dev.flit.android
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The two files, on a plain JVM.
+ *
+ * The migration runs once per install, on a phone nobody is watching, and the
+ * one thing it must never do is lose a trust or invent one. These tests are
+ * the only chance to see that happen before a person does.
+ */
+class StoreJsonTest {
+    @Test
+    fun `a v1 policy becomes device records that keep their trust`() {
+        val policy = PolicyJson.fromLegacy(
+            autoAccept = true,
+            trusted = setOf("aa11", "bb22"),
+            names = mapOf("aa11" to "copper fox"),
+        )
+
+        assertTrue(policy.autoAccept)
+        assertEquals(listOf("aa11", "bb22"), policy.trusted)
+        assertEquals("copper fox", policy.names["aa11"])
+        // A key with no remembered name is still trusted, just unnamed.
+        assertEquals("", policy.devices.first { it.fingerprint == "bb22" }.alias)
+    }
+
+    @Test
+    fun `a written policy reads back unchanged`() {
+        val policy = Policy(
+            autoAccept = false,
+            devices = listOf(
+                DeviceRecord("aa11", "copper fox", "192.168.1.24", pinned = true, trusted = true),
+                DeviceRecord("bb22", "silk otter", "192.168.1.31", pinned = false, trusted = false),
+            ),
+        )
+
+        val read = PolicyJson.read(PolicyJson.write(policy))
+
+        assertEquals(policy, read)
+    }
+
+    @Test
+    fun `text that is not a policy reads as nothing, not as an empty policy`() {
+        // The difference matters: the store moves the text aside and starts
+        // ask-first, rather than pretending a policy was read.
+        assertNull(PolicyJson.read(null))
+        assertNull(PolicyJson.read(""))
+        assertNull(PolicyJson.read("{"))
+        assertNull(PolicyJson.read("""{"autoAccept":true}"""))
+    }
+
+    @Test
+    fun `a v1 blob is not mistaken for a v2 policy`() {
+        // v1 kept `trusted` as a bare list. Reading it here would drop the
+        // keys it names; the store must see null and migrate from preferences.
+        assertNull(
+            PolicyJson.read("""{"autoAccept":true,"trusted":["aa11","bb22"]}"""),
+        )
+    }
+
+    @Test
+    fun `a device with no key is dropped rather than stored unnamed`() {
+        val read = PolicyJson.read(
+            """{"version":2,"autoAccept":false,"devices":[
+                {"fingerprint":"","trusted":true},
+                {"fingerprint":"aa11","trusted":true}
+            ]}""",
+        )
+
+        assertEquals(listOf("aa11"), read?.trusted)
+    }
+
+    @Test
+    fun `only trusted records are named in the policy handed to the engine`() {
+        val policy = Policy(
+            devices = listOf(
+                DeviceRecord("aa11", "copper fox", trusted = true),
+                DeviceRecord("bb22", "silk otter", trusted = false),
+            ),
+        )
+
+        assertEquals(listOf("aa11"), policy.trusted)
+        assertEquals(setOf("aa11"), policy.names.keys)
+    }
+
+    @Test
+    fun `settings default to Flit's own folders`() {
+        assertEquals(Settings(), SettingsJson.read(null))
+        assertEquals(Settings(), SettingsJson.read("not json"))
+    }
+
+    @Test
+    fun `a chosen folder reads back with its name`() {
+        val settings = Settings(
+            receiveTree = "content://com.android.externalstorage.documents/tree/primary%3ADocuments",
+            receiveTreeName = "Documents",
+        )
+
+        assertEquals(settings, SettingsJson.read(SettingsJson.write(settings)))
+    }
+
+    @Test
+    fun `a name without a tree is not a destination`() {
+        // A half-written settings file must not leave the screen claiming a
+        // folder it cannot copy into.
+        val read = SettingsJson.read("""{"version":1,"receiveTree":"","receiveTreeName":"Documents"}""")
+
+        assertEquals(Settings(), read)
+    }
+
+    @Test
+    fun `an older settings version is not read as this one`() {
+        val read = SettingsJson.read("""{"version":0,"receiveTree":"content://tree/x"}""")
+
+        assertFalse(read.receiveTree != null)
+    }
+}

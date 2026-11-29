@@ -1,15 +1,17 @@
 package dev.flit.android
 
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
-import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
+import androidx.documentfile.provider.DocumentFile
 import dev.flit.android.ffi.ReceivedFile
 import java.io.File
+import org.json.JSONObject
 
 /**
  * Everything a person can do with a file that landed on this phone: open it,
@@ -81,45 +83,175 @@ internal fun deleteReceived(context: Context, name: String) {
 }
 
 /**
- * Copies a received file into the public store, where the rest of the phone
- * can see it: pictures in Pictures/Flit, videos in Movies/Flit, everything else
- * in Download/Flit. Each file is imported once, remembered by name, size and
- * mtime, so a refresh never leaves a second copy.
+ * Copies a received file out of Flit, where the rest of the phone can see it.
  *
- * "Where did my file go?" is the first question a receive raises, and the
- * answer should be a folder the Files app already lists rather than a private
- * directory only Flit can open. Own-app writes to MediaStore need no
- * permission on API 29+, which is the floor for this: on older builds the
+ * Two destinations. With no folder chosen, files go into the public store —
+ * pictures in Pictures/Flit, videos in Movies/Flit, everything else in
+ * Download/Flit — which is the folder the Files app already lists. With a
+ * folder chosen, the same relative tree is recreated inside it, so a folder
+ * sent as `notes/` arrives as `notes/` in the place the person picked.
+ *
+ * The app's own copy stays the ledger: it is what Open opens and Delete
+ * deletes, and a revoked folder grant can never take it away. Each file is
+ * copied once, remembered by name, size and mtime, so a refresh never leaves a
+ * second copy and a restart never copies what is already there.
+ *
+ * Own-app writes to MediaStore need no permission on API 29+, which is the
+ * floor for the public store. On older builds, and with no folder chosen, the
  * files stay in the received folder and remain openable from the ledger.
  */
-internal class PublicImporter(context: Context) {
+internal class DestinationWriter(
+    context: Context,
+    /** The chosen SAF tree, or null for Flit's own folders. */
+    private val tree: Uri?,
+    /** What that tree calls itself, for the sentence that says where. */
+    private val treeName: String?,
+) {
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences("flit-media", Context.MODE_PRIVATE)
-    private val imported = prefs.getStringSet("imported", emptySet())?.toMutableSet() ?: mutableSetOf()
 
-    /** Import every not-yet-imported file in the list. */
-    fun importAll(files: List<ReceivedFile>) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-        var changed = false
-        for (file in files) {
-            if (file.folder) continue
-            val key = file.name + ":" + file.bytes + ":" + file.modified
-            if (imported.contains(key)) continue
+    /** Where each already-copied file went, by name, size and mtime. */
+    private val copied: MutableMap<String, String> = loadCopied()
 
-            val source = resolveReceived(app, file.name)
-            if (!source.isFile) continue
-            if (insert(file, source)) {
-                imported += key
-                changed = true
+    /**
+     * One copy at a time.
+     *
+     * A poll, a resume and a folder change can all ask for the same files at
+     * once; without this, two passes would insert the same photo twice or
+     * write the same document into the tree under two names.
+     */
+    private val lock = Any()
+
+    /**
+     * Copy every not-yet-copied file, and say where each one now is.
+     *
+     * The notes cover the whole list, not only what this call wrote: a row
+     * that was copied last week should still say where it went, and a row that
+     * could not be copied says why. A missing note means there was nowhere to
+     * copy it on this phone.
+     */
+    fun writeAll(files: List<ReceivedFile>): Map<String, CopyNote> {
+        if (tree == null && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyMap()
+
+        synchronized(lock) {
+            val notes = mutableMapOf<String, CopyNote>()
+            val dirs = mutableMapOf<String, DocumentFile>()
+            var changed = false
+            for (file in files) {
+                if (file.folder) continue
+                val key = keyOf(file)
+                copied[key]?.let { label ->
+                    notes[file.name] = CopyNote(label, ok = true)
+                    continue
+                }
+
+                val source = resolveReceived(app, file.name)
+                if (!source.isFile) continue
+                val label = if (tree != null) {
+                    copyToTree(file, source, dirs)
+                } else {
+                    copyToPublic(file, source)
+                }
+                if (label == null) {
+                    // The sentence has to name the folder that refused, which
+                    // is the tree when one is chosen and otherwise the public
+                    // collection this file was headed for.
+                    notes[file.name] = CopyNote(destinationFor(file), ok = false)
+                } else {
+                    notes[file.name] = CopyNote(label, ok = true)
+                    copied[key] = label
+                    changed = true
+                }
             }
-        }
-        if (changed) {
-            prefs.edit().putStringSet("imported", imported).apply()
+            if (changed) {
+                val json = JSONObject()
+                copied.forEach { (key, label) -> json.put(key, label) }
+                prefs.edit().putString(KEY_COPIED, json.toString()).apply()
+            }
+            return notes
         }
     }
 
-    @RequiresApi(Build.VERSION_CODES.Q)
-    private fun insert(file: ReceivedFile, source: File): Boolean = runCatching {
+    /** Where a copy would land, for the sentence that names the destination. */
+    fun folder(): String = treeName?.takeIf { it.isNotBlank() } ?: "that folder"
+
+    /** The destination this file was headed for, for a failure sentence. */
+    private fun destinationFor(file: ReceivedFile): String =
+        if (tree != null) folder() else publicFolderFor(file.name)
+
+    /** Recreate the file's relative path under the chosen tree and copy it. */
+    private fun copyToTree(
+        file: ReceivedFile,
+        source: File,
+        dirs: MutableMap<String, DocumentFile>,
+    ): String? = runCatching {
+        val root = DocumentFile.fromTreeUri(app, tree!!) ?: return null
+        val parts = file.name.split('/').filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return null
+
+        val dir = treeDir(root, parts.dropLast(1), dirs) ?: return null
+        val leaf = parts.last()
+        val existing = dir.findFile(leaf)?.takeIf { it.isFile }
+        // The same name and the same size is the same file: the copy made
+        // before a restart, not a reason to write it again.
+        if (existing != null && existing.length() == file.bytes.toLong()) {
+            return folder()
+        }
+        val created = existing == null
+        val target = existing ?: dir.createFile(mimeFor(leaf), leaf) ?: return null
+
+        // "wt" truncates; some providers only accept "w". A file that is
+        // already there keeps its name rather than becoming "name (1).ext".
+        val out = runCatching { app.contentResolver.openOutputStream(target.uri, "wt") }
+            .getOrNull()
+            ?: runCatching { app.contentResolver.openOutputStream(target.uri, "w") }.getOrNull()
+        if (out == null) {
+            // A file created but never written is an empty file in someone's
+            // folder: take it back out rather than leave a lie there.
+            if (created) target.delete()
+            return null
+        }
+        runCatching {
+            out.use { stream -> source.inputStream().use { it.copyTo(stream) } }
+        }.onFailure {
+            if (created) target.delete()
+            return null
+        }
+        folder()
+    }.getOrNull()
+
+    /**
+     * The directory for a relative path, made once per pass.
+     *
+     * A folder send is hundreds of files under a handful of directories;
+     * asking the provider for the same folder once per file would be the
+     * slowest part of the copy by far.
+     */
+    private fun treeDir(
+        root: DocumentFile,
+        parts: List<String>,
+        cache: MutableMap<String, DocumentFile>,
+    ): DocumentFile? {
+        var dir = root
+        var path = ""
+        for (part in parts) {
+            path = if (path.isEmpty()) part else "$path/$part"
+            val known = cache[path]
+            if (known != null) {
+                dir = known
+                continue
+            }
+            val next = dir.findFile(part)?.takeIf { it.isDirectory }
+                ?: dir.createDirectory(part)
+                ?: return null
+            cache[path] = next
+            dir = next
+        }
+        return dir
+    }
+
+    /** The public store, in the collection this file's type belongs to. */
+    private fun copyToPublic(file: ReceivedFile, source: File): String? = runCatching {
         val mime = mimeFor(file.name)
         val collection = when {
             mime.startsWith("video/") ->
@@ -134,20 +266,69 @@ internal class PublicImporter(context: Context) {
             else -> "Download/Flit"
         }
 
-        val values = android.content.ContentValues().apply {
+        val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, source.name)
             put(MediaStore.MediaColumns.MIME_TYPE, mime)
             put(MediaStore.MediaColumns.RELATIVE_PATH, relative)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val resolver = app.contentResolver
-        val uri = resolver.insert(collection, values) ?: return false
-        resolver.openOutputStream(uri)?.use { out ->
-            source.inputStream().use { it.copyTo(out) }
-        } ?: return false
+        val uri = resolver.insert(collection, values) ?: return null
+
+        // A row inserted and never finished is a file that looks present in
+        // the Files app and cannot be opened: delete it if the bytes fail.
+        val written = runCatching {
+            resolver.openOutputStream(uri)?.use { out ->
+                source.inputStream().use { it.copyTo(out) }
+            } != null
+        }.getOrDefault(false)
+        if (!written) {
+            runCatching { resolver.delete(uri, null, null) }
+            return null
+        }
+
         values.clear()
         values.put(MediaStore.MediaColumns.IS_PENDING, 0)
         resolver.update(uri, values, null, null)
-        true
-    }.getOrDefault(false)
+        relative
+    }.getOrNull()
+
+    private fun keyOf(file: ReceivedFile): String = file.name + ":" + file.bytes + ":" + file.modified
+
+    /**
+     * The copy ledger, from whichever shape it was written in.
+     *
+     * Before a folder could be chosen, this was a bare set of keys for the
+     * public store. Those files are still there and still must not be copied
+     * twice, so each key is adopted with the folder it was written to.
+     */
+    private fun loadCopied(): MutableMap<String, String> {
+        prefs.getString(KEY_COPIED, null)?.let { raw ->
+            val json = runCatching { JSONObject(raw) }.getOrNull() ?: return@let
+            return json.keys().asSequence()
+                .associateWith { json.optString(it) }
+                .toMutableMap()
+        }
+        val legacy = prefs.getStringSet(KEY_IMPORTED, null) ?: return mutableMapOf()
+        // A key is `name:bytes:mtime`; the name may itself contain a colon, so
+        // the two trailing fields are dropped rather than the first taken.
+        return legacy.associateWith { key ->
+            publicFolderFor(key.substringBeforeLast(':').substringBeforeLast(':'))
+        }.toMutableMap()
+    }
+
+    private fun publicFolderFor(name: String): String = when {
+        mimeFor(name).startsWith("video/") -> "Movies/Flit"
+        mimeFor(name).startsWith("image/") -> "Pictures/Flit"
+        else -> "Download/Flit"
+    }
+
+    private companion object {
+        const val KEY_COPIED = "copied"
+        /** The pre-0.2 key: a set of names, sizes and mtimes, with no folder. */
+        const val KEY_IMPORTED = "imported"
+    }
 }
+
+/** Where a received file was also written, or where it failed to go. */
+data class CopyNote(val folder: String, val ok: Boolean)

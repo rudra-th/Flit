@@ -127,6 +127,8 @@ fun HomeScreen(
     onAnswerOffer: (List<String>, Boolean) -> Unit,
     onSetAutoAccept: (Boolean) -> Unit,
     onForgetTrusted: (String) -> Unit,
+    onChooseReceiveTree: (Uri) -> Unit,
+    onForgetReceiveTree: () -> Unit,
 ) {
     val colors = FlitPalette.colors
     val context = LocalContext.current
@@ -162,6 +164,15 @@ fun HomeScreen(
         ActivityResultContracts.OpenDocumentTree(),
     ) { tree ->
         if (tree != null) onAddFolder(tree)
+    }
+
+    // The receive destination, unlike a send, does have to outlive the walk:
+    // the view model takes the grant and keeps it, so the folder is still
+    // there after a restart.
+    val receivePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { tree ->
+        if (tree != null) onChooseReceiveTree(tree)
     }
 
     // A share from another app stages the payload before the screen exists;
@@ -291,6 +302,8 @@ fun HomeScreen(
                     },
                     onSetAutoAccept = onSetAutoAccept,
                     onForgetTrusted = onForgetTrusted,
+                    onChooseFolder = { receivePicker.launch(null) },
+                    onForgetFolder = onForgetReceiveTree,
                 )
             }
         }
@@ -492,20 +505,23 @@ private fun ReceiveTab(state: HomeState, onActions: (ReceivedFile) -> Unit) {
             )
         }
 
-        // A copy is written to the public store as each file lands, so the
-        // answer to "where did it go?" is a folder the Files app already
-        // knows. Android 9 and older have no permission-free way to do that,
-        // and saying so is better than a path that does not exist. It is only
-        // worth saying once a file has actually landed.
+        // A copy is written out as each file lands, so the answer to "where did
+        // it go?" is a folder the person chose or one the Files app already
+        // knows. Android 9 and older have no permission-free way into the
+        // public store, and saying so is better than a path that does not
+        // exist. It is only worth saying once a file has actually landed.
         if (state.received.isNotEmpty()) {
             item(key = "where") {
                 Text(
-                    text = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        "Copies are in the Files app: Download/Flit for documents, " +
-                            "Pictures/Flit and Movies/Flit for photos and video."
-                    } else {
-                        "Files stay inside Flit on this version of Android. " +
-                            "Open one and share it to save it elsewhere."
+                    text = when {
+                        state.receiveTreeName != null ->
+                            "Copies are also saved in ${state.receiveTreeName}."
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
+                            "Copies are in the Files app: Download/Flit for documents, " +
+                                "Pictures/Flit and Movies/Flit for photos and video."
+                        else ->
+                            "Files stay inside Flit on this version of Android. " +
+                                "Open one and share it to save it elsewhere."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.ink3,
@@ -546,7 +562,11 @@ private fun ReceiveTab(state: HomeState, onActions: (ReceivedFile) -> Unit) {
                     is LedgerRow.File -> item(
                         key = "file${row.file.name}${row.file.modified}",
                     ) {
-                        ReceivedRow(row.file, onActions = onActions)
+                        ReceivedRow(
+                            file = row.file,
+                            copy = state.copies[row.file.name],
+                            onActions = onActions,
+                        )
                     }
                 }
             }
@@ -1181,7 +1201,12 @@ private fun SharePanel(share: ShareInfo, onStop: () -> Unit) {
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ReceivedRow(file: ReceivedFile, onActions: (ReceivedFile) -> Unit) {
+private fun ReceivedRow(
+    file: ReceivedFile,
+    /** Where else this file was written, or why it could not be. */
+    copy: CopyNote?,
+    onActions: (ReceivedFile) -> Unit,
+) {
     val colors = FlitPalette.colors
     val context = LocalContext.current
 
@@ -1211,13 +1236,30 @@ private fun ReceivedRow(file: ReceivedFile, onActions: (ReceivedFile) -> Unit) {
             modifier = Modifier.width(52.dp),
         )
         Spacer(Modifier.width(6.dp))
-        Text(
-            text = file.name,
-            style = MaterialTheme.typography.titleSmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = file.name,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            // The app copy is the ledger and never moves. This line is the
+            // second copy: where it went, or the one sentence that explains
+            // why the folder refused it.
+            if (copy != null) {
+                Text(
+                    text = if (copy.ok) {
+                        "Also in ${copy.folder}"
+                    } else {
+                        "Kept in Flit \u00b7 could not write to ${copy.folder}"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (copy.ok) colors.ink3 else colors.caution,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         Spacer(Modifier.width(12.dp))
         Text(
             text = Formatter.formatShortFileSize(context, file.bytes.toLong()) +
@@ -1506,6 +1548,8 @@ private fun SettingsSheet(
     onRename: () -> Unit,
     onSetAutoAccept: (Boolean) -> Unit,
     onForgetTrusted: (String) -> Unit,
+    onChooseFolder: () -> Unit,
+    onForgetFolder: () -> Unit,
 ) {
     val colors = FlitPalette.colors
     val clipboard = LocalClipboardManager.current
@@ -1615,6 +1659,52 @@ private fun SettingsSheet(
                     },
                 ) {
                     Text("Copy")
+                }
+            }
+        }
+
+        item(key = "save-to") {
+            SectionHeading(title = "Save to", trailing = null)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = state.receiveTreeName ?: "Flit's folders",
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = if (state.receiveTreeName == null) {
+                            "Files land in the Files app: Download/Flit, Pictures/Flit, " +
+                                "Movies/Flit."
+                        } else {
+                            "Copies land in this folder. Flit keeps its own copy for " +
+                                "opening and deleting."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.ink3,
+                    )
+                }
+                TextButton(onClick = onChooseFolder) {
+                    Text("Choose")
+                }
+            }
+            if (state.receiveTreeName != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onForgetFolder) {
+                        Text("Forget folder")
+                    }
+                    Text(
+                        text = "Copies already made stay where they are.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.ink3,
+                    )
                 }
             }
         }

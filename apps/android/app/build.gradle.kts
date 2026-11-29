@@ -108,4 +108,10 @@ dependencies {
     implementation("androidx.documentfile:documentfile:1.1.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    // The policy and settings text is parsed on a plain JVM so the one-time
+    // migration can be proved before it runs on someone's phone. Android ships
+    // its own org.json; the test classpath needs a real one to parse with.
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

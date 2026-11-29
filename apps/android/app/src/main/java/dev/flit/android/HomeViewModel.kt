@@ -2,10 +2,12 @@ package dev.flit.android
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.provider.OpenableColumns
 import android.text.format.Formatter
+import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.flit.android.ffi.DeviceInfo
@@ -30,7 +32,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 
 /** What the screen draws. One object, one recomposition per refresh. */
 data class HomeState(
@@ -46,6 +47,14 @@ data class HomeState(
     val transfers: List<TransferUi> = emptyList(),
     /** What has landed in the receive folder. */
     val received: List<ReceivedFile> = emptyList(),
+    /**
+     * Where each received file was also copied, by name: the folder it went
+     * to, or the folder that refused it. A file with no entry had nowhere to
+     * go on this phone.
+     */
+    val copies: Map<String, CopyNote> = emptyMap(),
+    /** The chosen receive folder's own name, or null for Flit's folders. */
+    val receiveTreeName: String? = null,
     /** A row removed for undo; the disk delete waits until the snackbar goes. */
     val removed: ReceivedFile? = null,
     /** A transfer offered right now, waiting for an answer. */
@@ -167,7 +176,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private var staging: Job? = null
     /** The directory that job is filling, so cancelling deletes only its own. */
     private var stagingDir: File? = null
-    private lateinit var publicImporter: PublicImporter
+    /** Preferences and the consent policy, read from the two files on disk. */
+    private val store = Store(app)
+    /** The destination the last receive was written to, and where it went. */
+    private var writer: DestinationWriter? = null
+    private var writerKey: String? = null
 
     init {
         // A send that was in flight when the process died left its copies
@@ -190,8 +203,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             // Read the saved policy before the engine binds: the receiver
             // announces the moment it starts, and an offer must be answered by
             // the policy already in hand, not by one pushed a second later.
-            val (autoAccept, trusted) = withContext(Dispatchers.IO) { loadPolicy() }
-            val trustedNames = withContext(Dispatchers.IO) { loadNames() }
+            val policy = withContext(Dispatchers.IO) { store.policy() }
+            val autoAccept = policy.autoAccept
+            val trusted = policy.trusted
+            val trustedNames = policy.names
+            val settings = withContext(Dispatchers.IO) { store.settings() }
             val started = withContext(Dispatchers.IO) {
                 runCatching {
                     // Multicast is filtered by the Wi-Fi stack unless a lock is
@@ -210,6 +226,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                         autoAccept = autoAccept,
                         trusted = trusted,
                         trustedNames = trustedNames,
+                        receiveTreeName = settings.receiveTreeName,
                     )
                 }
                 listen(open)
@@ -875,21 +892,23 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching {
                     val answered = open.answerOffer(offer.id, accepted, trusting)
                     val granted = answered && trusting
-                    val trusted = if (granted) {
-                        open.trustedDevices().also { savePolicy(_state.value.autoAccept, it) }
+                    if (!granted) {
+                        Triple(answered, null, _state.value.trustedNames)
                     } else {
-                        null
+                        // The name is written only alongside the trust it
+                        // labels, and only once the engine says the answer
+                        // landed: a tap that arrived too late must not leave a
+                        // name behind for a device that was never trusted.
+                        val name = offer.alias.trim()
+                        val names = if (name.isEmpty()) {
+                            _state.value.trustedNames
+                        } else {
+                            _state.value.trustedNames + (fingerprint.lowercase() to name)
+                        }
+                        val trusted = open.trustedDevices()
+                        savePolicy(_state.value.autoAccept, trusted, names)
+                        Triple(answered, trusted, names)
                     }
-                    // The name is written only alongside the trust it labels,
-                    // and only once the engine says the answer landed: a tap
-                    // that arrived too late must not leave a name behind for a
-                    // device that was never trusted.
-                    val names = if (granted) {
-                        rememberName(fingerprint, offer.alias)
-                    } else {
-                        _state.value.trustedNames
-                    }
-                    Triple(answered, trusted, names)
                 }
             }
 
@@ -912,12 +931,13 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     fun setAutoAccept(enabled: Boolean) {
         val open = engine
         val trusted = _state.value.trusted
+        val names = _state.value.trustedNames
         _state.update { it.copy(autoAccept = enabled) }
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 runCatching {
                     open?.setAutoAccept(enabled, trusted)
-                    savePolicy(enabled, trusted)
+                    savePolicy(enabled, trusted, names)
                 }
             }
         }
@@ -928,101 +948,150 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         val open = engine
         val autoAccept = _state.value.autoAccept
         val trusted = _state.value.trusted.filterNot { it == fingerprint }
-        val names = forgetName(fingerprint)
+        val names = _state.value.trustedNames - fingerprint.lowercase()
         _state.update { it.copy(trusted = trusted, trustedNames = names) }
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 runCatching {
                     open?.setAutoAccept(autoAccept, trusted)
-                    savePolicy(autoAccept, trusted)
+                    savePolicy(autoAccept, trusted, names)
                 }
             }
         }
     }
 
-    /** The policy saved on this phone. */
-    private fun loadPolicy(): Pair<Boolean, List<String>> {
-        val store = getApplication<Application>()
-            .getSharedPreferences(CONSENT_PREFS, Context.MODE_PRIVATE)
-        val enabled = store.getBoolean(KEY_AUTO_ACCEPT, false)
-        val trusted = store.getStringSet(KEY_TRUSTED, emptySet()).orEmpty().sorted()
-        return enabled to trusted
-    }
-
-    /** Keep the policy across a restart; the engine holds only the live copy. */
-    private fun savePolicy(enabled: Boolean, trusted: List<String>) {
-        getApplication<Application>()
-            .getSharedPreferences(CONSENT_PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_AUTO_ACCEPT, enabled)
-            .putStringSet(KEY_TRUSTED, trusted.toSet())
-            .apply()
+    /**
+     * Write the policy the engine is now enforcing.
+     *
+     * The device records are the store's, not the engine's: the engine knows
+     * only the keys it will accept, while the phone also remembers the name a
+     * key had and (from a later version) whether it was pinned. A key the
+     * engine reports that the store has never met is added, because a trust
+     * that exists must not be dropped for want of a record.
+     */
+    private fun savePolicy(
+        autoAccept: Boolean,
+        trusted: List<String>,
+        names: Map<String, String>,
+    ) {
+        val current = store.policy()
+        val keys = trusted.map { it.lowercase() }.toSet()
+        val devices = current.devices.map { record ->
+            record.copy(
+                trusted = keys.contains(record.fingerprint.lowercase()),
+                alias = names[record.fingerprint.lowercase()] ?: record.alias,
+            )
+        }.toMutableList()
+        for (key in trusted) {
+            if (devices.none { it.fingerprint.equals(key, ignoreCase = true) }) {
+                devices += DeviceRecord(
+                    fingerprint = key,
+                    alias = names[key.lowercase()].orEmpty(),
+                    trusted = true,
+                )
+            }
+        }
+        store.savePolicy(Policy(autoAccept = autoAccept, devices = devices))
     }
 
     /**
-     * Names of trusted devices, as they were when the person trusted them.
+     * Copy what has landed into the chosen folder, and say where each row went.
      *
-     * Kept apart from the fingerprint set, which stays the only thing the
-     * policy is decided on: a name can be changed by its owner at any time and
-     * must never grant anything.
+     * The engine writes into Flit's own folder and nothing else: that copy is
+     * the ledger, and it is what Open and Delete act on. A destination is a
+     * second copy, so a folder that was revoked or unmounted leaves every row
+     * intact and only the sentence beside it changes.
      */
-    private fun loadNames(): Map<String, String> {
-        val raw = getApplication<Application>()
-            .getSharedPreferences(CONSENT_PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_TRUSTED_NAMES, null)
-            ?: return emptyMap()
-        return runCatching {
-            val json = JSONObject(raw)
-            json.keys().asSequence().associateWith { json.optString(it) }
-        }.getOrDefault(emptyMap())
-    }
-
-    private fun rememberName(fingerprint: String, alias: String): Map<String, String> {
-        val names = loadNames().toMutableMap()
-        val name = alias.trim()
-        if (fingerprint.isEmpty() || name.isEmpty()) {
-            return names
-        }
-        names[fingerprint.lowercase()] = name
-        saveNames(names)
-        return names
-    }
-
-    private fun forgetName(fingerprint: String): Map<String, String> {
-        val names = loadNames().toMutableMap()
-        names.remove(fingerprint.lowercase())
-        saveNames(names)
-        return names
-    }
-
-    private fun saveNames(names: Map<String, String>) {
-        val json = JSONObject()
-        names.forEach { (fingerprint, alias) -> json.put(fingerprint, alias) }
-        getApplication<Application>()
-            .getSharedPreferences(CONSENT_PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_TRUSTED_NAMES, json.toString())
-            .apply()
-    }
-
-    /** What has landed in the receive folder, newest first. */
     fun refreshReceived() {
         val open = engine ?: return
         viewModelScope.launch {
             val files = withContext(Dispatchers.IO) {
                 runCatching { open.received() }.getOrDefault(emptyList())
             }
-            if (!::publicImporter.isInitialized) {
-                publicImporter = PublicImporter(getApplication())
+            val settings = withContext(Dispatchers.IO) { store.settings() }
+            val notes = withContext(Dispatchers.IO) {
+                writerFor(settings).writeAll(files)
             }
-            withContext(Dispatchers.IO) { publicImporter.importAll(files) }
             // A row the person removed stays removed even when the folder is
             // re-read before the delete commits: it is still on disk.
             _state.update { current ->
                 current.copy(
                     received = files.filterNot { it.name == current.removed?.name },
+                    copies = notes,
+                    receiveTreeName = settings.receiveTreeName,
                 )
             }
+        }
+    }
+
+    /** The writer for this destination, rebuilt only when the folder changes. */
+    private fun writerFor(settings: Settings): DestinationWriter {
+        val key = settings.receiveTree.orEmpty() + "|" + settings.receiveTreeName.orEmpty()
+        val existing = writer
+        if (existing != null && writerKey == key) return existing
+        val made = DestinationWriter(
+            getApplication<Application>(),
+            settings.receiveTree?.let(Uri::parse),
+            settings.receiveTreeName,
+        )
+        writer = made
+        writerKey = key
+        return made
+    }
+
+    /**
+     * Copy everything that arrives from now on into this folder.
+     *
+     * The grant is persisted so the folder survives a restart; a tree that
+     * will not take the grant is refused outright, because a destination that
+     * disappears on the next launch is worse than none.
+     */
+    fun chooseReceiveTree(tree: Uri) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val name = withContext(Dispatchers.IO) {
+                runCatching {
+                    app.contentResolver.takePersistableUriPermission(
+                        tree,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                    )
+                    DocumentFile.fromTreeUri(app, tree)?.name?.takeIf { it.isNotBlank() }
+                }.getOrNull()
+            }
+            if (name == null) {
+                _state.update { it.copy(notice = "That folder could not be opened.") }
+                return@launch
+            }
+            withContext(Dispatchers.IO) {
+                store.saveSettings(Settings(receiveTree = tree.toString(), receiveTreeName = name))
+            }
+            writer = null
+            writerKey = null
+            _state.update { it.copy(receiveTreeName = name) }
+            refreshReceived()
+        }
+    }
+
+    /** Stop copying out, without touching anything already copied. */
+    fun forgetReceiveTree() {
+        viewModelScope.launch {
+            val tree = withContext(Dispatchers.IO) { store.settings().receiveTree }
+                ?: return@launch
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    getApplication<Application>().contentResolver.releasePersistableUriPermission(
+                        Uri.parse(tree),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                    )
+                }
+                store.saveSettings(Settings())
+            }
+            writer = null
+            writerKey = null
+            _state.update { it.copy(receiveTreeName = null) }
+            refreshReceived()
         }
     }
 
@@ -1180,11 +1249,5 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
         /** How long the undo offer stays on screen before the delete commits. */
         const val UNDO_MS = 5_000L
-
-        /** Where the consent policy is kept between runs. */
-        const val CONSENT_PREFS = "consent"
-        const val KEY_AUTO_ACCEPT = "auto_accept"
-        const val KEY_TRUSTED = "trusted"
-        const val KEY_TRUSTED_NAMES = "trusted_names"
     }
 }

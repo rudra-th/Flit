@@ -55,6 +55,8 @@ class MainActivity : ComponentActivity() {
                     onAnswerOffer = home::answerOffer,
                     onSetAutoAccept = home::setAutoAccept,
                     onForgetTrusted = home::forgetTrusted,
+                    onChooseReceiveTree = home::chooseReceiveTree,
+                    onForgetReceiveTree = home::forgetReceiveTree,
                 )
             }
         }
