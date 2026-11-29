@@ -7,20 +7,20 @@
 //! is written to disk the moment a send ends.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     net::SocketAddr,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
 };
 
 use flit_api::{DeviceType, ItemKind};
-use flit_core::{Engine, EngineConfig, Event, OfferId, OfferOutcome, PeerView};
+use flit_core::{Engine, EngineConfig, Event, OfferId, OfferOutcome, PeerView, Received};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::{
     config::{Policy, Settings, save_policy, save_settings},
-    dto::{Device, HistoryEntry, Item, Offered},
+    dto::{Device, Direction, HistoryEntry, Item, Offered},
     events::{CHANNEL, EngineEvent},
 };
 
@@ -48,6 +48,9 @@ impl Shell {
         let settings_path = store.path().with_file_name("settings.json");
         let policy_path = store.path().with_file_name("policy.json");
         let old_policy_path = store.path().with_file_name("consent.json");
+        // One-time migration marker, so clearing history stays cleared instead
+        // of being refilled from the receive folder on the next start.
+        let backfilled_path = store.path().with_file_name("history.backfilled");
         let name = flit_crypto::NameFile::beside(&store)
             .load_or_create()
             .map_err(|err| err.to_string())?;
@@ -93,8 +96,16 @@ impl Shell {
             policy_path,
             settings: Mutex::new(settings),
             settings_path,
+            backfilled_path,
             offers: Mutex::new(HashMap::new()),
         });
+
+        // Files that arrived before this build could record them are still in
+        // the receive folder, which is the only evidence the shell has of a
+        // transfer it never saw. Read once, before any send can add rows of its
+        // own, and never again: after this, every receive is recorded as it
+        // happens, and a folder scan on every start would undo "Clear history".
+        inner.backfill_received();
 
         pump(Arc::clone(&inner), app.clone());
         Ok(Self { inner })
@@ -115,6 +126,8 @@ pub struct Inner {
     settings: Mutex<Settings>,
     /// Where the settings are written, beside the identity.
     settings_path: PathBuf,
+    /// Marker for the one-time receive-folder scan.
+    backfilled_path: PathBuf,
     /// Offers waiting for this window, by id.
     ///
     /// The engine owns the waiting; this is only what an answer needs once the
@@ -210,6 +223,39 @@ impl Inner {
         let chosen = settings.set_receive_dir(&path)?;
         save_settings(&self.settings_path, &settings);
         Ok(chosen)
+    }
+
+    /// Add rows for files that landed before this build could record them.
+    ///
+    /// Grouped by the top-level name they arrived under, so a folder send is
+    /// one row rather than four hundred. Anything a history row already names
+    /// is skipped, so this never duplicates a receive the shell saw itself.
+    /// Runs once: the marker is written even when the folder was empty, because
+    /// the point of it is to keep "Clear history" cleared.
+    fn backfill_received(&self) {
+        if self.backfilled_path.exists() {
+            return;
+        }
+        let root = self.engine.root().to_path_buf();
+        {
+            let mut data = self.data();
+            if data.backfill_received(&root) {
+                data.save();
+            }
+        }
+        if let Some(parent) = self.backfilled_path.parent()
+            && let Err(err) = std::fs::create_dir_all(parent)
+        {
+            log::warn!("could not create {}: {err}", parent.display());
+        }
+        if let Err(err) = std::fs::write(&self.backfilled_path, b"1\n") {
+            log::warn!("could not mark history as backfilled: {err}");
+        }
+    }
+
+    /// Forget every history row. Files on disk are untouched.
+    pub fn clear_history(&self) {
+        self.data().clear();
     }
 
     /// Learn a known device's current name and address from an announce.
@@ -490,6 +536,11 @@ impl Inner {
                     outcome: outcome_name(outcome).to_string(),
                 })
             }
+            Event::Received(received) => {
+                let root = self.engine.root().to_path_buf();
+                let entry = self.data().record_received(&root, received);
+                Some(EngineEvent::Received { entry })
+            }
         }
     }
 }
@@ -608,6 +659,118 @@ impl Data {
         }
     }
 
+    /// Turn a finished receive into a history row and write the file.
+    fn record_received(&mut self, root: &Path, received: Received) -> HistoryEntry {
+        let fingerprint = received.fingerprint.clone().unwrap_or_default();
+        let peer = received
+            .alias
+            .clone()
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| short_fingerprint(&fingerprint));
+        let entry = HistoryEntry {
+            at: now_ms(),
+            direction: Direction::Received,
+            peer,
+            fingerprint,
+            // A receive has no address worth keeping: the sender is the one
+            // that dialled, and the row is not something that can be repeated.
+            addr: String::new(),
+            files: received.items.len(),
+            bytes: received.bytes(),
+            // There is no send clock on this side. A zero reads as a dash in
+            // the row, which is honest: the time is unknown, not instant.
+            ms: 0,
+            ok: true,
+            error: None,
+            paths: received
+                .items
+                .iter()
+                .map(|item| root.join(&item.saved_as).to_string_lossy().into_owned())
+                .collect(),
+        };
+        self.history.insert(0, entry.clone());
+        self.history_ids.insert(0, NO_ID);
+        self.history.truncate(MAX_HISTORY);
+        self.history_ids.truncate(MAX_HISTORY);
+        self.save();
+        entry
+    }
+
+    /// Add rows for files in `root` that no history row names.
+    ///
+    /// Startup only: it re-sorts the whole list by time and rebuilds the id
+    /// map, which is only safe before a send has started.
+    fn backfill_received(&mut self, root: &Path) -> bool {
+        let known: HashSet<PathBuf> = self
+            .history
+            .iter()
+            .flat_map(|entry| entry.paths.iter().map(PathBuf::from))
+            .collect();
+
+        let mut groups: HashMap<String, Vec<Landed>> = HashMap::new();
+        for file in walk_files(root) {
+            if known.contains(&file.path) {
+                continue;
+            }
+            // The first name under the root is the thing that was sent: a
+            // folder send arrives as `Q3 handover/...`, a single file as
+            // `note.txt`.
+            let top = file
+                .path
+                .strip_prefix(root)
+                .ok()
+                .and_then(|rest| rest.components().next())
+                .map(|first| first.as_os_str().to_string_lossy().into_owned())
+                .unwrap_or_default();
+            groups.entry(top).or_default().push(file);
+        }
+        if groups.is_empty() {
+            return false;
+        }
+
+        let rows: Vec<HistoryEntry> = groups
+            .into_values()
+            .map(|files| HistoryEntry {
+                at: files
+                    .iter()
+                    .map(|file| file.at)
+                    .max()
+                    .unwrap_or_else(now_ms),
+                direction: Direction::Received,
+                // The sender of a file that landed before history existed is
+                // not knowable from the folder; the row says so rather than
+                // guessing a name.
+                peer: String::new(),
+                fingerprint: String::new(),
+                addr: String::new(),
+                files: files.len(),
+                bytes: files.iter().map(|file| file.bytes).sum(),
+                ms: 0,
+                ok: true,
+                error: None,
+                paths: files
+                    .into_iter()
+                    .map(|file| file.path.to_string_lossy().into_owned())
+                    .collect(),
+            })
+            .collect();
+
+        self.history.extend(rows);
+        self.history
+            .sort_by_key(|entry| std::cmp::Reverse(entry.at));
+        self.history.truncate(MAX_HISTORY);
+        // Every row is from disk now, and the indices moved.
+        self.history_ids = vec![NO_ID; self.history.len()];
+        true
+    }
+
+    /// Forget every row, and write the empty list.
+    fn clear(&mut self) {
+        self.history.clear();
+        self.history_ids.clear();
+        self.save();
+    }
+
     /// Record that a send started.
     fn begin(&mut self, id: u64, files: usize, addr: SocketAddr, peer: Option<&PeerView>) {
         self.sends.insert(
@@ -654,6 +817,7 @@ impl Data {
             0,
             HistoryEntry {
                 at: send.at,
+                direction: Direction::Sent,
                 peer: send.alias,
                 fingerprint: send.fingerprint,
                 addr: send.addr.to_string(),
@@ -745,6 +909,65 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// One file found in the receive folder, with the facts a row needs.
+struct Landed {
+    path: PathBuf,
+    bytes: u64,
+    at: u64,
+}
+
+/// Every regular file under `root`, skipping the receiver's work directory.
+///
+/// A `.part` file is work in progress, not something that arrived, and the
+/// `.flit` folder holds nothing a person should see in history.
+fn walk_files(root: &Path) -> Vec<Landed> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            if metadata.is_dir() {
+                if path
+                    .file_name()
+                    .is_some_and(|name| name == flit_core::RECEIVE_WORK_DIR)
+                {
+                    continue;
+                }
+                stack.push(path);
+            } else if metadata.is_file() {
+                let at = metadata
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|elapsed| elapsed.as_millis() as u64)
+                    .unwrap_or_else(now_ms);
+                out.push(Landed {
+                    path,
+                    bytes: metadata.len(),
+                    at,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// The name a received row uses when the sender announced none.
+fn short_fingerprint(fingerprint: &str) -> String {
+    let short: String = fingerprint.chars().take(8).collect();
+    if short.is_empty() {
+        "A device".to_string()
+    } else {
+        short
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -770,6 +993,41 @@ mod tests {
         assert!(!path.exists());
         let files = std::fs::read_dir(&dir).unwrap().count();
         assert_eq!(files, 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_receive_folder_is_backfilled_once_by_what_was_sent() {
+        let dir = std::env::temp_dir().join(format!("flit-backfill-{}", now_ms()));
+        let root = dir.join("Flit");
+        std::fs::create_dir_all(root.join("studio shoot")).unwrap();
+        std::fs::create_dir_all(root.join(".flit").join("parts")).unwrap();
+        std::fs::write(root.join("studio shoot").join("one.jpg"), b"one").unwrap();
+        std::fs::write(root.join("studio shoot").join("two.jpg"), b"two!").unwrap();
+        std::fs::write(root.join("note.txt"), b"hello").unwrap();
+        // Work in progress is not something that arrived.
+        std::fs::write(root.join(".flit").join("parts").join("x.part"), b"zz").unwrap();
+
+        let mut data = Data::load(dir.join("history.json"));
+        assert!(data.backfill_received(&root));
+
+        let rows = data.history();
+        assert_eq!(rows.len(), 2, "one row per top-level thing that arrived");
+        let folder = rows
+            .iter()
+            .find(|row| row.files == 2)
+            .expect("the folder send");
+        assert_eq!(folder.direction, Direction::Received);
+        assert_eq!(folder.bytes, 7);
+        assert_eq!(folder.files, 2);
+        // The sender is not knowable from a folder, and guessing one would put
+        // a name next to a file it may never have sent.
+        assert_eq!(folder.peer, "");
+        assert!(rows.iter().all(|row| row.direction == Direction::Received));
+
+        // Nothing is added a second time, which is what makes "Clear history"
+        // survive a restart.
+        assert!(!data.backfill_received(&root));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

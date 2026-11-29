@@ -20,6 +20,7 @@ use sha2::Digest;
 use tokio::io::{AsyncWriteExt, BufWriter};
 
 use crate::{
+    ReceiveSink,
     consent::{OfferContext, OfferGate},
     pin::PinGuard,
     session::Sessions,
@@ -45,6 +46,8 @@ pub struct State {
     pub pins: PinGuard,
     /// The shell's consent policy, when one is installed.
     pub offer_gate: Option<OfferGate>,
+    /// Where a fully verified transfer is reported, when a shell wants to know.
+    pub receive_sink: Option<ReceiveSink>,
 }
 
 /// Route one request. Unknown shapes never reach the filesystem.
@@ -490,7 +493,7 @@ async fn finish(
         return error(ErrorCode::NotFound, "no such session");
     };
 
-    let (response, all_done) = {
+    let (response, received) = {
         let mut guard = session.lock().await;
         if guard.cancelled {
             return error(ErrorCode::NotFound, "session was cancelled");
@@ -504,14 +507,19 @@ async fn finish(
         let response = state.sessions.finish(&mut guard, &request.item_ids);
         // `finish` only reports the ids it was asked about. The session is done
         // when *every* item it holds is committed, which matters for a
-        // multi-file send finishing items one at a time.
-        let all_done = guard.items.values().all(|item| item.done);
-        (response, all_done)
+        // multi-file send finishing items one at a time. `received` is `Some`
+        // only in exactly that case.
+        (response, guard.received())
     };
 
     // A session with anything unverified stays open: the sender may re-send the
-    // bytes and finish again. A fully verified session is done.
-    if all_done {
+    // bytes and finish again. A fully verified session is done, and the shell
+    // hears about it once — before the session is taken, because taking it
+    // cleans up the working directory.
+    if let Some(received) = received {
+        if let Some(sink) = &state.receive_sink {
+            sink(received);
+        }
         state.sessions.take(session_id).await;
     }
 

@@ -662,7 +662,8 @@ fn transfer_event(event: Event) -> Option<TransferEvent> {
         | Event::PeerLost { .. }
         | Event::DiscoveryUnavailable { .. }
         | Event::IncomingOffer { .. }
-        | Event::OfferClosed { .. } => None,
+        | Event::OfferClosed { .. }
+        | Event::Received(_) => None,
     }
 }
 

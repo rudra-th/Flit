@@ -1226,7 +1226,10 @@ button {
 
 .row {
   display: grid;
-  grid-template-columns: 104px minmax(0, 1fr) 52px 92px 88px 96px 88px;
+  /* The action column is sized by what is in it, but never collapses: a sent
+     row hides its button until hover, and a column that grew on hover would
+     shift every other column sideways under the pointer. */
+  grid-template-columns: 104px minmax(0, 1fr) 52px 92px 88px 96px minmax(118px, auto);
   align-items: center;
   gap: 14px;
   padding: 10px 18px;
@@ -1332,8 +1335,16 @@ button {
 .row-actions {
   display: flex;
   justify-content: flex-end;
+  gap: 4px;
   opacity: 0;
   transition: opacity 110ms ease;
+}
+
+/* A received row's actions are not an extra: they are the only way to reach
+   the file, and something that appears on hover is something a person does not
+   find. Sent rows keep the quieter reveal. */
+.row-actions.always {
+  opacity: 1;
 }
 
 .row-actions .btn {
@@ -1738,6 +1749,24 @@ button {
   border: 1px solid var(--line);
   border-radius: 9px;
   background: var(--surface-2);
+}
+
+/* A filter is not a form control: it sizes to its three words instead of
+   stretching across the page. */
+.segmented.compact {
+  width: max-content;
+}
+
+.segmented.compact .segment {
+  flex: 0 0 auto;
+}
+
+.filter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-3);
 }
 
 .segment {
@@ -2397,18 +2426,6 @@ button {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .row {
-    grid-template-columns: 104px minmax(0, 1fr) 92px 88px 96px 88px;
-  }
-
-  .row > :nth-child(3) {
-    display: none;
-  }
-
-  .row .who .sub {
-    display: none;
-  }
-
   .content {
     padding: 20px 20px 28px;
   }
@@ -2420,6 +2437,57 @@ button {
   .check-value {
     grid-column: 2;
     justify-content: flex-start;
+  }
+}
+
+/* A transfer row stops being a table below 1000px. Six columns at that width
+   leave the device name — the one cell that identifies the row — as an
+   ellipsis, so the numbers move onto a second line instead. */
+@media (width < 1000px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "who when outcome"
+      "who size actions";
+    row-gap: 3px;
+    column-gap: 10px;
+    padding: 11px 16px;
+  }
+
+  .row-head {
+    display: none;
+  }
+
+  .row > :nth-child(1) {
+    grid-area: when;
+    justify-self: end;
+  }
+
+  .row > :nth-child(2) {
+    grid-area: who;
+  }
+
+  .row > :nth-child(3),
+  .row > :nth-child(5) {
+    display: none;
+  }
+
+  .row > :nth-child(4) {
+    grid-area: size;
+    justify-self: end;
+  }
+
+  .row > :nth-child(6) {
+    grid-area: outcome;
+    justify-self: end;
+  }
+
+  .row > :nth-child(7) {
+    grid-area: actions;
+    /* No hover on a narrow window's touchscreen, and no reason to hide the
+       only way to a received file. */
+    opacity: 1;
+    justify-self: end;
   }
 }
 
@@ -2477,50 +2545,6 @@ button {
 
   .field .btn {
     height: 26px;
-  }
-
-  .row {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    grid-template-areas:
-      "who when outcome"
-      "who size actions";
-    row-gap: 3px;
-    column-gap: 10px;
-    padding: 11px 16px;
-  }
-
-  .row-head {
-    display: none;
-  }
-
-  .row > :nth-child(1) {
-    grid-area: when;
-    justify-self: end;
-  }
-
-  .row > :nth-child(2) {
-    grid-area: who;
-  }
-
-  .row > :nth-child(3),
-  .row > :nth-child(5) {
-    display: none;
-  }
-
-  .row > :nth-child(4) {
-    grid-area: size;
-    justify-self: end;
-  }
-
-  .row > :nth-child(6) {
-    grid-area: outcome;
-    justify-self: end;
-  }
-
-  .row > :nth-child(7) {
-    grid-area: actions;
-    opacity: 1;
-    justify-self: end;
   }
 
   .tray-foot .btn {

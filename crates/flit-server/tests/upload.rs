@@ -48,6 +48,22 @@ async fn start(identity: &Identity, root: &Path) -> (Server, SocketAddr) {
     (server, addr)
 }
 
+async fn start_with_sink(
+    identity: &Identity,
+    root: &Path,
+    sink: flit_server::ReceiveSink,
+) -> (Server, SocketAddr) {
+    let config = ServerConfig::default()
+        .with_alias("Desk")
+        .with_device_type(DeviceType::Laptop)
+        .with_bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .with_root(root)
+        .with_receive_sink(sink);
+    let server = Server::bind(identity, config).await.expect("bind");
+    let addr = server.local_addr();
+    (server, addr)
+}
+
 fn spawn(
     server: Server,
 ) -> (
@@ -272,6 +288,61 @@ async fn a_batch_arrives_in_one_session_with_nested_names() {
             .any(|_| true),
         "the session directory must be gone once the batch is committed"
     );
+
+    let _ = stop.send(());
+    handle.await.unwrap();
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_dir_all(&sender_dir).ok();
+}
+
+#[tokio::test]
+async fn a_finished_batch_is_reported_once_with_what_landed() {
+    let identity = Identity::from_secret_bytes([26u8; 32]);
+    let root = scratch("reported");
+    let sender_dir = scratch("reported-src");
+    std::fs::write(root.join("taken.txt"), b"already here").unwrap();
+    let one = sender_dir.join("one.txt");
+    let two = sender_dir.join("two.txt");
+    std::fs::write(&one, b"first payload").unwrap();
+    std::fs::write(&two, b"second payload").unwrap();
+
+    let reports = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink: flit_server::ReceiveSink = {
+        let reports = Arc::clone(&reports);
+        Arc::new(move |received| reports.lock().unwrap().push(received))
+    };
+    let (server, addr) = start_with_sink(&identity, &root, sink).await;
+    let (stop, handle) = spawn(server);
+
+    let client = Client::new(addr, &identity.fingerprint()).unwrap();
+    let mut connection = client.connect().await.unwrap();
+    let targets = vec![
+        SendTarget {
+            path: one.clone(),
+            name: Some("taken.txt".into()),
+        },
+        SendTarget {
+            path: two.clone(),
+            name: Some("folder/two.txt".into()),
+        },
+    ];
+    connection.send_files(&targets).await.expect("send");
+    connection.close();
+
+    {
+        let reports = reports.lock().unwrap();
+        assert_eq!(reports.len(), 1, "one transfer is one report");
+        let received = &reports[0];
+        assert_eq!(received.items.len(), 2);
+        assert_eq!(received.items[0].name, "folder/two.txt");
+        assert_eq!(received.items[0].saved_as, "folder/two.txt");
+        assert_eq!(received.items[1].name, "taken.txt");
+        assert_eq!(received.items[1].saved_as, "taken (2).txt");
+        assert_eq!(
+            received.bytes(),
+            (b"first payload".len() + b"second payload".len()) as u64
+        );
+    }
 
     let _ = stop.send(());
     handle.await.unwrap();

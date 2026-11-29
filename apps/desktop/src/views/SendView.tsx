@@ -344,7 +344,7 @@ export function SendView({
         </section>
       ) : null}
 
-      {history.length > 0 ? (
+      {history.some((entry) => entry.direction === "sent") ? (
         <section className="panel section-gap" aria-label="Recent sends">
           <div className="panel-head">
             <span className="panel-title">Recent</span>
@@ -358,14 +358,17 @@ export function SendView({
           </div>
           <div className="rows">
             <HistoryHead />
-            {history.slice(0, 3).map((entry) => (
-              <HistoryRow
-                key={`${entry.at}-${entry.fingerprint}`}
-                entry={entry}
-                now={now}
-                onResend={onResend}
-              />
-            ))}
+            {history
+              .filter((entry) => entry.direction === "sent")
+              .slice(0, 3)
+              .map((entry) => (
+                <HistoryRow
+                  key={`${entry.at}-${entry.fingerprint}`}
+                  entry={entry}
+                  now={now}
+                  onResend={onResend}
+                />
+              ))}
           </div>
         </section>
       ) : null}

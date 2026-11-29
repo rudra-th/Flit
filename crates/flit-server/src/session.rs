@@ -28,9 +28,13 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
 
 use crate::consent::{Offer, OfferContext, OfferDecision, OfferGate};
+use crate::{Received, ReceivedItem};
 
 /// Directory under the destination root that holds in-flight data.
-const WORK_DIR: &str = ".flit";
+///
+/// Public because a shell that walks the receive folder has to skip it: a
+/// `.part` file is work in progress, not something that arrived.
+pub const WORK_DIR: &str = ".flit";
 
 /// How long an abandoned session may keep its `.part` files.
 const STALE_AFTER: Duration = Duration::from_secs(60 * 60);
@@ -77,6 +81,12 @@ pub struct Item {
     pub received: u64,
     /// Running hash of everything written so far.
     pub hasher: Sha256,
+    /// Where the item actually landed, once committed.
+    ///
+    /// The name the sender asked for and the name on disk differ when two
+    /// transfers collide; the shell reports the second, because that is the
+    /// file the person will find.
+    pub saved_as: Option<String>,
     /// True once committed.
     pub done: bool,
 }
@@ -129,6 +139,12 @@ pub struct Session {
     /// A restarted sender presents the same manifest again; matching this key
     /// lets the receiver hand back the same session instead of starting over.
     pub key: String,
+    /// Name the sender announced, when it announced one.
+    ///
+    /// Cosmetic and unverified, but it is the only name the receiver has, and
+    /// a history row that says "copper fox" is worth more than one that says
+    /// "a device".
+    pub alias: Option<String>,
     /// Destination root chosen by the user.
     pub root: PathBuf,
     /// Where `.part` files live.
@@ -159,6 +175,7 @@ impl Session {
         root: &Path,
         id: String,
         key: String,
+        alias: Option<String>,
         owner: Option<String>,
         peer: IpAddr,
     ) -> std::io::Result<Self> {
@@ -167,6 +184,7 @@ impl Session {
         Ok(Self {
             id,
             key,
+            alias,
             root: root.to_path_buf(),
             dir,
             items: HashMap::new(),
@@ -231,6 +249,7 @@ impl Session {
                 target,
                 received: 0,
                 hasher: Sha256::new(),
+                saved_as: None,
                 done: false,
             },
         );
@@ -296,6 +315,7 @@ impl Session {
         match self.install(&item) {
             Ok(saved_as) => {
                 item.done = true;
+                item.saved_as = Some(saved_as.clone());
                 self.items.insert(item.id.clone(), item);
                 Commit::Verified { saved_as }
             }
@@ -305,6 +325,35 @@ impl Session {
                 Commit::Incomplete
             }
         }
+    }
+
+    /// The whole transfer, once every item has landed.
+    ///
+    /// `None` while anything is uncommitted: a partial finish is not news, and
+    /// a session that failed verification stays open for the sender to retry.
+    #[must_use]
+    pub fn received(&self) -> Option<Received> {
+        if self.items.is_empty() || !self.items.values().all(|item| item.done) {
+            return None;
+        }
+        let mut landed: Vec<&Item> = self.items.values().collect();
+        // A map has no order; sorting by name makes the event reproducible and
+        // shows a folder send the way it was walked.
+        landed.sort_by(|left, right| left.name.cmp(&right.name));
+        Some(Received {
+            alias: self.alias.clone(),
+            fingerprint: self.owner.clone(),
+            items: landed
+                .into_iter()
+                .filter_map(|item| {
+                    item.saved_as.as_ref().map(|saved_as| ReceivedItem {
+                        name: item.name.clone(),
+                        saved_as: saved_as.clone(),
+                        bytes: item.size,
+                    })
+                })
+                .collect(),
+        })
     }
 
     /// Link the finished `.part` into place under a non-colliding name.
@@ -510,7 +559,7 @@ impl Sessions {
                     peer: context.peer,
                     fingerprint: context.fingerprint.clone(),
                     device_id: context.device_id,
-                    alias: context.alias,
+                    alias: context.alias.clone(),
                     items: manifest.clone(),
                     bytes,
                 })
@@ -548,6 +597,7 @@ impl Sessions {
             &self.root,
             id.clone(),
             key,
+            context.alias.clone(),
             context.fingerprint.clone(),
             context.peer,
         ) {
@@ -887,6 +937,54 @@ mod tests {
             .expect("session");
         assert_eq!(response.accepted.len(), 1);
         session
+    }
+
+    #[tokio::test]
+    async fn a_finished_session_reports_what_landed_and_nothing_until_then() {
+        let root = scratch("received");
+        fs::write(root.join("taken.txt"), b"already here").unwrap();
+
+        let first = b"one";
+        let second = b"two";
+        let sessions = Sessions::new(&root).unwrap();
+        let (session, response) = sessions
+            .begin(
+                vec![
+                    file_item("i1", "taken.txt", first),
+                    file_item("i2", "notes/plan.txt", second),
+                ],
+                context(),
+                None,
+            )
+            .await
+            .expect("session");
+        assert_eq!(response.accepted.len(), 2);
+
+        let mut guard = session.lock().await;
+        for (id, data) in [("i1", &first[..]), ("i2", &second[..])] {
+            let item = guard.items.get_mut(id).unwrap();
+            feed(item, data);
+        }
+
+        // One item committed is not a receive: the sender may still be
+        // uploading, and a report that fired early would name a transfer that
+        // has not arrived.
+        sessions.finish(&mut guard, &["i2".to_string()]);
+        assert!(guard.received().is_none(), "a partial finish is not news");
+
+        sessions.finish(&mut guard, &["i1".to_string()]);
+        let received = guard.received().expect("every item landed");
+        assert_eq!(received.items.len(), 2);
+        assert_eq!(received.items[0].name, "notes/plan.txt");
+        assert_eq!(received.items[0].saved_as, "notes/plan.txt");
+        assert_eq!(received.items[0].bytes, second.len() as u64);
+        assert_eq!(received.items[1].name, "taken.txt");
+        // The name on disk differs from the name offered; the report names the
+        // file the person will actually find.
+        assert_eq!(received.items[1].saved_as, "taken (2).txt");
+        assert_eq!(received.bytes(), (first.len() + second.len()) as u64);
+
+        fs::remove_dir_all(&root).ok();
     }
 
     #[tokio::test]

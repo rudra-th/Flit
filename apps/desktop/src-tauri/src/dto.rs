@@ -259,13 +259,31 @@ pub struct Offered {
     pub text: bool,
 }
 
+/// Which way a history row went.
+///
+/// Sent rows can be repeated; received rows can be opened. One list, two
+/// actions, because "where did that file come from" and "where did it go" are
+/// the same question asked in opposite directions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Direction {
+    /// Sent from this computer.
+    #[default]
+    Sent,
+    /// Received on this computer.
+    Received,
+}
+
 /// One past send, as the history file stores it.
 #[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct HistoryEntry {
-    /// When the send started, in milliseconds since the Unix epoch.
+    /// When the transfer started, in milliseconds since the Unix epoch.
     pub at: u64,
-    /// Alias of the device it went to.
+    /// Which way it went. Absent in a file written before 0.2, which can only
+    /// mean a send.
+    pub direction: Direction,
+    /// Alias of the device on the other end.
     pub peer: String,
     /// Fingerprint that was pinned.
     pub fingerprint: String,

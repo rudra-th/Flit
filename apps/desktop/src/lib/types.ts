@@ -109,6 +109,8 @@ export interface Offer {
 
 export interface HistoryEntry {
   at: number;
+  /** `sent` rows can be repeated; `received` rows can be opened. */
+  direction: "sent" | "received";
   peer: string;
   fingerprint: string;
   addr: string;
@@ -188,7 +190,8 @@ export type EngineEvent =
     }
   | { kind: "transferFinished"; id: number; items: ItemOutcome[] }
   | { kind: "transferFailed"; id: number; reason: string }
-  | { kind: "transferCancelled"; id: number };
+  | { kind: "transferCancelled"; id: number }
+  | { kind: "received"; entry: HistoryEntry };
 
 export interface Transfer {
   id: number;

@@ -53,6 +53,7 @@ pub use flit_api::{Info, PROTO_VERSION};
 pub use flit_client::SendTarget;
 pub use flit_crypto::{CryptoError, Identity};
 pub use flit_discovery::PeerSource;
+pub use flit_server::{Received, ReceivedItem, WORK_DIR as RECEIVE_WORK_DIR};
 
 /// Build metadata reported by the engine and by `flit doctor`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

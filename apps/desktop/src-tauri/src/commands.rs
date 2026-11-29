@@ -16,6 +16,7 @@ use flit_api::MULTICAST_GROUP;
 use flit_core::{DiscoveryState, collect_targets};
 use if_addrs::IfAddr;
 use tauri::{AppHandle, State};
+use tauri_plugin_opener::OpenerExt;
 use tokio::{net::TcpStream, time::timeout};
 
 use crate::{
@@ -256,6 +257,57 @@ pub async fn peers(shell: State<'_, Shell>) -> Result<Vec<Peer>, String> {
 #[tauri::command]
 pub async fn history(shell: State<'_, Shell>) -> Result<Vec<HistoryEntry>, String> {
     Ok(shell.inner.data().history())
+}
+
+/// Forget every history row. The files themselves are untouched.
+///
+/// Kept apart from deleting files on purpose: a history is a convenience, and
+/// a person clearing it does not mean "delete what I received".
+#[tauri::command]
+pub fn clear_history(shell: State<'_, Shell>) {
+    shell.inner.clear_history();
+}
+
+/// Open a received file in whatever the desktop uses for it.
+#[tauri::command]
+pub fn open_path(app: AppHandle, shell: State<'_, Shell>, path: String) -> Result<(), String> {
+    let path = inside_receive_folder(&shell, &path)?;
+    app.opener()
+        .open_path(path.to_string_lossy(), None::<&str>)
+        .map_err(|err| format!("could not open {}: {err}", path.display()))
+}
+
+/// Show a received file in the system file manager.
+#[tauri::command]
+pub fn reveal_path(app: AppHandle, shell: State<'_, Shell>, path: String) -> Result<(), String> {
+    let path = inside_receive_folder(&shell, &path)?;
+    app.opener()
+        .reveal_item_in_dir(&path)
+        .map_err(|err| format!("could not show {}: {err}", path.display()))
+}
+
+/// Resolve a path the window asked to open, refusing anything outside the
+/// receive folder.
+///
+/// The window only ever names files from history, but a window is not a
+/// permission system: a command that opened any path it was handed would be an
+/// arbitrary-file-open for anything that could run script in the webview.
+fn inside_receive_folder(shell: &Shell, path: &str) -> Result<PathBuf, String> {
+    if path.trim().is_empty() {
+        return Err("That row has no file to open.".to_string());
+    }
+    let root = shell.inner.engine.root().to_path_buf();
+    // The receiver creates the folder when the first file lands; opening a
+    // path that does not exist yet is an error dialog on every platform.
+    std::fs::create_dir_all(&root).map_err(|err| err.to_string())?;
+    let root = root.canonicalize().map_err(|err| err.to_string())?;
+    let chosen = PathBuf::from(path)
+        .canonicalize()
+        .map_err(|_| "That file is no longer there.".to_string())?;
+    if !chosen.starts_with(&root) {
+        return Err("That file is outside the receive folder.".to_string());
+    }
+    Ok(chosen)
 }
 
 /// The checks a person can act on, plus the machine's addresses.

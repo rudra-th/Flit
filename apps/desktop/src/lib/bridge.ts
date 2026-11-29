@@ -53,6 +53,12 @@ export interface FlitBridge {
   /** Remove a record that is neither pinned nor trusted. */
   forgetDevice(fingerprint: string): Promise<void>;
   history(): Promise<HistoryEntry[]>;
+  /** Forget every row. The files on disk are untouched. */
+  clearHistory(): Promise<void>;
+  /** Open a received file with whatever the desktop uses for it. */
+  openPath(path: string): Promise<void>;
+  /** Show a received file in the system file manager. */
+  revealPath(path: string): Promise<void>;
   doctor(): Promise<Doctor>;
   /** Expand dropped paths into what the tray shows. */
   inspect(paths: string[]): Promise<TrayEntry[]>;
@@ -129,6 +135,9 @@ const shell: FlitBridge = {
   forgetDevice: (fingerprint) =>
     invoke<void>("forget_device", { fingerprint }),
   history: () => invoke<HistoryEntry[]>("history"),
+  clearHistory: () => invoke<void>("clear_history"),
+  openPath: (path) => invoke<void>("open_path", { path }),
+  revealPath: (path) => invoke<void>("reveal_path", { path }),
   doctor: () => invoke<Doctor>("doctor"),
   inspect: (paths) => invoke<TrayEntry[]>("inspect_paths", { paths }),
   sendToPeer: (deviceId, paths) =>

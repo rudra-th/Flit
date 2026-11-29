@@ -6,7 +6,7 @@
 
 use serde::Serialize;
 
-use crate::dto::{Item, Offered, Peer};
+use crate::dto::{HistoryEntry, Item, Offered, Peer};
 
 /// The event channel. A constant so the shell and the UI cannot disagree.
 pub const CHANNEL: &str = "flit://event";
@@ -99,5 +99,13 @@ pub enum EngineEvent {
     TransferCancelled {
         /// Which send.
         id: u64,
+    },
+    /// A whole transfer finished arriving.
+    ///
+    /// The row is built by the shell, not the window, because it is the same
+    /// row the history file stores: one shape, two places it is read from.
+    Received {
+        /// The new history row, already newest-first in the file.
+        entry: HistoryEntry,
     },
 }

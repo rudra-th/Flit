@@ -22,6 +22,11 @@ serde_json = "1"
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-dialog = "2"
+# Opening a received file in whatever the desktop uses for it, and revealing it
+# in the file manager, is three different shell commands on three platforms
+# (`explorer /select,`, `open -R`, `xdg-open` on the parent). The plugin is the
+# official wrapper for exactly that, so the row's two actions are one call each.
+tauri-plugin-opener = "2"
 tokio = { version = "1", features = ["sync", "net", "time"] }
 
 # This shell is its own workspace so a Rust gate or CI job that only builds the

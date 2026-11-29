@@ -161,9 +161,10 @@ const CHECKS: Check[] = [
 
 function seedHistory(): HistoryEntry[] {
   const now = Date.now();
-  return [
+  const rows: HistoryEntry[] = [
     {
       at: now - 12 * 60_000,
+      direction: "sent",
       peer: PEERS[0].alias,
       fingerprint: PEERS[0].fingerprint,
       addr: PEERS[0].addr,
@@ -176,6 +177,7 @@ function seedHistory(): HistoryEntry[] {
     },
     {
       at: now - 26 * 60 * 60_000,
+      direction: "sent",
       peer: "Rhea – Pixel 9",
       fingerprint: PEERS[1].fingerprint,
       addr: PEERS[1].addr,
@@ -188,6 +190,7 @@ function seedHistory(): HistoryEntry[] {
     },
     {
       at: now - 8 * 24 * 60 * 60_000,
+      direction: "sent",
       peer: PEERS[2].alias,
       fingerprint: PEERS[2].fingerprint,
       addr: PEERS[2].addr,
@@ -198,7 +201,28 @@ function seedHistory(): HistoryEntry[] {
       error: "the peer stopped answering after 38 s",
       paths: ["C:/Users/rhea/Q3 handover/floorplan.pdf"],
     },
+    {
+      at: now - 3 * 60 * 60_000,
+      direction: "received",
+      peer: "Rhea – Pixel 9",
+      fingerprint: PEERS[1].fingerprint,
+      addr: "",
+      files: 4,
+      bytes: 26_400_000,
+      ms: 0,
+      ok: true,
+      error: null,
+      paths: [
+        "C:/Users/rhea/Downloads/Flit/studio shoot/one.jpg",
+        "C:/Users/rhea/Downloads/Flit/studio shoot/two.jpg",
+        "C:/Users/rhea/Downloads/Flit/studio shoot/three.jpg",
+        "C:/Users/rhea/Downloads/Flit/studio shoot/four.jpg",
+      ],
+    },
+    // The list is newest-first everywhere else, and a seed that is not is a
+    // seed that teaches the wrong order to whoever reads the demo.
   ];
+  return rows.sort((left, right) => right.at - left.at);
 }
 
 /** Timing of a simulated send: quick enough to watch, slow enough to read. */
@@ -345,6 +369,7 @@ export function createDemo(): FlitBridge {
           emit({ kind: "transferFinished", id, items: outcomes });
           history.unshift({
             at: Date.now(),
+            direction: "sent",
             peer: peer.alias,
             fingerprint: peer.fingerprint,
             addr: peer.addr,
@@ -549,6 +574,16 @@ export function createDemo(): FlitBridge {
     async history() {
       return [...history];
     },
+
+    async clearHistory() {
+      history.length = 0;
+    },
+
+    // The browser has no file manager and no default app, so the demo rows
+    // still show the buttons and clicking one does nothing visible.
+    async openPath() {},
+
+    async revealPath() {},
 
     async doctor(): Promise<Doctor> {
       return { checks: CHECKS, interfaces: INTERFACES };

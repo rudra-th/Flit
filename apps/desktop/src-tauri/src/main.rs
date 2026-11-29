@@ -27,6 +27,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             commands::status,
             commands::open_receive_folder,
@@ -42,6 +43,9 @@ fn main() {
             commands::trust_device,
             commands::forget_device,
             commands::history,
+            commands::clear_history,
+            commands::open_path,
+            commands::reveal_path,
             commands::doctor,
             commands::inspect_paths,
             commands::send_to_peer,

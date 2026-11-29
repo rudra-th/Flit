@@ -21,7 +21,8 @@ pub use consent::{Offer, OfferContext, OfferDecision, OfferGate};
 pub use http::{ResponseBody, State};
 pub use pin::{MAX_ATTEMPTS, PinError, PinGuard};
 pub use session::{
-    ACTIVE_WINDOW, ADMISSION_WINDOW, Commit, Item, PREPARE_ATTEMPTS, Session, Sessions, is_sha256,
+    ACTIVE_WINDOW, ADMISSION_WINDOW, Commit, Item, PREPARE_ATTEMPTS, Session, Sessions, WORK_DIR,
+    is_sha256,
 };
 pub use share::{
     BrowserShare, DEFAULT_SHARE_TTL, MAX_SHARE_FILES, SHARE_PORT, ShareError, ShareFile,
@@ -64,6 +65,48 @@ pub fn implemented_caps() -> Vec<String> {
     ]
 }
 
+/// One file that finished arriving.
+///
+/// `name` is what the sender asked for and `saved_as` is what is on disk; they
+/// differ when two transfers offered the same name and the second one landed as
+/// `report (2).pdf`. The shell shows the second, because that is the file the
+/// person will find.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReceivedItem {
+    /// Name the sender asked for, relative to the destination root.
+    pub name: String,
+    /// Where it actually landed, relative to the destination root.
+    pub saved_as: String,
+    /// Bytes the receiver verified.
+    pub bytes: u64,
+}
+
+/// A whole transfer that finished arriving.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Received {
+    /// Name the sender announced, when it announced one. Cosmetic and not
+    /// trusted.
+    pub alias: Option<String>,
+    /// Fingerprint of the sender's key, when it presented one.
+    pub fingerprint: Option<String>,
+    /// Items that verified, sorted by the name that was offered.
+    pub items: Vec<ReceivedItem>,
+}
+
+impl Received {
+    /// Total bytes that landed.
+    #[must_use]
+    pub fn bytes(&self) -> u64 {
+        self.items.iter().map(|item| item.bytes).sum()
+    }
+}
+
+/// Where a finished receive is reported.
+///
+/// A closure rather than a trait, for the same reason as [`OfferGate`]: the
+/// shell captures its own event sender and the server stays free of UI types.
+pub type ReceiveSink = Arc<dyn Fn(Received) + Send + Sync>;
+
 /// How the server presents itself and where files land.
 #[derive(Clone)]
 pub struct ServerConfig {
@@ -86,6 +129,9 @@ pub struct ServerConfig {
     /// Consent policy, when the shell has one. `None` accepts every manifest,
     /// which is the CLI's and the test suite's behaviour.
     pub offer_gate: Option<OfferGate>,
+    /// Where a fully verified transfer is reported. `None` is silent, which is
+    /// the CLI's behaviour.
+    pub receive_sink: Option<ReceiveSink>,
 }
 
 impl Default for ServerConfig {
@@ -98,6 +144,7 @@ impl Default for ServerConfig {
             caps: implemented_caps(),
             pin: None,
             offer_gate: None,
+            receive_sink: None,
         }
     }
 }
@@ -114,6 +161,7 @@ impl std::fmt::Debug for ServerConfig {
             .field("caps", &self.caps)
             .field("pin", &self.pin.as_ref().map(|_| "<set>"))
             .field("offer_gate", &self.offer_gate.is_some())
+            .field("receive_sink", &self.receive_sink.is_some())
             .finish()
     }
 }
@@ -158,6 +206,13 @@ impl ServerConfig {
     #[must_use]
     pub fn with_offer_gate(mut self, gate: OfferGate) -> Self {
         self.offer_gate = Some(gate);
+        self
+    }
+
+    /// Install the shell's report for a finished receive.
+    #[must_use]
+    pub fn with_receive_sink(mut self, sink: ReceiveSink) -> Self {
+        self.receive_sink = Some(sink);
         self
     }
 }
@@ -267,6 +322,7 @@ impl Server {
                 sessions,
                 pins,
                 offer_gate: config.offer_gate,
+                receive_sink: config.receive_sink,
             }),
         })
     }

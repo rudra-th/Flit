@@ -26,8 +26,8 @@ use flit_client::{Client, ClientError, FileOutcome, SavedFile, SendProgress, Sen
 use flit_crypto::Identity;
 use flit_discovery::{Discovery, DiscoveryConfig, Peer, PeerSource, announce_for};
 use flit_server::{
-    BrowserShare, Offer, OfferDecision, OfferGate, SHARE_PORT, Server, ServerConfig, ServerError,
-    ShareError, ShareFile,
+    BrowserShare, Offer, OfferDecision, OfferGate, ReceiveSink, Received, SHARE_PORT, Server,
+    ServerConfig, ServerError, ShareError, ShareFile,
 };
 use tokio::{
     sync::{Mutex, broadcast, oneshot},
@@ -318,6 +318,11 @@ pub enum Event {
         /// What happened.
         outcome: OfferOutcome,
     },
+    /// A whole transfer finished arriving and every item verified.
+    ///
+    /// Sent once, after the last `finish` request. The items are what landed
+    /// on disk, which may differ in name from what was offered.
+    Received(Received),
     /// A send was handed to the network.
     TransferStarted {
         /// Which send.
@@ -753,6 +758,17 @@ impl Engine {
             })
         };
         server_config = server_config.with_offer_gate(gate);
+
+        // A finished receive is news the shell acts on: a history row, a
+        // notification, a folder that opens. The server reports it once, when
+        // every item of a session has verified, and this only republishes it.
+        let sink: ReceiveSink = {
+            let events = events.clone();
+            Arc::new(move |received| {
+                let _ = events.send(Event::Received(received));
+            })
+        };
+        server_config = server_config.with_receive_sink(sink);
 
         // A fixed port is a convenience, not a requirement. Something else may
         // hold 47821, and on Windows a VPN driver can reserve a whole range of

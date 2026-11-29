@@ -643,6 +643,13 @@ export default function App() {
           say("Send cancelled. The receiver dropped its partial bytes.");
           void reload();
           return;
+
+        case "received":
+          // The shell already wrote the row to disk; the window only has to
+          // show it. Capped like the file, so a long session cannot grow the
+          // list past what a restart would read.
+          setHistory((current) => [event.entry, ...current].slice(0, 200));
+          return;
       }
     },
     [reload, say],
@@ -905,6 +912,54 @@ export default function App() {
     [say],
   );
 
+  /** Open a received file, or say why it could not be opened. */
+  const openReceived = useCallback(
+    async (entry: HistoryEntry) => {
+      const live = bridgeRef.current;
+      const path = entry.paths[0];
+      if (!live || !path) {
+        say("That transfer has no file to open.", "bad");
+        return;
+      }
+      try {
+        await live.openPath(path);
+      } catch (error) {
+        say(describe(error), "bad");
+      }
+    },
+    [say],
+  );
+
+  /** Show a received file where it landed, so it can be moved or renamed. */
+  const revealReceived = useCallback(
+    async (entry: HistoryEntry) => {
+      const live = bridgeRef.current;
+      const path = entry.paths[0];
+      if (!live || !path) {
+        say("That transfer has no file to show.", "bad");
+        return;
+      }
+      try {
+        await live.revealPath(path);
+      } catch (error) {
+        say(describe(error), "bad");
+      }
+    },
+    [say],
+  );
+
+  const clearHistory = useCallback(async () => {
+    const live = bridgeRef.current;
+    if (!live) return;
+    try {
+      await live.clearHistory();
+      setHistory([]);
+      say("History cleared. The files are still where they landed.");
+    } catch (error) {
+      say(describe(error), "bad");
+    }
+  }, [say]);
+
   const refreshDoctor = useCallback(() => {
     void (async () => {
       const live = bridgeRef.current;
@@ -1101,6 +1156,15 @@ export default function App() {
             history={history}
             onResend={(entry) => {
               void resend(entry);
+            }}
+            onOpen={(entry) => {
+              void openReceived(entry);
+            }}
+            onReveal={(entry) => {
+              void revealReceived(entry);
+            }}
+            onClear={() => {
+              void clearHistory();
             }}
           />
         )}
