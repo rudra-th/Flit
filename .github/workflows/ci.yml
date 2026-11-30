@@ -187,16 +187,27 @@ jobs:
       # not have it; Windows 11 always does. An offline install is what the
       # portable zip is for.
       #
-      # The bundler's own failure reason is printed to stdout, which nobody can
-      # read without a session, so a failed build lifts its last lines into
-      # annotations instead.
+      # Two things are handled here. The bundler fetches the NSIS toolset on
+      # every fresh runner over a client that gives up on one slow connection
+      # and does not retry, so the step retries: the target directory is warm
+      # after the first attempt, which makes a retry cost only the bundling.
+      # And the reason for a failure is written to stdout, which nobody can read
+      # without a session, so the error lines are lifted into annotations.
       - name: Installer
         shell: pwsh
         run: |
-          npm run tauri build -- --bundles nsis *>&1 | Tee-Object -FilePath build.log
-          if ($LASTEXITCODE -ne 0) {
-            Get-Content build.log -Tail 25 | ForEach-Object { Write-Host "::error::$_" }
-            exit 1
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            cmd /c "npm run tauri build -- --bundles nsis > build.log 2>&1"
+            $code = $LASTEXITCODE
+            if ($code -eq 0) { break }
+            Write-Host "attempt $attempt failed with exit code $code"
+            if ($attempt -lt 3) { Start-Sleep -Seconds 5 }
+          }
+          if ($code -ne 0) {
+            Get-Content build.log | Where-Object { $_ -match 'error|failed|Error|Failed|timeout|panic|Refus' } |
+              Select-Object -Last 8 | ForEach-Object { Write-Host "::error::$_" }
+            Get-Content build.log -Tail 4 | ForEach-Object { Write-Host "::error::(last) $_" }
+            exit $code
           }
 
       # A `.sig` from the wrong key is indistinguishable from the right one
