@@ -385,6 +385,17 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Checked out first, because checkout resets the workspace and removes
+      # untracked files — which is exactly what the downloaded artifacts and
+      # the manifest are. The site is built from this copy at the end.
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -470,14 +481,6 @@ jobs:
       # to those assets, and it fails when the credentials are absent rather
       # than skipping: a page that quietly keeps offering the previous version
       # is the exact fault this step exists to prevent.
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: site/package-lock.json
-
       - name: Publish the site
         shell: bash
         env:
