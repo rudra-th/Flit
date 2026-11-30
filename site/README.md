@@ -27,22 +27,21 @@ woff2 files. No client framework, no router, no analytics, no cookie.
 
 ## Live
 
-The built page is published at **https://getflit.surge.sh** by the release job.
-Its last step builds `dist/` from the tagged commit, checks that the page
-actually links to that version, and publishes it — after the release exists,
-because every button on the page points at an asset. Nothing has to be
-remembered at release time.
-
-Building and publishing by hand still works, and is how a change to the page
-alone goes out:
+The built page is published at **https://getflit.surge.sh**:
 
 ```sh
 npm run build
 npx surge dist getflit.surge.sh
 ```
 
-That needs `SURGE_LOGIN` and `SURGE_TOKEN` in the repository secrets, and the
-token is the password in `~/.netrc` under `machine surge.surge.sh`.
+The release job can do this as its last step — built from the tagged commit,
+after the assets exist, with a check that the page names the version being
+released — but only when `SURGE_LOGIN` and `SURGE_TOKEN` are configured as
+repository secrets. They deliberately are not: the Surge account belongs to a
+person, not to the repository. Without them the step prints which command
+publishes the page and leaves the run green, because a release that already
+shipped its assets should not turn red over a landing page. So publishing after
+a release is a person running the two commands above.
 
 `flit.surge.sh` itself belongs to another Surge account, so the page lives on
 `getflit.surge.sh`. Surge writes `dist/CNAME`; `dist/` is ignored.

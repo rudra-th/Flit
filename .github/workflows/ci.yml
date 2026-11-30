@@ -473,14 +473,16 @@ jobs:
 
       # The landing page is part of a release: it names the version and every
       # button on it points at an asset. It was two releases behind once
-      # because publishing it was a step someone had to remember, so it is a
-      # step now. This job otherwise only downloads artifacts, hence the
-      # checkout it did not need before.
+      # because publishing it was a step someone had to remember, so this job
+      # can do it — from the tagged commit, after the assets exist, with a
+      # check that the page actually names the version being released.
       #
-      # It runs after the release exists, because the page it publishes links
-      # to those assets, and it fails when the credentials are absent rather
-      # than skipping: a page that quietly keeps offering the previous version
-      # is the exact fault this step exists to prevent.
+      # It is opt-in rather than mandatory: Surge needs an account token, and
+      # that credential belongs to whoever owns the account, not to this
+      # repository. So when the two secrets are absent the step says which
+      # command publishes the page and leaves the run green, because failing
+      # here would turn a release that already shipped its assets into a red
+      # build for a reason that has nothing to do with the release.
       - name: Publish the site
         shell: bash
         env:
@@ -491,8 +493,8 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
 
           if [ -z "${SURGE_LOGIN:-}" ] || [ -z "${SURGE_TOKEN:-}" ]; then
-            echo "::error::SURGE_LOGIN and SURGE_TOKEN must be set, or the page stays on the previous release."
-            exit 1
+            echo "::notice::No Surge credentials are configured, so the landing page was not published and still points at the previous release. To publish it by hand: cd site && npm run build && npx surge dist getflit.surge.sh"
+            exit 0
           fi
 
           npm --prefix site ci --no-audit --no-fund
