@@ -27,12 +27,22 @@ woff2 files. No client framework, no router, no analytics, no cookie.
 
 ## Live
 
-The built page is published at **https://getflit.surge.sh**:
+The built page is published at **https://getflit.surge.sh** by the release job.
+Its last step builds `dist/` from the tagged commit, checks that the page
+actually links to that version, and publishes it — after the release exists,
+because every button on the page points at an asset. Nothing has to be
+remembered at release time.
+
+Building and publishing by hand still works, and is how a change to the page
+alone goes out:
 
 ```sh
 npm run build
 npx surge dist getflit.surge.sh
 ```
+
+That needs `SURGE_LOGIN` and `SURGE_TOKEN` in the repository secrets, and the
+token is the password in `~/.netrc` under `machine surge.surge.sh`.
 
 `flit.surge.sh` itself belongs to another Surge account, so the page lives on
 `getflit.surge.sh`. Surge writes `dist/CNAME`; `dist/` is ignored.

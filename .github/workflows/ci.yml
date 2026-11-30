@@ -460,3 +460,48 @@ jobs:
             --title "Flit ${GITHUB_REF_NAME#v} preview" \
             --generate-notes
 
+      # The landing page is part of a release: it names the version and every
+      # button on it points at an asset. It was two releases behind once
+      # because publishing it was a step someone had to remember, so it is a
+      # step now. This job otherwise only downloads artifacts, hence the
+      # checkout it did not need before.
+      #
+      # It runs after the release exists, because the page it publishes links
+      # to those assets, and it fails when the credentials are absent rather
+      # than skipping: a page that quietly keeps offering the previous version
+      # is the exact fault this step exists to prevent.
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
+      - name: Publish the site
+        shell: bash
+        env:
+          SURGE_LOGIN: ${{ secrets.SURGE_LOGIN }}
+          SURGE_TOKEN: ${{ secrets.SURGE_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+
+          if [ -z "${SURGE_LOGIN:-}" ] || [ -z "${SURGE_TOKEN:-}" ]; then
+            echo "::error::SURGE_LOGIN and SURGE_TOKEN must be set, or the page stays on the previous release."
+            exit 1
+          fi
+
+          npm --prefix site ci --no-audit --no-fund
+          npm --prefix site run build
+
+          # The built page has to name this release. A page that builds cleanly
+          # and still points at the last version is what happened the first
+          # time, and it is not something a successful build can tell you.
+          if ! grep -q "releases/download/v${version}/" site/dist/index.html; then
+            echo "::error::The built page does not link to v${version}; site/index.html was not updated for this release."
+            exit 1
+          fi
+
+          npx --yes surge@0.44.3 site/dist getflit.surge.sh
+
