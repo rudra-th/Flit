@@ -148,6 +148,30 @@ jobs:
             # Read by the signature check below, which can only mean something
             # when the build was signed with the key the app trusts.
             "FLIT_REAL_SIGNING_KEY=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+            # A secret can be present and still be wrong: truncated by a paste,
+            # or the public half instead of the private. Both fail two minutes
+            # later inside the bundler, so the shape is checked here for the
+            # cost of a decode. Nothing secret is printed: the header is the
+            # same constant on every key of this kind.
+            $raw = $env:RELEASE_KEY.Trim()
+            try {
+              $decoded = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($raw))
+              $lines = $decoded -split "`n" | Where-Object { $_.Trim() }
+              Write-Host "signing key: $($raw.Length) chars, header '$($lines[0])', body $($lines[1].Length) chars"
+              if ($lines[0] -like "*public key*") {
+                throw "TAURI_SIGNING_PRIVATE_KEY holds a public key. It must be the private half."
+              }
+              # A secret key body is 212 characters. A cut-off paste still
+              # decodes, so the length is what catches it; the floor is loose
+              # enough not to break if the format grows.
+              if ($lines[1].Length -lt 200) {
+                throw "TAURI_SIGNING_PRIVATE_KEY looks truncated: its body is $($lines[1].Length) characters, and a key of this kind is 212."
+              }
+            } catch {
+              throw "TAURI_SIGNING_PRIVATE_KEY is not a readable key: $($_.Exception.Message)"
+            }
+
             if ($env:RELEASE_PASSWORD) {
               "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$env:RELEASE_PASSWORD" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
             }
@@ -162,8 +186,18 @@ jobs:
       # The WebView2 bootstrapper downloads the runtime where Windows 10 does
       # not have it; Windows 11 always does. An offline install is what the
       # portable zip is for.
+      #
+      # The bundler's own failure reason is printed to stdout, which nobody can
+      # read without a session, so a failed build lifts its last lines into
+      # annotations instead.
       - name: Installer
-        run: npm run tauri build -- --bundles nsis
+        shell: pwsh
+        run: |
+          npm run tauri build -- --bundles nsis *>&1 | Tee-Object -FilePath build.log
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content build.log -Tail 25 | ForEach-Object { Write-Host "::error::$_" }
+            exit 1
+          }
 
       # A `.sig` from the wrong key is indistinguishable from the right one
       # until an installed copy refuses the download, so the check happens
