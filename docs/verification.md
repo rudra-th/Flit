@@ -119,3 +119,29 @@ Case 3 is the one that is easy to get wrong: the check has to be once per
 session. A window reopened from the tray is not a new session, and a check every
 time the window appears would be a poll.
 
+## When the signing key changes
+
+`scripts/verify-update-signature.mjs` is the gate for the one mistake that is
+invisible from the outside: a build signed with a key that is not the one in
+`tauri.conf.json`. The `.sig` file looks the same either way, and the release
+job's presence check cannot tell them apart, so the failure would surface as a
+refused download on someone else's machine after the release was already out.
+
+CI runs it whenever the real signing key was used, which is every push to `main`
+once the secret is set, not only at tag time. To run it by hand after a local
+build:
+
+```sh
+cd apps/desktop
+node scripts/verify-update-signature.mjs
+```
+
+It prints the key id it verified against, or names the two ids that disagree.
+Rotating the key means all three of these in one change: regenerate the pair,
+paste the public half into `plugins.updater.pubkey`, and replace the
+`TAURI_SIGNING_PRIVATE_KEY` secret. The check is what makes forgetting the third
+step fail loudly instead of silently.
+
+A signature from a throwaway key is skipped rather than failed, because a fork's
+pull request has no secret and its build is still a useful build.
+

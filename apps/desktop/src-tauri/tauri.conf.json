@@ -55,7 +55,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDcwNDE4MDdGNjk1MUMyRDQKUldUVXdsRnBmNEJCY04vVXVxd2JRRmJ2eVdNVVdaeS81TkNOczlPR0RyckY0blFxWlhhUEpHdk8K",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ4NEI3NjNDMTgyQzRFNDYKUldSR1Rpd1lQSFpMMkwyVFhvZ3JZV2lkc1d5aExoYWxmTGFjSDR5SWNJU052RlpFU3dBVkoyeDIK",
       "endpoints": [
         "https://github.com/rudra-th/Flit/releases/latest/download/latest.json"
       ]

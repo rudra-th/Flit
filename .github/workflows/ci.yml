@@ -145,6 +145,9 @@ jobs:
             # passing a multi-line secret through the environment twice.
             Set-Content -Path $path -Value $env:RELEASE_KEY -Encoding utf8
             "TAURI_SIGNING_PRIVATE_KEY=$path" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            # Read by the signature check below, which can only mean something
+            # when the build was signed with the key the app trusts.
+            "FLIT_REAL_SIGNING_KEY=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
             if ($env:RELEASE_PASSWORD) {
               "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$env:RELEASE_PASSWORD" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
             }
@@ -161,6 +164,14 @@ jobs:
       # portable zip is for.
       - name: Installer
         run: npm run tauri build -- --bundles nsis
+
+      # A `.sig` from the wrong key is indistinguishable from the right one
+      # until an installed copy refuses the download, so the check happens
+      # here, where it can name the two key ids. A throwaway key cannot match,
+      # which is why the step is skipped unless the real one was used.
+      - name: Update signature
+        if: env.FLIT_REAL_SIGNING_KEY == '1'
+        run: node scripts/verify-update-signature.mjs
 
       - name: Portable zip
         shell: pwsh
