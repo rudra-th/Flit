@@ -141,9 +141,17 @@ jobs:
         run: |
           if ($env:RELEASE_KEY) {
             $path = "$env:RUNNER_TEMP\flit-release.key"
+            # Trimmed and written byte for byte. tauri decodes this file as one
+            # base64 string, so anything after the "==" padding makes the whole
+            # key unreadable, and it says so in a way that names no whitespace:
+            # "Invalid symbol 61, offset 346" on a 348-character key. A secret
+            # pasted into a text box can arrive with a trailing newline, and
+            # Set-Content appends one of its own; either is fatal, so neither
+            # gets a chance to happen.
+            $raw = ($env:RELEASE_KEY -replace "`r`n", "`n").Trim()
+            [IO.File]::WriteAllText($path, $raw, [Text.UTF8Encoding]::new($false))
             # The plugin takes a path to the key for a build, which avoids
             # passing a multi-line secret through the environment twice.
-            Set-Content -Path $path -Value $env:RELEASE_KEY -Encoding utf8
             "TAURI_SIGNING_PRIVATE_KEY=$path" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
             # Read by the signature check below, which can only mean something
             # when the build was signed with the key the app trusts.
@@ -154,7 +162,6 @@ jobs:
             # later inside the bundler, so the shape is checked here for the
             # cost of a decode. Nothing secret is printed: the header is the
             # same constant on every key of this kind.
-            $raw = $env:RELEASE_KEY.Trim()
             try {
               $decoded = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($raw))
               $lines = $decoded -split "`n" | Where-Object { $_.Trim() }
@@ -171,6 +178,19 @@ jobs:
             } catch {
               throw "TAURI_SIGNING_PRIVATE_KEY is not a readable key: $($_.Exception.Message)"
             }
+
+            # A key can decode and still not sign, which is the failure that
+            # actually happened here: the shape was right and the string was
+            # not, so two release builds died after compiling everything. One
+            # signature over a four-byte file costs a second and moves that
+            # failure to the front of the job, where the message is about the
+            # key rather than about base64 offsets inside the bundler.
+            Set-Content -Path "$env:RUNNER_TEMP\flit-probe.txt" -Value "flit" -NoNewline
+            npm run tauri -- signer sign -f $path "$env:RUNNER_TEMP\flit-probe.txt" | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+              throw "The signing key decoded but could not sign a test file. The error is directly above this line."
+            }
+            Write-Host "signing key: signs a test file"
 
             if ($env:RELEASE_PASSWORD) {
               "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$env:RELEASE_PASSWORD" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
