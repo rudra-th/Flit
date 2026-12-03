@@ -147,6 +147,13 @@ pub struct ReceiveSnapshot {
 /// republish it as an ordinary progress event without the wire paying for a UI.
 pub type ReceiveProgressSink = Arc<dyn Fn(ReceiveSnapshot) + Send + Sync>;
 
+/// Where a receive that stopped before it finished is reported.
+///
+/// A receiver that is never told a sender went away draws a bar at the last
+/// byte it saw, forever. The reason travels with the offer so a shell can end
+/// the same row progress was filling.
+pub type ReceiveFailureSink = Arc<dyn Fn(u64, String) + Send + Sync>;
+
 /// How the server presents itself and where files land.
 #[derive(Clone)]
 pub struct ServerConfig {
@@ -174,6 +181,14 @@ pub struct ServerConfig {
     pub receive_sink: Option<ReceiveSink>,
     /// Where a receive in progress is reported. `None` is silent.
     pub receive_progress: Option<ReceiveProgressSink>,
+    /// Where a receive that stopped early is reported. `None` is silent.
+    pub receive_failure: Option<ReceiveFailureSink>,
+    /// How long a receive may stand still before it is reported as stopped.
+    ///
+    /// Shared with the sender through [`flit_api::STALL_TIMEOUT`] so both ends
+    /// reach the same conclusion; configurable so a test can watch it happen
+    /// without waiting out the real window.
+    pub receive_stall: Duration,
 }
 
 impl Default for ServerConfig {
@@ -188,6 +203,8 @@ impl Default for ServerConfig {
             offer_gate: None,
             receive_sink: None,
             receive_progress: None,
+            receive_failure: None,
+            receive_stall: flit_api::STALL_TIMEOUT,
         }
     }
 }
@@ -206,6 +223,8 @@ impl std::fmt::Debug for ServerConfig {
             .field("offer_gate", &self.offer_gate.is_some())
             .field("receive_sink", &self.receive_sink.is_some())
             .field("receive_progress", &self.receive_progress.is_some())
+            .field("receive_failure", &self.receive_failure.is_some())
+            .field("receive_stall", &self.receive_stall)
             .finish()
     }
 }
@@ -264,6 +283,23 @@ impl ServerConfig {
     #[must_use]
     pub fn with_receive_progress(mut self, sink: ReceiveProgressSink) -> Self {
         self.receive_progress = Some(sink);
+        self
+    }
+
+    /// Install the shell's report for a receive that stopped before finishing.
+    #[must_use]
+    pub fn with_receive_failure(mut self, sink: ReceiveFailureSink) -> Self {
+        self.receive_failure = Some(sink);
+        self
+    }
+
+    /// Override how long a silent receive is left alone before it is reported.
+    ///
+    /// Only useful for tests; a shell should keep the shared
+    /// [`flit_api::STALL_TIMEOUT`] so its two ends agree.
+    #[must_use]
+    pub fn with_receive_stall(mut self, window: Duration) -> Self {
+        self.receive_stall = window;
         self
     }
 }
@@ -375,6 +411,8 @@ impl Server {
                 offer_gate: config.offer_gate,
                 receive_sink: config.receive_sink,
                 receive_progress: config.receive_progress,
+                receive_failure: config.receive_failure,
+                receive_stall: config.receive_stall,
                 last_receive_report: std::sync::Mutex::new(std::collections::HashMap::new()),
             }),
         })

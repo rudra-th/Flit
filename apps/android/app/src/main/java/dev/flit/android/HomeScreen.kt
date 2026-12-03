@@ -127,6 +127,7 @@ fun HomeScreen(
     onShare: (List<Uri>) -> Unit,
     onStopShare: () -> Unit,
     onCancelSend: (ULong) -> Unit,
+    onRetrySend: (ULong) -> Unit,
     onDismissTransfer: () -> Unit,
     onUseAddress: (String, String) -> Unit,
     onClearTarget: () -> Unit,
@@ -280,6 +281,7 @@ fun HomeScreen(
                         },
                         onStopShare = onStopShare,
                         onCancelSend = onCancelSend,
+                        onRetrySend = onRetrySend,
                         onDismissTransfer = onDismissTransfer,
                         onAddress = { addressing = true },
                         onText = { texting = true },
@@ -737,6 +739,7 @@ private fun SendTab(
     onShare: () -> Unit,
     onStopShare: () -> Unit,
     onCancelSend: (ULong) -> Unit,
+    onRetrySend: (ULong) -> Unit,
     onDismissTransfer: () -> Unit,
     onAddress: () -> Unit,
     onText: () -> Unit,
@@ -759,6 +762,7 @@ private fun SendTab(
                 TransferPanel(
                     transfer = lane,
                     onCancel = { onCancelSend(lane.id) },
+                    onRetry = { onRetrySend(lane.id) },
                     onDismiss = onDismissTransfer,
                 )
             }
@@ -1024,6 +1028,7 @@ private fun SelectionBadge(selected: Boolean) {
 private fun TransferPanel(
     transfer: TransferUi,
     onCancel: () -> Unit,
+    onRetry: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = FlitPalette.colors
@@ -1118,6 +1123,14 @@ private fun TransferPanel(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                 ) {
+                    // A failed send left its session open on the receiver, so
+                    // trying again continues where this stopped. A partial
+                    // save is not offered: retrying would copy what landed.
+                    if (!receiving && transfer.problem != null && !transfer.finished) {
+                        TextButton(onClick = onRetry) {
+                            Text(text = "Retry", color = paperText)
+                        }
+                    }
                     TextButton(onClick = if (transfer.done) onDismiss else onCancel) {
                         Text(
                             text = if (transfer.done) "Done" else "Cancel",

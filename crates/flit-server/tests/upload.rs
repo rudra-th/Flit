@@ -64,6 +64,26 @@ async fn start_with_sink(
     (server, addr)
 }
 
+/// A server that reports a receive which stops moving, with a window short
+/// enough for a test to watch.
+async fn start_watching(
+    identity: &Identity,
+    root: &Path,
+    window: Duration,
+    sink: flit_server::ReceiveFailureSink,
+) -> (Server, SocketAddr) {
+    let config = ServerConfig::default()
+        .with_alias("Desk")
+        .with_device_type(DeviceType::Laptop)
+        .with_bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .with_root(root)
+        .with_receive_stall(window)
+        .with_receive_failure(sink);
+    let server = Server::bind(identity, config).await.expect("bind");
+    let addr = server.local_addr();
+    (server, addr)
+}
+
 fn spawn(
     server: Server,
 ) -> (
@@ -608,6 +628,155 @@ async fn an_interrupted_send_resumes_in_the_same_session() {
     handle.await.unwrap();
     std::fs::remove_dir_all(&root).ok();
     std::fs::remove_dir_all(&sender_dir).ok();
+}
+
+/// A receive that stops mid-item must be reported, or the bar it was filling
+/// sits at the last byte forever with nobody to blame.
+#[tokio::test]
+async fn a_receive_that_stops_is_reported_after_the_window() {
+    let identity = Identity::from_secret_bytes([31u8; 32]);
+    let root = scratch("stalled-receive");
+
+    let reports: Arc<std::sync::Mutex<Vec<(u64, String)>>> =
+        Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::clone(&reports);
+    let sink: flit_server::ReceiveFailureSink = Arc::new(move |offer_id, reason| {
+        seen.lock().unwrap().push((offer_id, reason));
+    });
+
+    let (server, addr) = start_watching(&identity, &root, Duration::from_millis(120), sink).await;
+    let (stop, handle) = spawn(server);
+
+    let manifest = "{\"id\":\"i1\",\"name\":\"big.bin\",\"size\":1024,\"sha256\":\"\
+                   0000000000000000000000000000000000000000000000000000000000000000\",\
+                   \"kind\":\"file\"}\n";
+    let mut raw = RawClient::connect(addr).await;
+    let session_id = raw.prepare(manifest).await;
+
+    // A short body: the receiver keeps what it got and waits to see whether
+    // the sender is coming back.
+    let (status, _) = raw.put(&session_id, "i1", &[7u8; 32], None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while reports.lock().unwrap().is_empty() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // Copy what arrived and let the guard go before awaiting the server.
+    let (count, reason) = {
+        let reports = reports.lock().unwrap();
+        (
+            reports.len(),
+            reports.first().map(|(_, reason)| reason.clone()),
+        )
+    };
+    assert_eq!(count, 1, "one report per stall, not one per check");
+    let reason = reason.unwrap_or_default();
+    assert!(
+        reason.contains("stopped sending"),
+        "the reason should say what happened: {reason}"
+    );
+
+    let _ = stop.send(());
+    handle.await.unwrap();
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// A sender that accepts the offer and then vanishes must not leave the
+/// receiver on "waiting to start" with no end.
+#[tokio::test]
+async fn a_sender_that_never_starts_is_reported_after_the_window() {
+    let identity = Identity::from_secret_bytes([33u8; 32]);
+    let root = scratch("never-started");
+
+    let reports: Arc<std::sync::Mutex<Vec<(u64, String)>>> =
+        Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::clone(&reports);
+    let sink: flit_server::ReceiveFailureSink = Arc::new(move |offer_id, reason| {
+        seen.lock().unwrap().push((offer_id, reason));
+    });
+
+    let (server, addr) = start_watching(&identity, &root, Duration::from_millis(120), sink).await;
+    let (stop, handle) = spawn(server);
+
+    let manifest = "{\"id\":\"i1\",\"name\":\"never.bin\",\"size\":4096,\"sha256\":\"\
+                   0000000000000000000000000000000000000000000000000000000000000000\",\
+                   \"kind\":\"file\"}\n";
+    let mut raw = RawClient::connect(addr).await;
+    let _session_id = raw.prepare(manifest).await;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while reports.lock().unwrap().is_empty() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let (count, reason) = {
+        let reports = reports.lock().unwrap();
+        (
+            reports.len(),
+            reports.first().map(|(_, reason)| reason.clone()),
+        )
+    };
+    assert_eq!(count, 1, "a sender that never began is named once");
+    assert!(
+        reason.unwrap_or_default().contains("stopped sending"),
+        "the reason should say what happened"
+    );
+
+    let _ = stop.send(());
+    handle.await.unwrap();
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// The other half of the same rule: a sender that comes back before the window
+/// closes must not be written off.
+#[tokio::test]
+async fn a_sender_that_comes_back_is_not_reported_as_stopped() {
+    let identity = Identity::from_secret_bytes([32u8; 32]);
+    let root = scratch("resumed-receive");
+
+    let reports: Arc<std::sync::Mutex<Vec<(u64, String)>>> =
+        Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::clone(&reports);
+    let sink: flit_server::ReceiveFailureSink = Arc::new(move |offer_id, reason| {
+        seen.lock().unwrap().push((offer_id, reason));
+    });
+
+    let (server, addr) = start_watching(&identity, &root, Duration::from_millis(400), sink).await;
+    let (stop, handle) = spawn(server);
+
+    let payload: Vec<u8> = (0..128 * 1024).map(|index| (index % 251) as u8).collect();
+    let digest = hex::encode(Sha256::digest(&payload));
+    let manifest = format!(
+        "{{\"id\":\"i1\",\"name\":\"part.bin\",\"size\":{},\"sha256\":\"{digest}\",\"kind\":\"file\"}}\n",
+        payload.len()
+    );
+    let mut raw = RawClient::connect(addr).await;
+    let session_id = raw.prepare(&manifest).await;
+
+    let half = payload.len() / 2;
+    let (status, _) = raw.put(&session_id, "i1", &payload[..half], None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // The sender reconnects and continues from where it stopped, well inside
+    // the window.
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    let (status, _) = raw
+        .put(&session_id, "i1", &payload[half..], Some(half as u64))
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    // Wait past the window the first short body armed.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(
+        reports.lock().unwrap().is_empty(),
+        "a sender that resumed was not stopped"
+    );
+
+    let _ = stop.send(());
+    handle.await.unwrap();
+    std::fs::remove_dir_all(&root).ok();
 }
 
 /// Cancelling a session must remove its partial bytes and forget it. A

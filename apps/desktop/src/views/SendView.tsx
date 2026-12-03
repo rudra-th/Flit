@@ -55,6 +55,7 @@ export function SendView({
   onClear,
   onSend,
   onCancel,
+  onRetry,
   onDoneStage,
   onResend,
   onOpenHistory,
@@ -87,6 +88,7 @@ export function SendView({
   onClear: () => void;
   onSend: () => void;
   onCancel: (id: number) => void;
+  onRetry: (id: number) => void;
   onDoneStage: () => void;
   onResend: (entry: HistoryEntry) => void;
   onOpenHistory: () => void;
@@ -310,6 +312,7 @@ export function SendView({
           <TransferStage
             transfers={stage}
             onCancel={onCancel}
+            onRetry={onRetry}
             onDone={onDoneStage}
           />
         ) : (

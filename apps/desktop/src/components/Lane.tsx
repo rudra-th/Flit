@@ -12,9 +12,12 @@ import { CloseIcon } from "./Icons";
 export function Lane({
   transfer,
   onCancel,
+  onRetry,
 }: {
   transfer: Transfer;
   onCancel: () => void;
+  /** Present only where trying again is possible: a failed send. */
+  onRetry?: () => void;
 }) {
   const running = transfer.state === "running";
   const sending = transfer.direction === "send";
@@ -92,6 +95,15 @@ export function Lane({
         <span className="peer">{transfer.peerAlias}</span>
         <span className="sep">·</span>
         <span>{summary}</span>
+        {!running && sending && transfer.state === "failed" && onRetry ? (
+          <button
+            type="button"
+            className="btn btn-quiet lane-retry"
+            onClick={onRetry}
+          >
+            Retry
+          </button>
+        ) : null}
       </div>
     </div>
   );

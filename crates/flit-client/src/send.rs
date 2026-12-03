@@ -316,7 +316,13 @@ impl Connection {
                         progress.item_done();
                     }
                 }
-                Err(_) => {
+                Err(err) => {
+                    // A stalled pack means the peer stopped reading, so every
+                    // `PUT` behind it would wait out the same watchdog. Report
+                    // the session failure once instead of once per file.
+                    if matches!(err, ClientError::Stalled { .. }) {
+                        return Err(err);
+                    }
                     for &position in &packable[start..end] {
                         let (index, item) = &prepared[position];
                         let outcome = self
@@ -330,6 +336,11 @@ impl Connection {
                             .await;
                         progress.item_done();
                         if let Err(err) = outcome {
+                            // The pack already stalled; a `PUT` fallback would
+                            // wait out the same watchdog per file.
+                            if matches!(err, ClientError::Stalled { .. }) {
+                                return Err(err);
+                            }
                             outcomes[*index] = Some(FileOutcome {
                                 path: targets[*index].path.clone(),
                                 name: item.name.clone(),
@@ -384,6 +395,11 @@ impl Connection {
                 .await;
             progress.item_done();
             if let Err(err) = outcome {
+                // A stall is the session, not this file: every later item
+                // would sit through the same watchdog before failing.
+                if matches!(err, ClientError::Stalled { .. }) {
+                    return Err(err);
+                }
                 outcomes[*index] = Some(FileOutcome {
                     path: targets[*index].path.clone(),
                     name: item.name.clone(),
@@ -526,8 +542,9 @@ impl Connection {
                     .map_err(|e| ClientError::Decode(format!("bad resume offset: {e}")))?;
                 request.headers_mut().insert(CONTENT_RANGE, value);
             }
-            let timeout = self.transfer_timeout;
-            let (status, headers, body) = self.execute_within(request, timeout).await?;
+            let (status, headers, body) = self
+                .execute_streaming(request, Arc::clone(&attempt))
+                .await?;
 
             match status {
                 StatusCode::NO_CONTENT => return Ok(()),
@@ -577,7 +594,7 @@ impl Connection {
         targets: &[SendTarget],
         progress: &SendProgress,
     ) -> Result<(), ClientError> {
-        let mut body = Vec::new();
+        let mut body: Vec<Bytes> = Vec::new();
         for &position in positions {
             let (index, item) = &prepared[position];
             let path = &targets[*index].path;
@@ -604,18 +621,30 @@ impl Connection {
             if header.len() > u32::MAX as usize {
                 return Err(ClientError::Decode("pack header is too large".into()));
             }
-            body.extend_from_slice(&(header.len() as u32).to_le_bytes());
-            body.extend_from_slice(&header);
-            body.extend_from_slice(&bytes);
+            // Frames rather than one buffer: the watchdog sees the body move
+            // item by item instead of all at once, so a slow link is slow and
+            // a stopped one is stuck.
+            body.push(Bytes::copy_from_slice(&(header.len() as u32).to_le_bytes()));
+            body.push(Bytes::from(header));
+            body.push(Bytes::from(bytes));
         }
+
+        // Count payload as it leaves, exactly like `file_body` does for a
+        // single item, so the same watchdog covers both kinds of request.
+        let moved = Arc::new(AtomicU64::new(0));
+        let counted = Arc::clone(&moved);
+        let frames = futures_util::stream::iter(body.into_iter().map(move |chunk| {
+            counted.fetch_add(chunk.len() as u64, Ordering::Relaxed);
+            Ok::<_, std::io::Error>(Frame::data(chunk))
+        }));
+        let body = BoxBody::new(StreamBody::new(frames));
 
         let request = self.request(
             Method::POST,
             format!("{API_PREFIX}/upload/{session_id}/pack"),
-            bytes_body(Bytes::from(body)),
+            body,
         )?;
-        let timeout = self.transfer_timeout;
-        let (status, _, response) = self.execute_within(request, timeout).await?;
+        let (status, _, response) = self.execute_streaming(request, moved).await?;
         if status != StatusCode::NO_CONTENT {
             return Err(status_error(status, &response));
         }

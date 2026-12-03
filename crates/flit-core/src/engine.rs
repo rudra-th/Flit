@@ -26,8 +26,8 @@ use flit_client::{Client, ClientError, FileOutcome, SavedFile, SendProgress, Sen
 use flit_crypto::Identity;
 use flit_discovery::{Discovery, DiscoveryConfig, Peer, PeerSource, announce_for};
 use flit_server::{
-    BrowserShare, Offer, OfferDecision, OfferGate, ReceiveProgressSink, ReceiveSink, Received,
-    SHARE_PORT, Server, ServerConfig, ServerError, ShareError, ShareFile,
+    BrowserShare, Offer, OfferDecision, OfferGate, ReceiveFailureSink, ReceiveProgressSink,
+    ReceiveSink, Received, SHARE_PORT, Server, ServerConfig, ServerError, ShareError, ShareFile,
 };
 use tokio::{
     sync::{Mutex, broadcast, oneshot},
@@ -819,9 +819,7 @@ impl Engine {
             let receive_rates = Arc::clone(&receive_rates);
             Arc::new(move |snapshot| {
                 let now = Instant::now();
-                let mut rates = receive_rates
-                    .lock()
-                    .unwrap_or_else(|err| err.into_inner());
+                let mut rates = receive_rates.lock().unwrap_or_else(|err| err.into_inner());
                 let first = !rates.contains_key(&snapshot.offer_id);
                 let entry = rates.entry(snapshot.offer_id).or_insert(ReceiveRate {
                     last_bytes: snapshot.sent,
@@ -872,6 +870,26 @@ impl Engine {
             })
         };
         server_config = server_config.with_receive_progress(progress_sink);
+
+        // A receive that stops mid-item leaves the bar it was filling at the
+        // last byte. The server waits out the stall window and reports it; this
+        // republishes that as the same failure a send uses, so one lane model
+        // ends both directions the same way.
+        let failure_sink: ReceiveFailureSink = {
+            let events = events.clone();
+            let receive_rates = Arc::clone(&receive_rates);
+            Arc::new(move |offer_id, reason| {
+                receive_rates
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner())
+                    .remove(&offer_id);
+                let _ = events.send(Event::TransferFailed {
+                    id: TransferId::from_raw(offer_id),
+                    reason,
+                });
+            })
+        };
+        server_config = server_config.with_receive_failure(failure_sink);
 
         // A fixed port is a convenience, not a requirement. Something else may
         // hold 47821, and on Windows a VPN driver can reserve a whole range of

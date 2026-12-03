@@ -30,7 +30,7 @@ use std::{
 
 use flit_api::{
     ALIAS_HEADER, API_PREFIX, DEVICE_HEADER, Info, PIN_HEADER, PROTO_HEADER, PROTO_VERSION,
-    PROTO_VERSION_STR, encode_header_text,
+    PROTO_VERSION_STR, STALL_TIMEOUT, encode_header_text,
 };
 use flit_crypto::{Identity, ed25519_public_key, fingerprint_of};
 use http_body_util::{BodyExt, Full, combinators::BoxBody};
@@ -56,13 +56,21 @@ pub const DIAL_TIMEOUT: Duration = Duration::from_secs(5);
 /// instead of a clear "no answer".
 pub const CONTROL_TIMEOUT: Duration = Duration::from_secs(90);
 
-/// How long one file body may take to travel.
+/// How long one file body may take to travel, start to finish.
 ///
 /// This is a ceiling on a whole transfer, not an idle timeout. Four gigabytes
 /// over slow Wi-Fi is slow, not broken, so the budget is deliberately large.
-/// Noticing a peer that has stopped reading entirely needs byte-level progress
-/// tracking, which is later hardening.
+/// A peer that has stopped reading entirely is caught much sooner by the idle
+/// watchdog in [`Connection::execute_streaming`], which watches bytes leave
+/// rather than the clock.
 pub const TRANSFER_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+
+/// How often the idle watchdog looks at the byte counter.
+///
+/// Short enough that a stall is reported close to [`STALL_TIMEOUT`] rather
+/// than up to one poll later, long enough that the check costs nothing beside
+/// the copy it is watching.
+const STALL_POLL: Duration = Duration::from_secs(1);
 
 /// Everything that can stop a send before any bytes move.
 #[derive(Debug, thiserror::Error)]
@@ -133,6 +141,16 @@ pub enum ClientError {
     /// Nobody answered the offer before it expired.
     #[error("nobody answered the offer on the other device")]
     NoAnswer,
+    /// The peer stopped moving bytes for long enough to be called stuck.
+    ///
+    /// Distinct from [`ClientError::Cancelled`]: nobody asked for this, and
+    /// distinct from a refusal: the session is still open on the receiver, so
+    /// trying the same files again picks up where this stopped.
+    #[error("the other device stopped responding for {secs:.0}s", secs = after.as_secs_f64())]
+    Stalled {
+        /// How long the byte count stood still before giving up.
+        after: Duration,
+    },
     /// The receiver is already busy with another transfer.
     #[error("the other device is busy with another transfer")]
     Busy,
@@ -185,6 +203,7 @@ pub struct Client {
     dial_timeout: Duration,
     control_timeout: Duration,
     transfer_timeout: Duration,
+    stall_timeout: Duration,
     presented: Arc<Mutex<Option<String>>>,
     /// Identity to present as a client certificate, when the caller has one.
     identity: Option<Arc<Identity>>,
@@ -212,6 +231,7 @@ impl Client {
             dial_timeout: DIAL_TIMEOUT,
             control_timeout: CONTROL_TIMEOUT,
             transfer_timeout: TRANSFER_TIMEOUT,
+            stall_timeout: STALL_TIMEOUT,
             presented,
             identity: None,
             device_id: None,
@@ -265,6 +285,17 @@ impl Client {
     #[must_use]
     pub fn with_transfer_timeout(mut self, timeout: Duration) -> Self {
         self.transfer_timeout = timeout;
+        self
+    }
+
+    /// Override how long a body may stand still before it is called stuck.
+    ///
+    /// Only useful for tests: the default in [`STALL_TIMEOUT`] is the number
+    /// both ends agree on, and a shell that changed it would describe a stall
+    /// at a different moment from the device it is talking to.
+    #[must_use]
+    pub fn with_stall_timeout(mut self, timeout: Duration) -> Self {
+        self.stall_timeout = timeout;
         self
     }
 
@@ -333,6 +364,7 @@ impl Client {
             pin: self.pin.clone(),
             control_timeout: self.control_timeout,
             transfer_timeout: self.transfer_timeout,
+            stall_timeout: self.stall_timeout,
             identity: self.identity.clone(),
             device_id: self.device_id.clone(),
             alias: self.alias.clone(),
@@ -349,6 +381,8 @@ pub struct Connection {
     pub(crate) pin: Option<String>,
     pub(crate) control_timeout: Duration,
     pub(crate) transfer_timeout: Duration,
+    /// How long the byte count may stand still before the peer is called stuck.
+    pub(crate) stall_timeout: Duration,
     /// Kept so the cancel path can reconnect with the same proof.
     pub(crate) identity: Option<Arc<Identity>>,
     pub(crate) device_id: Option<String>,
@@ -420,6 +454,63 @@ impl Connection {
                     timeout.as_secs_f64()
                 ))
             })??;
+
+        let status = response.status();
+        let headers = response.headers().clone();
+        let body = response.into_body().collect().await?.to_bytes();
+        Ok((status, headers, body))
+    }
+
+    /// Send a request whose body is large, giving up if the bytes stop moving.
+    ///
+    /// A plain timeout cannot tell "slow" from "stuck": a four-gigabyte send
+    /// over slow Wi-Fi and a peer that stopped reading look identical to a
+    /// clock. `moved` is the counter the body increments as each chunk leaves,
+    /// so this waits as long as bytes keep flowing and reports a stall after
+    /// [`STALL_TIMEOUT`] of nothing. `transfer_timeout` stays as a ceiling, so
+    /// a peer that dribbles one byte a minute cannot hold the sender forever.
+    pub(crate) async fn execute_streaming(
+        &mut self,
+        request: Request<RequestBody>,
+        moved: Arc<std::sync::atomic::AtomicU64>,
+    ) -> Result<(StatusCode, hyper::HeaderMap, Bytes), ClientError> {
+        use std::sync::atomic::Ordering;
+
+        let stall = self.stall_timeout;
+        let ceiling = self.transfer_timeout;
+        let addr = self.addr;
+
+        let request = self.sender.send_request(request);
+        tokio::pin!(request);
+
+        let response = {
+            let mut last = moved.load(Ordering::Relaxed);
+            let mut since = tokio::time::Instant::now();
+            let started = since;
+            loop {
+                tokio::select! {
+                    result = &mut request => break result?,
+                    () = tokio::time::sleep(STALL_POLL) => {
+                        // The ceiling is about the whole request, so it is
+                        // checked even while bytes are moving: a peer that
+                        // dribbles one byte a minute is not stuck, but it is
+                        // not going to finish either.
+                        if started.elapsed() >= ceiling {
+                            return Err(ClientError::Timeout { addr, after: ceiling });
+                        }
+                        let now = moved.load(Ordering::Relaxed);
+                        if now != last {
+                            last = now;
+                            since = tokio::time::Instant::now();
+                            continue;
+                        }
+                        if since.elapsed() >= stall {
+                            return Err(ClientError::Stalled { after: stall });
+                        }
+                    }
+                }
+            }
+        };
 
         let status = response.status();
         let headers = response.headers().clone();

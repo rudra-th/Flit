@@ -171,6 +171,12 @@ pub struct Session {
     pub peer: IpAddr,
     /// Set when either side cancels; in-flight uploads must stop.
     pub cancelled: bool,
+    /// True once a stalled receive has been reported to the shell.
+    ///
+    /// Cleared as soon as bytes move again, so a sender that comes back and
+    /// stalls a second time is reported a second time instead of being
+    /// silently written off after the first.
+    pub stall_reported: bool,
     /// When this session was created, for sweeping.
     pub created: SystemTime,
 }
@@ -199,6 +205,7 @@ impl Session {
             owner,
             peer,
             cancelled: false,
+            stall_reported: false,
             created: SystemTime::now(),
         })
     }

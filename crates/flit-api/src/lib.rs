@@ -16,9 +16,22 @@
 //!   field, or removing one, is.
 
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
 /// Major protocol version, advertised in `X-Flit-Proto` and `/api/v1/info`.
 pub const PROTO_VERSION: u16 = 1;
+
+/// How long a transfer may go without moving a byte before it is called stuck.
+///
+/// Both ends use this number, and that is the point: a sender that gave up and
+/// a receiver that is still waiting must reach the same conclusion at roughly
+/// the same moment, or one device says "failed" while the other keeps drawing
+/// a bar. It is deliberately longer than any plausible pause a slow disk or a
+/// slow link produces, and short enough that a person still remembers starting
+/// the transfer when they are told it stopped.
+///
+/// This is policy, not protocol: it is not negotiated and not on the wire.
+pub const STALL_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// [`PROTO_VERSION`] in the form it appears on the wire, for header comparisons.
 pub const PROTO_VERSION_STR: &str = "1";
@@ -322,6 +335,8 @@ pub enum ErrorCode {
     Declined,
     /// Nobody answered the offer before it expired.
     NoAnswer,
+    /// A transfer stopped moving bytes for long enough to be called stuck.
+    Timeout,
     /// The receiver is busy with another transfer.
     Busy,
     /// Too many prepare attempts from this address in the window.
@@ -352,6 +367,7 @@ impl ErrorCode {
             Self::NotFound => "not_found",
             Self::Declined => "declined",
             Self::NoAnswer => "no_answer",
+            Self::Timeout => "timeout",
             Self::Busy => "busy",
             Self::RateLimited => "rate_limited",
             Self::Conflict => "conflict",

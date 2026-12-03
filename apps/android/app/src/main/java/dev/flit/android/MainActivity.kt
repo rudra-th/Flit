@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
                     onShare = home::shareToBrowser,
                     onStopShare = home::stopShare,
                     onCancelSend = home::cancelSend,
+                    onRetrySend = home::retry,
                     onDismissTransfer = home::dismissTransfer,
                     onUseAddress = home::useAddress,
                     onClearTarget = home::clearTarget,

@@ -26,7 +26,7 @@ use sha2::Digest;
 use tokio::io::{AsyncWriteExt, BufWriter};
 
 use crate::{
-    ReceiveProgressSink, ReceiveSink, ReceiveSnapshot,
+    ReceiveFailureSink, ReceiveProgressSink, ReceiveSink, ReceiveSnapshot,
     consent::{OfferContext, OfferGate},
     pin::PinGuard,
     session::{Session, Sessions},
@@ -56,6 +56,10 @@ pub struct State {
     pub receive_sink: Option<ReceiveSink>,
     /// Where a receive in progress is reported, when a shell wants to draw it.
     pub receive_progress: Option<ReceiveProgressSink>,
+    /// Where a receive that stopped early is reported, when a shell listens.
+    pub receive_failure: Option<ReceiveFailureSink>,
+    /// How long a silent receive waits before it is reported as stopped.
+    pub receive_stall: Duration,
     /// When each offer was last reported. Upload frames arrive far faster than
     /// a screen can draw, so the sink is throttled by offer rather than per
     /// frame. Kept outside the session lock so the hot upload loop can read it.
@@ -113,6 +117,56 @@ impl State {
                 true
             }
         }
+    }
+
+    /// Watch a session that has gone quiet.
+    ///
+    /// An upload that stops is two different things wearing one shape: a sender
+    /// that will reconnect and resume, and a sender that is gone. The receiver
+    /// cannot tell them apart at the moment the body ends, so it waits one stall
+    /// window and looks again. If the byte count moved, the sender came back and
+    /// this says nothing; if it did not, the shell is told, so the bar it has
+    /// been drawing can stop pretending.
+    ///
+    /// `wait` is how long to watch before looking. An early-ended body gets a
+    /// full window to allow a reconnect; a body that has already been silent for
+    /// a whole window gets none, so both ends reach the same verdict at the same
+    /// moment instead of the receiver trailing the sender by another window.
+    fn arm_receive_stall(
+        self: &Arc<Self>,
+        session_id: String,
+        offer_id: u64,
+        seen: u64,
+        wait: Duration,
+    ) {
+        let Some(sink) = self.receive_failure.clone() else {
+            return;
+        };
+        let stall = self.receive_stall;
+        let state = Arc::clone(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(wait).await;
+            let Some(session) = state.sessions.get(&session_id).await else {
+                return;
+            };
+            let mut guard = session.lock().await;
+            if guard.cancelled || guard.stall_reported {
+                return;
+            }
+            let (now_sent, ..) = guard.progress();
+            if now_sent > seen || guard.items.values().all(|item| item.done) {
+                return;
+            }
+            guard.stall_reported = true;
+            drop(guard);
+            sink(
+                offer_id,
+                format!(
+                    "The sender stopped sending. Nothing arrived for {} seconds.",
+                    stall.as_secs().max(1)
+                ),
+            );
+        });
     }
 }
 
@@ -208,8 +262,16 @@ async fn prepare(
         Ok((session, response)) => {
             // The offer is answered and the session exists: from here the
             // receiver is taking bytes, even before the first one arrives.
-            let guard = session.lock().await;
-            state.report_receive(&guard, Phase::Streaming);
+            let (session_id, offer_id, seen) = {
+                let guard = session.lock().await;
+                state.report_receive(&guard, Phase::Streaming);
+                (guard.id.clone(), guard.offer_id, guard.progress().0)
+            };
+            // The sender may vanish between accepting and its first byte. One
+            // window later, a session with nothing new in it is reported the
+            // same way a stalled stream is, instead of leaving the bar on
+            // "Waiting for the sender to start" forever.
+            state.arm_receive_stall(session_id, offer_id, seen, state.receive_stall);
             json_with_status(StatusCode::CREATED, &response)
         }
         Err(code) => error(code, message_for(code)),
@@ -308,9 +370,25 @@ async fn upload(
     // disk.
     let mut written = 0u64;
     let mut too_much = false;
+    let mut stalled = false;
     let mut body = body;
+    let window = state.receive_stall;
 
-    while let Some(frame) = body.frame().await {
+    loop {
+        // A body that stops moving without closing is a network that has gone
+        // away, not a sender that is thinking. Waiting one window per frame is
+        // the same test the sender's watchdog runs, so both ends call it at the
+        // same moment.
+        let next = match tokio::time::timeout(window, body.frame()).await {
+            Ok(next) => next,
+            Err(_) => {
+                stalled = true;
+                break;
+            }
+        };
+        let Some(frame) = next else {
+            break;
+        };
         let frame = match frame {
             Ok(frame) => frame,
             Err(err) => {
@@ -356,6 +434,10 @@ async fn upload(
         }
     }
 
+    if written > 0 {
+        // Bytes arrived, so whatever silence came before this request is over.
+        session.stall_reported = false;
+    }
     if let Err(err) = file.flush().await {
         return io_error("could not flush to disk", err);
     }
@@ -365,7 +447,25 @@ async fn upload(
             "body was longer than the size declared in the manifest",
         );
     }
+    if stalled {
+        // The body is still open but has been silent for a whole window. That
+        // is already the verdict the sender's watchdog reaches, so the receiver
+        // reports now instead of waiting out another window and trailing it.
+        state.arm_receive_stall(session_id.to_string(), offer_id, sent_total, Duration::ZERO);
+        return error(
+            ErrorCode::Timeout,
+            format!("nothing arrived after {written} of {remaining} bytes"),
+        );
+    }
     if written < remaining {
+        // The sender's body ended before the item did. That is either a
+        // reconnect-and-resume or a device that is gone; the window decides.
+        state.arm_receive_stall(
+            session_id.to_string(),
+            offer_id,
+            sent_total,
+            state.receive_stall,
+        );
         return error(
             ErrorCode::BadRequest,
             format!("body ended after {written} of {remaining} bytes; resume with Content-Range"),
@@ -419,17 +519,53 @@ async fn pack(
     let alias = session.alias.clone();
     let peer = session.peer;
 
-    let mut reader = PackReader::new(request.into_body());
+    let mut reader = PackReader::new(request.into_body(), state.receive_stall);
     let mut entries = 0usize;
 
     loop {
         if reader.available() == 0 && !reader.more().await {
+            if reader.stalled {
+                state.arm_receive_stall(
+                    session_id.to_string(),
+                    offer_id,
+                    sent_total,
+                    Duration::ZERO,
+                );
+                return error(
+                    ErrorCode::Timeout,
+                    "nothing arrived before the stall window closed",
+                );
+            }
             if reader.failed {
+                state.arm_receive_stall(
+                    session_id.to_string(),
+                    offer_id,
+                    sent_total,
+                    state.receive_stall,
+                );
                 return error(ErrorCode::BadRequest, "pack body ended unexpectedly");
             }
             break;
         }
         let Some(raw) = reader.read_exact(4).await else {
+            if reader.stalled {
+                state.arm_receive_stall(
+                    session_id.to_string(),
+                    offer_id,
+                    sent_total,
+                    Duration::ZERO,
+                );
+                return error(
+                    ErrorCode::Timeout,
+                    "nothing arrived before the stall window closed",
+                );
+            }
+            state.arm_receive_stall(
+                session_id.to_string(),
+                offer_id,
+                sent_total,
+                state.receive_stall,
+            );
             return error(ErrorCode::BadRequest, "pack body ended inside a length");
         };
         let length = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]) as usize;
@@ -440,6 +576,24 @@ async fn pack(
             return error(ErrorCode::BadRequest, "pack header is too large");
         }
         let Some(raw) = reader.read_exact(length).await else {
+            if reader.stalled {
+                state.arm_receive_stall(
+                    session_id.to_string(),
+                    offer_id,
+                    sent_total,
+                    Duration::ZERO,
+                );
+                return error(
+                    ErrorCode::Timeout,
+                    "nothing arrived before the stall window closed",
+                );
+            }
+            state.arm_receive_stall(
+                session_id.to_string(),
+                offer_id,
+                sent_total,
+                state.receive_stall,
+            );
             return error(ErrorCode::BadRequest, "pack body ended inside a header");
         };
         let header: PackHeader = match serde_json::from_slice(&raw) {
@@ -485,6 +639,24 @@ async fn pack(
         }
 
         let Some(payload) = reader.read_exact(item.size as usize).await else {
+            if reader.stalled {
+                state.arm_receive_stall(
+                    session_id.to_string(),
+                    offer_id,
+                    sent_total,
+                    Duration::ZERO,
+                );
+                return error(
+                    ErrorCode::Timeout,
+                    "nothing arrived before the stall window closed",
+                );
+            }
+            state.arm_receive_stall(
+                session_id.to_string(),
+                offer_id,
+                sent_total,
+                state.receive_stall,
+            );
             return error(
                 ErrorCode::BadRequest,
                 format!("pack body ended inside item {}", header.id),
@@ -504,6 +676,7 @@ async fn pack(
         item.received = item.size;
         entries += 1;
         sent_total += item.size;
+        session.stall_reported = false;
         if state.receive_due(offer_id) {
             state.emit_receive(ReceiveSnapshot {
                 offer_id,
@@ -531,15 +704,21 @@ struct PackReader {
     buffer: Vec<u8>,
     start: usize,
     failed: bool,
+    /// True when a frame did not arrive inside the stall window.
+    stalled: bool,
+    /// How long to wait for a frame before calling the body silent.
+    window: Duration,
 }
 
 impl PackReader {
-    fn new(body: Incoming) -> Self {
+    fn new(body: Incoming, window: Duration) -> Self {
         Self {
             body,
             buffer: Vec::new(),
             start: 0,
             failed: false,
+            stalled: false,
+            window,
         }
     }
 
@@ -549,7 +728,20 @@ impl PackReader {
 
     /// Pull one more frame into the buffer. `false` means the body is done.
     async fn more(&mut self) -> bool {
-        while let Some(frame) = self.body.frame().await {
+        loop {
+            // Same rule as a plain upload: a frame that never comes is a
+            // network that has gone away. `stalled` keeps that verdict apart
+            // from a body that ended.
+            let next = match tokio::time::timeout(self.window, self.body.frame()).await {
+                Ok(next) => next,
+                Err(_) => {
+                    self.stalled = true;
+                    return false;
+                }
+            };
+            let Some(frame) = next else {
+                return false;
+            };
             match frame {
                 Ok(frame) => {
                     let Ok(data) = frame.into_data() else {
@@ -568,7 +760,6 @@ impl PackReader {
                 }
             }
         }
-        false
     }
 
     async fn read_exact(&mut self, count: usize) -> Option<Bytes> {
@@ -837,6 +1028,10 @@ fn status_for(code: ErrorCode) -> StatusCode {
         }
         ErrorCode::NotFound => StatusCode::NOT_FOUND,
         ErrorCode::NoAnswer => StatusCode::REQUEST_TIMEOUT,
+        // The receiver never declares this about itself: it is what a sender
+        // reports when the other end stopped moving bytes. 504 is the status
+        // that says "the far side of this failed", which is the truth.
+        ErrorCode::Timeout => StatusCode::GATEWAY_TIMEOUT,
         ErrorCode::Busy | ErrorCode::Conflict | ErrorCode::Cancelled => StatusCode::CONFLICT,
         ErrorCode::RateLimited => StatusCode::TOO_MANY_REQUESTS,
         ErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,

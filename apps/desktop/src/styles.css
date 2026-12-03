@@ -1194,6 +1194,16 @@ button {
   color: var(--line-strong);
 }
 
+/* Retry sits at the far end of the lane's own line: the place the failure is
+ * described is the place the way out of it belongs. */
+.lane-retry {
+  height: 24px;
+  margin-left: auto;
+  padding: 0 9px;
+  align-self: center;
+  font-size: 12px;
+}
+
 .lane[data-state="done"] .lane-fill,
 .lane[data-state="done"] .lane-head {
   background: var(--ok);

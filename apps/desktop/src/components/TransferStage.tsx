@@ -12,10 +12,12 @@ import { Lane } from "./Lane";
 export function TransferStage({
   transfers,
   onCancel,
+  onRetry,
   onDone,
 }: {
   transfers: Transfer[];
   onCancel: (id: number) => void;
+  onRetry: (id: number) => void;
   onDone: () => void;
 }) {
   const running = transfers.filter((transfer) => transfer.state === "running");
@@ -59,6 +61,14 @@ export function TransferStage({
             key={transfer.id}
             transfer={transfer}
             onCancel={() => onCancel(transfer.id)}
+            // Only a send can be tried again: the receiver's copy of a failed
+            // arrival is the sender's to resume, and this window has no plan
+            // for it.
+            onRetry={
+              transfer.direction === "send"
+                ? () => onRetry(transfer.id)
+                : undefined
+            }
           />
         ))}
       </div>

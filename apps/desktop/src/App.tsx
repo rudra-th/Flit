@@ -118,6 +118,8 @@ export default function App() {
    * after the offer closed must say so instead of doing nothing. */
   const incomingRef = useRef(incoming);
   incomingRef.current = incoming;
+  const transfersRef = useRef(transfers);
+  transfersRef.current = transfers;
   const bridgeRef = useRef<FlitBridge | null>(null);
   bridgeRef.current = bridge;
   const toastTimer = useRef<number | undefined>(undefined);
@@ -128,6 +130,21 @@ export default function App() {
   /** Transfer ids with a cancel in flight, so a second click is not a second
    * request and a failure is reported once. */
   const cancelling = useRef(new Set<number>());
+  /** How to start each lane again, by the lane it produced.
+   *
+   * The tray is empty by the time a send stalls, so Retry cannot read what was
+   * being sent from the composer. The plan is recorded when the lane starts:
+   * the same files to the same device, or the same address, in a new session.
+   * The receiver kept its partial bytes and the open session, so the new send
+   * resumes instead of starting over. */
+  const retries = useRef(new Map<number, () => Promise<number>>());
+  /** How many files ride behind a lane, waiting for its started event.
+   *
+   * A lane id is returned by the shell as soon as the send is queued, while the
+   * event that creates the row travels a separate path to this window. The two
+   * can arrive in either order, so the count waits here rather than being
+   * dropped by a row that does not exist yet. */
+  const pendingExtra = useRef(new Map<number, number>());
   /** Discovery is already known to be blocked; the warning is for the
    * transition, not for every repeat of the event. */
   const discoveryDown = useRef(false);
@@ -637,6 +654,8 @@ export default function App() {
               : (Object.values(peersRef.current).find(
                   (peer) => peer.addr === event.peer,
                 )?.alias ?? hostPart(event.peer));
+          const extra = pendingExtra.current.get(event.id) ?? 0;
+          pendingExtra.current.delete(event.id);
           setTransfers((current) => ({
             ...current,
             [event.id]: {
@@ -644,7 +663,7 @@ export default function App() {
               peer: event.peer,
               peerAlias: alias,
               label: event.label,
-              extra: 0,
+              extra,
               files: event.files,
               bytes: event.bytes,
               sent: 0,
@@ -683,12 +702,19 @@ export default function App() {
                 filesDone: event.filesDone,
                 phase: event.phase,
                 rate: event.rateBps,
+                // A resumed transfer is running again. Leaving the old
+                // failure in place would draw a moving bar under "Failed".
+                state: "running",
+                reason: null,
+                endedAt: null,
               },
             };
           });
           return;
 
         case "transferFinished": {
+          // A finished send has nothing left to retry.
+          retries.current.delete(event.id);
           const refused = event.items.filter((item) => item.error !== null);
           const saved = event.items.filter((item) => item.error === null);
           const savedBytes = saved.reduce((sum, item) => sum + item.bytes, 0);
@@ -749,11 +775,22 @@ export default function App() {
               },
             };
           });
+          // A receive that was being watched in its sheet just stopped. The
+          // sheet would otherwise keep a bar at the last byte with nothing
+          // saying why; closing it leaves the failed lane, which names the
+          // reason and offers the way back to the sender.
+          if (
+            incomingRef.current?.accepted === true &&
+            incomingRef.current.offer.id === event.id
+          ) {
+            setIncoming(null);
+          }
           say(event.reason, "bad");
           void reload();
           return;
 
         case "transferCancelled":
+          retries.current.delete(event.id);
           setTransfers((current) => {
             const transfer = current[event.id];
             if (!transfer) return current;
@@ -979,9 +1016,11 @@ export default function App() {
     // to it for the counter to say what is still to come.
     const noteExtra = (started: number) => {
       if (extra === 0) return;
+      pendingExtra.current.set(started, extra);
       setTransfers((current) => {
         const transfer = current[started];
         if (!transfer) return current;
+        pendingExtra.current.delete(started);
         return { ...current, [started]: { ...transfer, extra } };
       });
     };
@@ -998,11 +1037,18 @@ export default function App() {
               if (paths.length > 0) {
                 const lane = await live.sendToPeer(id, paths);
                 started.push(lane);
+                retries.current.set(lane, () => live.sendToPeer(id, paths));
                 noteExtra(lane);
               }
               for (const entry of texts) {
-                started.push(
-                  await live.sendTextToPeer(id, entry.text ?? "", entry.name),
+                const lane = await live.sendTextToPeer(
+                  id,
+                  entry.text ?? "",
+                  entry.name,
+                );
+                started.push(lane);
+                retries.current.set(lane, () =>
+                  live.sendTextToPeer(id, entry.text ?? "", entry.name),
                 );
               }
             },
@@ -1018,11 +1064,21 @@ export default function App() {
                     paths,
                   );
                   started.push(lane);
+                  retries.current.set(lane, () =>
+                    live.sendToAddress(typed.addr, typed.fingerprint, paths),
+                  );
                   noteExtra(lane);
                 }
                 for (const entry of texts) {
-                  started.push(
-                    await live.sendTextToAddress(
+                  const lane = await live.sendTextToAddress(
+                    typed.addr,
+                    typed.fingerprint,
+                    entry.text ?? "",
+                    entry.name,
+                  );
+                  started.push(lane);
+                  retries.current.set(lane, () =>
+                    live.sendTextToAddress(
                       typed.addr,
                       typed.fingerprint,
                       entry.text ?? "",
@@ -1074,6 +1130,54 @@ export default function App() {
     );
   }, [say]);
 
+  /**
+   * Start a failed lane again, in the slot it failed in.
+   *
+   * The receiver only closes a session when someone cancels, so a lane that
+   * stalled left its partial bytes and its open session behind. Re-running the
+   * same plan adopts that session and continues from the offset the receiver
+   * reports, which is why this is a retry rather than a second full send.
+   */
+  const retrySend = useCallback(
+    async (id: number) => {
+      const plan = retries.current.get(id);
+      if (plan === undefined) {
+        say("That send cannot be retried. Choose the files again.", "bad");
+        return;
+      }
+      const extra = transfersRef.current[id]?.extra ?? 0;
+      try {
+        const next = await plan();
+        retries.current.set(next, plan);
+        if (extra > 0) {
+          // The new lane may already exist, or its event may still be on the
+          // way; cover both the way `noteExtra` does for a first send.
+          pendingExtra.current.set(next, extra);
+          setTransfers((current) => {
+            const fresh = current[next];
+            if (!fresh) return current;
+            pendingExtra.current.delete(next);
+            return { ...current, [next]: { ...fresh, extra } };
+          });
+        }
+        // Replace the failed lane where it stands, so a retry does not push a
+        // second row under the failure it just replaced. The old row is done
+        // and no event will touch it again, so it leaves the map with it.
+        setStageIds((current) =>
+          current.map((known) => (known === id ? next : known)),
+        );
+        setTransfers((current) => {
+          const remaining = { ...current };
+          delete remaining[id];
+          return remaining;
+        });
+      } catch (error) {
+        say(describe(error), "bad");
+      }
+    },
+    [say],
+  );
+
   const resend = useCallback(
     async (entry: HistoryEntry) => {
       const live = bridgeRef.current;
@@ -1083,7 +1187,14 @@ export default function App() {
         return;
       }
       try {
-        await live.sendToAddress(entry.addr, entry.fingerprint, entry.paths);
+        const lane = await live.sendToAddress(
+          entry.addr,
+          entry.fingerprint,
+          entry.paths,
+        );
+        retries.current.set(lane, () =>
+          live.sendToAddress(entry.addr, entry.fingerprint, entry.paths),
+        );
         go("send");
       } catch (error) {
         const message = describe(error);
@@ -1233,7 +1344,12 @@ export default function App() {
   }, []);
 
   /** Clear the stage. The history rows stay. */
-  const doneStage = useCallback(() => setStageIds([]), []);
+  const doneStage = useCallback(() => {
+    setStageIds([]);
+    // Dismissing the stage gives up on any failure still in it, so the plans
+    // behind those lanes go with it.
+    retries.current.clear();
+  }, []);
 
   /**
    * Turn "accept every device" on or off.
@@ -1392,6 +1508,9 @@ export default function App() {
               void send();
             }}
             onCancel={cancelSend}
+            onRetry={(id) => {
+              void retrySend(id);
+            }}
             onDoneStage={doneStage}
             onResend={(entry) => {
               void resend(entry);

@@ -20,6 +20,7 @@ import dev.flit.android.ffi.ShareInfo
 import dev.flit.android.ffi.TransferEvent
 import dev.flit.android.ffi.TransferListener
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -210,6 +211,16 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private var starting = false
     /** Hands out payload row ids; a row is removed by id, never by index. */
     private val payloadIds = AtomicLong()
+    /**
+     * How to start a lane again, by the lane it produced.
+     *
+     * The tray is emptied the moment the engine accepts a send, so a stall that
+     * arrives forty-five seconds later has nothing left to read. The plan keeps
+     * the same outbox paths and the same device, which is enough for the
+     * receiver to adopt its open session and resume from the last byte it
+     * committed.
+     */
+    private val retries = ConcurrentHashMap<ULong, () -> ULong>()
     /** The folder being counted or copied, so it can be stopped. */
     private var staging: Job? = null
     /** The directory that job is filling, so cancelling deletes only its own. */
@@ -372,10 +383,26 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     null
                 }
 
+                // A successful lane has nothing to try again, and a cancelled
+                // one was stopped on purpose.
+                if (event.kind == "finished" || event.kind == "cancelled") {
+                    retries.remove(event.id)
+                }
+
                 _state.update { current ->
                     current.copy(
                         transfers = merge(current.transfers, event),
                         received = landed ?: current.received,
+                        // A receive that stopped is no longer something the
+                        // sheet can show as progress. Closing it leaves the
+                        // failed lane, which names what happened.
+                        accepted = if (event.kind == "failed" &&
+                            current.accepted?.id == event.id
+                        ) {
+                            null
+                        } else {
+                            current.accepted
+                        },
                     )
                 }
 
@@ -394,9 +421,15 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 if (event.kind == "finished" || event.kind == "cancelled" ||
                     event.kind == "failed"
                 ) {
+                    // A failed send keeps its copies so Retry can read them;
+                    // every other settled batch has nothing left to offer.
                     val settled = _state.value.let {
                         it.payload.isEmpty() && it.transfers.isNotEmpty() &&
-                            it.transfers.all { lane -> lane.done }
+                            it.transfers.all { lane -> lane.done } &&
+                            it.transfers.none { lane ->
+                                lane.direction == "send" &&
+                                    lane.problem != null && !lane.finished
+                            }
                     }
                     if (settled) {
                         runCatching { File(app.cacheDir, "outbox").deleteRecursively() }
@@ -517,6 +550,12 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 direction = direction,
                 phase = event.phase.ifEmpty { base.phase },
                 rate = event.rateBps.toLong(),
+                // Bytes are moving again: the failure belonged to the attempt
+                // that stopped, and a resumed transfer must not keep wearing
+                // it while its bar fills.
+                problem = null,
+                finished = false,
+                cancelled = false,
             )
             "finished" -> base.copy(
                 sent = event.sent.toLong(),
@@ -925,24 +964,42 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 for (id in targets) {
                     val alias = current.peers.firstOrNull { it.deviceId == id }?.alias ?: id
                     to(alias) {
-                        if (paths.isNotEmpty()) open.sendFiles(id, paths)
+                        if (paths.isNotEmpty()) {
+                            val lane = open.sendFiles(id, paths)
+                            retries[lane] = { open.sendFiles(id, paths) }
+                        }
                         if (message != null) {
-                            open.sendText(id, message.text.orEmpty(), message.name)
+                            val text = message.text.orEmpty()
+                            val lane = open.sendText(id, text, message.name)
+                            retries[lane] = { open.sendText(id, text, message.name) }
                         }
                     }
                 }
                 if (manual != null) {
                     to(manual.addr) {
                         if (paths.isNotEmpty()) {
-                            open.sendFilesTo(manual.addr, manual.fingerprint, paths)
+                            val lane =
+                                open.sendFilesTo(manual.addr, manual.fingerprint, paths)
+                            retries[lane] = {
+                                open.sendFilesTo(manual.addr, manual.fingerprint, paths)
+                            }
                         }
                         if (message != null) {
-                            open.sendTextTo(
+                            val text = message.text.orEmpty()
+                            val lane = open.sendTextTo(
                                 manual.addr,
                                 manual.fingerprint,
-                                message.text.orEmpty(),
+                                text,
                                 message.name,
                             )
+                            retries[lane] = {
+                                open.sendTextTo(
+                                    manual.addr,
+                                    manual.fingerprint,
+                                    text,
+                                    message.name,
+                                )
+                            }
                         }
                     }
                 }
@@ -981,10 +1038,56 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Start a failed send again, in the slot it failed in.
+     *
+     * The receiver keeps an open session and its partial bytes when a sender
+     * stalls, so the same plan adopts that session and continues from the
+     * offset the receiver reports. A new lane replaces the failed one as soon
+     * as the engine accepts it.
+     */
+    fun retry(id: ULong) {
+        if (engine == null) return
+        val plan = retries[id]
+        if (plan == null) {
+            _state.update {
+                it.copy(notice = "That send cannot be tried again. Add the files again.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { plan() } }
+            result.onSuccess { next ->
+                retries[next] = plan
+                _state.update { current ->
+                    current.copy(
+                        transfers = current.transfers.filterNot { lane -> lane.id == id },
+                    )
+                }
+            }.onFailure { err ->
+                _state.update { it.copy(notice = describe(err)) }
+            }
+        }
+    }
+
     /** A finished lane has been read; clear every lane that is done. */
     fun dismissTransfer() {
         _state.update { current ->
             current.copy(transfers = current.transfers.filterNot { it.done })
+        }
+        // A plan for a lane that is no longer on screen cannot be used again.
+        val current = _state.value
+        retries.keys.retainAll(current.transfers.map { it.id }.toSet())
+        // Dismissing a failure gives up on it, so the copies behind it are no
+        // longer needed. A send still running is reading them, so they stay
+        // until that one settles.
+        val sending = current.transfers.any { lane ->
+            lane.direction == "send" && !lane.done
+        }
+        if (!sending) {
+            runCatching {
+                File(getApplication<Application>().cacheDir, "outbox").deleteRecursively()
+            }
         }
     }
 

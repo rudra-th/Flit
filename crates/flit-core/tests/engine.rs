@@ -518,7 +518,10 @@ async fn a_send_says_which_phase_it_is_in_and_never_goes_backwards() {
                 highest = order(phase);
                 saw_streaming |= phase == Phase::Streaming;
                 saw_rate |= rate_bps > 0;
-                assert!(sent <= total, "progress never overshoots: {sent} of {total}");
+                assert!(
+                    sent <= total,
+                    "progress never overshoots: {sent} of {total}"
+                );
             }
             Event::TransferFinished { id: finished, .. } => {
                 assert_eq!(finished, id);
@@ -596,7 +599,10 @@ async fn a_receive_reports_progress_under_the_id_it_finishes_with() {
                     Some(id),
                     "progress belongs to the transfer that was announced"
                 );
-                assert!(sent <= total, "progress never overshoots: {sent} of {total}");
+                assert!(
+                    sent <= total,
+                    "progress never overshoots: {sent} of {total}"
+                );
                 saw_streaming |= phase == Phase::Streaming;
                 saw_rate |= rate_bps > 0;
             }
@@ -613,7 +619,10 @@ async fn a_receive_reports_progress_under_the_id_it_finishes_with() {
         }
     };
 
-    assert!(announced.is_some(), "a receive announces itself before its bytes");
+    assert!(
+        announced.is_some(),
+        "a receive announces itself before its bytes"
+    );
     assert!(saw_streaming, "a 256 MiB receive reaches streaming");
     assert!(saw_rate, "streaming reports a speed");
     assert_eq!(
