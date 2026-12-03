@@ -31,9 +31,12 @@ class MainActivity : ComponentActivity() {
         Notices.channels(this)
 
         setContent {
-            FlitTheme {
-                val state by home.state.collectAsStateWithLifecycle()
+            // The palette is a preference, so it is read before the theme
+            // rather than inside it: changing the setting has to repaint the
+            // same composition, not restart it.
+            val state by home.state.collectAsStateWithLifecycle()
 
+            FlitTheme(design = state.design) {
                 HomeScreen(
                     state = state,
                     onRefresh = home::refreshAll,
@@ -57,6 +60,7 @@ class MainActivity : ComponentActivity() {
                     onUndoRemove = home::undoRemoveReceived,
                     onAnswerOffer = home::answerOffer,
                     onSetAutoAccept = home::setAutoAccept,
+                    onSetDesign = home::setDesign,
                     onForgetTrusted = home::forgetTrusted,
                     onChooseReceiveTree = home::chooseReceiveTree,
                     onForgetReceiveTree = home::forgetReceiveTree,

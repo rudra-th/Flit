@@ -47,6 +47,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -130,6 +131,7 @@ fun HomeScreen(
     onUndoRemove: () -> Unit,
     onAnswerOffer: (List<String>, Boolean) -> Unit,
     onSetAutoAccept: (Boolean) -> Unit,
+    onSetDesign: (String) -> Unit,
     onForgetTrusted: (String) -> Unit,
     onChooseReceiveTree: (Uri) -> Unit,
     onForgetReceiveTree: () -> Unit,
@@ -337,6 +339,7 @@ fun HomeScreen(
                         renaming = true
                     },
                     onSetAutoAccept = onSetAutoAccept,
+                    onSetDesign = onSetDesign,
                     onForgetTrusted = onForgetTrusted,
                     onChooseFolder = { receivePicker.launch(null) },
                     onForgetFolder = onForgetReceiveTree,
@@ -1000,8 +1003,12 @@ private fun SelectionBadge(selected: Boolean) {
 }
 
 /**
- * The send in flight, or the one that just ended, in the same ink slab the
+ * The transfer in flight, or the one that just ended, in the same ink slab the
  * send bar uses — the bar does not disappear, it becomes the transfer.
+ *
+ * A send and an arrival are the same row: the direction changes the words, not
+ * the shape. Only a send can be stopped from here; a receive was already
+ * answered on its own sheet, and Done is the only thing left to say.
  */
 @Composable
 private fun TransferPanel(
@@ -1019,26 +1026,42 @@ private fun TransferPanel(
     // the slab borrows.
     val slabDanger = Color(0xFFFF8A80)
 
+    val receiving = transfer.direction == "receive"
     val headline = when {
-        transfer.problem != null && transfer.finished -> "Partly sent"
+        transfer.problem != null && transfer.finished ->
+            if (receiving) "Partly received" else "Partly sent"
         transfer.problem != null -> "Failed"
         transfer.cancelled -> "Cancelled"
-        transfer.finished -> "Sent"
+        transfer.finished -> if (receiving) "Received" else "Sent"
+        receiving -> "Receiving"
         else -> "Sending"
     }
 
+    // A byte count cannot describe the two ends of a transfer: hashing a large
+    // file and waiting for the other person to say yes both look like zero
+    // bytes a second. The engine names the phase, so the row says it.
+    val phase = when (transfer.phase) {
+        "waiting" ->
+            if (receiving) "The sender is starting\u2026"
+            else "Waiting for the other device to accept\u2026"
+        "finishing" ->
+            if (receiving) "Saving and checking\u2026" else "Checking what arrived\u2026"
+        "streaming" -> null
+        else -> "Getting ready\u2026"
+    }
+    val moving = if (transfer.rate > 0L) " \u00b7 ${size(transfer.rate)}/s" else ""
+    val counts = "${transfer.filesDone} of ${transfer.files} files"
+
     val detail = when {
-        transfer.problem != null && transfer.finished ->
-            "${transfer.filesDone} of ${transfer.files} files made it to the other side."
+        transfer.problem != null && transfer.finished -> "$counts made it."
         transfer.problem != null -> transfer.problem.orEmpty()
-        transfer.cancelled -> "Stopped. Nothing else was sent."
+        transfer.cancelled ->
+            if (receiving) "Stopped. What arrived is in Received." else "Stopped. Nothing else was sent."
         transfer.finished ->
-            "${transfer.filesDone} of ${transfer.files} files \u00b7 ${size(transfer.total)}"
-        transfer.total > 0L && transfer.sent == 0L ->
-            "Waiting for the other device to accept\u2026"
+            "$counts \u00b7 ${size(transfer.total)}"
+        phase != null -> phase
         transfer.total > 0L ->
-            "${size(transfer.sent)} of ${size(transfer.total)} \u00b7 " +
-                "${transfer.filesDone} of ${transfer.files} files"
+            "${size(transfer.sent)} of ${size(transfer.total)} \u00b7 $counts$moving"
         else -> "Getting ready\u2026"
     }
 
@@ -1078,15 +1101,19 @@ private fun TransferPanel(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextButton(onClick = if (transfer.done) onDismiss else onCancel) {
-                    Text(
-                        text = if (transfer.done) "Done" else "Cancel",
-                        color = paperText,
-                    )
+            // A finished row keeps Done; a send can be stopped; an arrival
+            // that is still landing has nothing left to decide.
+            if (transfer.done || !receiving) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = if (transfer.done) onDismiss else onCancel) {
+                        Text(
+                            text = if (transfer.done) "Done" else "Cancel",
+                            color = paperText,
+                        )
+                    }
                 }
             }
         }
@@ -1621,6 +1648,7 @@ private fun SettingsSheet(
     state: HomeState,
     onRename: () -> Unit,
     onSetAutoAccept: (Boolean) -> Unit,
+    onSetDesign: (String) -> Unit,
     onForgetTrusted: (String) -> Unit,
     onChooseFolder: () -> Unit,
     onForgetFolder: () -> Unit,
@@ -1827,6 +1855,28 @@ private fun SettingsSheet(
             )
         }
 
+        item(key = "design") {
+            SectionHeading(title = "Design", trailing = null)
+            val youAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            DesignOption(
+                title = "Flit",
+                detail = "Paper and ink, the same on every phone.",
+                selected = state.design != Design.MATERIAL_YOU,
+                onClick = { onSetDesign(Design.DEFAULT) },
+            )
+            DesignOption(
+                title = "Material You",
+                detail = if (youAvailable) {
+                    "Colours taken from your wallpaper."
+                } else {
+                    "Needs Android 12 or later; this phone keeps Flit's colours."
+                },
+                selected = state.design == Design.MATERIAL_YOU && youAvailable,
+                enabled = youAvailable,
+                onClick = { onSetDesign(Design.MATERIAL_YOU) },
+            )
+        }
+
         item(key = "consent") {
             SectionHeading(title = "Receiving", trailing = null)
             Row(
@@ -1945,6 +1995,52 @@ private fun SettingsSheet(
             Text(
                 text = "Flit $version \u00b7 preview. Files stay on the devices; " +
                     "transfers are encrypted on this Wi-Fi.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.ink3,
+            )
+        }
+    }
+}
+
+/**
+ * One palette, with the radio doing the reading. The whole row is the target,
+ * because a 20 dp dot is a small thing to ask a thumb to find.
+ */
+@Composable
+private fun DesignOption(
+    title: String,
+    detail: String,
+    selected: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val colors = FlitPalette.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(
+            selected = selected,
+            onClick = null,
+            enabled = enabled,
+        )
+        Spacer(Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    colors.ink3
+                },
+            )
+            Text(
+                text = detail,
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.ink3,
             )

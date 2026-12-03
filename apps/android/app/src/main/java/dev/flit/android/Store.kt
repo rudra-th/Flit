@@ -48,6 +48,12 @@ internal data class Settings(
      * having asked is what keeps the card from coming back after a no.
      */
     val noticesAsked: Boolean = false,
+    /**
+     * Which palette the app draws with: Flit's own, or the wallpaper's.
+     * A preference, not a consent, and the screen falls back to [Design.DEFAULT]
+     * on a phone that cannot honour it.
+     */
+    val design: String = Design.DEFAULT,
 )
 
 /**
@@ -144,13 +150,20 @@ internal object SettingsJson {
         val tree = json.optString("receiveTree").trim().ifEmpty { null }
         val name = json.optString("receiveTreeName").trim().ifEmpty { null }
         val asked = json.optBoolean("noticesAsked", false)
-        // A name without a tree would be a sentence pointing nowhere. The
-        // notification answer is not about the folder, so it survives.
-        return if (tree == null) {
-            Settings(noticesAsked = asked)
-        } else {
-            Settings(tree, name, asked)
+        // A value this build does not know is not a reason to lose the rest of
+        // the settings; the palette falls back to the one that always works.
+        val design = json.optString("design").trim().let { stored ->
+            if (stored == Design.MATERIAL_YOU) Design.MATERIAL_YOU else Design.DEFAULT
         }
+        // A name without a tree would be a sentence pointing nowhere. The
+        // notification answer and the palette are not about the folder, so they
+        // survive either way.
+        return Settings(
+            receiveTree = tree,
+            receiveTreeName = if (tree == null) null else name,
+            noticesAsked = asked,
+            design = design,
+        )
     }
 
     fun write(settings: Settings): String = JSONObject().apply {
@@ -158,6 +171,7 @@ internal object SettingsJson {
         put("receiveTree", settings.receiveTree ?: "")
         put("receiveTreeName", settings.receiveTreeName ?: "")
         put("noticesAsked", settings.noticesAsked)
+        put("design", settings.design)
     }.toString()
 }
 

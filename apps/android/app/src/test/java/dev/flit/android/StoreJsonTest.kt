@@ -137,6 +137,29 @@ class StoreJsonTest {
     }
 
     @Test
+    fun `the palette survives a round trip`() {
+        val settings = Settings(design = Design.MATERIAL_YOU)
+
+        assertEquals(settings, SettingsJson.read(SettingsJson.write(settings)))
+    }
+
+    @Test
+    fun `a palette this build does not know falls back to Flit's own`() {
+        val read = SettingsJson.read(
+            """{"version":1,"receiveTree":"","receiveTreeName":"","design":"sepia"}""",
+        )
+
+        assertEquals(Design.DEFAULT, read.design)
+    }
+
+    @Test
+    fun `a settings file written before the palette existed reads as the default`() {
+        val read = SettingsJson.read("""{"version":1,"receiveTree":"","receiveTreeName":""}""")
+
+        assertEquals(Design.DEFAULT, read.design)
+    }
+
+    @Test
     fun `an older settings version is not read as this one`() {
         val read = SettingsJson.read("""{"version":0,"receiveTree":"content://tree/x"}""")
 

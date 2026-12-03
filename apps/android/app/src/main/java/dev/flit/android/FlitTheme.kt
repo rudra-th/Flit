@@ -1,16 +1,32 @@
 ﻿package dev.flit.android
 
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+
+/**
+ * How the app is painted. Stored by name, never by index, so a setting written
+ * by this build still means the same thing after a rename or a reorder.
+ */
+object Design {
+    /** Flit's own paper and ink, the same on every phone. */
+    const val DEFAULT = "default"
+
+    /** The wallpaper's colours, on Android 12 and later. */
+    const val MATERIAL_YOU = "material"
+}
 
 /**
  * One face, the one the phone already draws: the system sans. Flit is a
@@ -83,10 +99,22 @@ object FlitPalette {
 }
 
 @Composable
-fun FlitTheme(content: @Composable () -> Unit) {
+fun FlitTheme(
+    design: String = Design.DEFAULT,
+    content: @Composable () -> Unit,
+) {
     val dark = isSystemInDarkTheme()
+    val context = LocalContext.current
 
-    val scheme = if (dark) {
+    // Dynamic colour is an Android 12 promise, not a Compose one: asking for it
+    // on an older phone would throw, so the setting degrades to Flit's own
+    // palette instead of taking the screen down with it.
+    val dynamic = design == Design.MATERIAL_YOU &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+    val scheme = if (dynamic) {
+        if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    } else if (dark) {
         darkColorScheme(
             primary = NightAccent,
             onPrimary = Color(0xFF06231B),
@@ -118,7 +146,22 @@ fun FlitTheme(content: @Composable () -> Unit) {
         )
     }
 
-    val extra = if (dark) {
+    val extra = if (dynamic) {
+        // The screens reach past Material's slots for a few tones. With the
+        // wallpaper in charge they are read from the same scheme, so a sheet,
+        // a lane and a card stay one palette instead of two.
+        FlitColors(
+            ink2 = scheme.onSurfaceVariant,
+            ink3 = scheme.onSurfaceVariant.copy(alpha = 0.78f),
+            line = scheme.outlineVariant,
+            card = scheme.surface,
+            raised = scheme.surfaceVariant,
+            paper = scheme.background,
+            accentSoft = scheme.primaryContainer,
+            dangerSoft = scheme.errorContainer,
+            caution = scheme.tertiary,
+        )
+    } else if (dark) {
         FlitColors(
             ink2 = NightInk2,
             ink3 = NightInk3,

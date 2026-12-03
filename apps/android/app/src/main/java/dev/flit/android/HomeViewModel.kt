@@ -98,6 +98,8 @@ data class HomeState(
      * once, from the Received list, and never again after a no.
      */
     val noticesAsked: Boolean = false,
+    /** Flit's own palette, or the wallpaper's on Android 12 and later. */
+    val design: String = Design.DEFAULT,
 )
 
 /** A destination the person typed: an address and the key it must prove. */
@@ -132,7 +134,7 @@ data class PayloadItem(
     val outbox: String? = null,
 )
 
-/** One send, flattened for the row that draws it. */
+/** One send or receive, flattened for the row that draws it. */
 data class TransferUi(
     val id: ULong,
     val label: String,
@@ -140,12 +142,18 @@ data class TransferUi(
     val total: Long,
     val filesDone: Int,
     val files: Int,
+    /** `send` or `receive`. A lane is drawn from the same shape either way. */
+    val direction: String = "send",
+    /** `preparing`, `waiting`, `streaming` or `finishing`. */
+    val phase: String = "preparing",
+    /** Smoothed bytes per second, zero until the engine has two samples. */
+    val rate: Long = 0,
     val finished: Boolean = false,
     val cancelled: Boolean = false,
     /** Why it failed, or which files were refused. */
     val problem: String? = null,
 ) {
-    /** No more events will arrive for this send. */
+    /** No more events will arrive for this transfer. */
     val done: Boolean get() = finished || cancelled || problem != null
 
     /** 0f..1f; 0f while the total is not known yet. */
@@ -231,6 +239,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             val trusted = policy.trusted
             val trustedNames = policy.names
             val settings = withContext(Dispatchers.IO) { store.settings() }
+            // The palette is about the screen, not the engine: it is applied
+            // even if the engine fails to start, so the app never opens in a
+            // look the person did not choose.
+            _state.update { it.copy(design = settings.design) }
             val started = withContext(Dispatchers.IO) {
                 runCatching {
                     // Multicast is filtered by the Wi-Fi stack unless a lock is
@@ -251,6 +263,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                         trustedNames = trustedNames,
                         receiveTreeName = settings.receiveTreeName,
                         noticesAsked = settings.noticesAsked,
+                        design = settings.design,
                     )
                 }
                 // The channels exist before the first offer can need one.
@@ -421,7 +434,21 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 total = 0,
                 filesDone = 0,
                 files = 0,
+                direction = event.direction.ifEmpty { "send" },
+                phase = event.phase.ifEmpty { "preparing" },
             )
+        }
+
+        // A receive and a send share one row. The direction is taken from the
+        // events that carry it; failed and cancelled arrive without one, so
+        // they keep the lane pointed the way it already was instead of turning
+        // an arrival into a send halfway through.
+        val directed = event.kind == "started" || event.kind == "progress" ||
+            (event.kind == "finished" && event.direction == "receive")
+        val direction = if (directed && event.direction.isNotEmpty()) {
+            event.direction
+        } else {
+            base.direction
         }
 
         val next = when (event.kind) {
@@ -429,23 +456,34 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 label = event.label.ifEmpty { base.label },
                 total = event.bytes.toLong(),
                 files = event.files.toInt(),
+                direction = direction,
+                phase = event.phase.ifEmpty { base.phase },
             )
             "progress" -> base.copy(
                 sent = event.sent.toLong(),
                 total = event.bytes.toLong(),
                 filesDone = event.filesDone.toInt(),
                 files = if (event.files.toInt() > 0) event.files.toInt() else base.files,
+                direction = direction,
+                phase = event.phase.ifEmpty { base.phase },
+                rate = event.rateBps.toLong(),
             )
             "finished" -> base.copy(
                 sent = event.sent.toLong(),
                 total = if (event.bytes.toLong() > 0) event.bytes.toLong() else base.total,
                 filesDone = event.filesDone.toInt(),
                 files = event.files.toInt(),
+                direction = direction,
+                phase = if (direction == "receive") "finishing" else base.phase,
+                rate = 0,
                 finished = true,
                 problem = event.detail.ifEmpty { null },
             )
-            "failed" -> base.copy(problem = event.detail.ifEmpty { "The send stopped." })
-            "cancelled" -> base.copy(cancelled = true)
+            "failed" -> base.copy(
+                problem = event.detail.ifEmpty { "The transfer stopped." },
+                rate = 0,
+            )
+            "cancelled" -> base.copy(cancelled = true, rate = 0)
             else -> base
         }
 
@@ -539,6 +577,24 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     /** One sentence on screen, then gone. */
     fun say(text: String) {
         _state.update { it.copy(notice = text) }
+    }
+
+    /**
+     * Choose how the app is painted.
+     *
+     * The state changes first so the screen repaints on this frame; the file
+     * follows, and a failed write only means the choice does not outlive the
+     * process, which is not worth taking the setting back for.
+     */
+    fun setDesign(design: String) {
+        val next = if (design == Design.MATERIAL_YOU) Design.MATERIAL_YOU else Design.DEFAULT
+        if (_state.value.design == next) return
+        _state.update { it.copy(design = next) }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { store.saveSettings(store.settings().copy(design = next)) }
+            }
+        }
     }
 
     /** Forget the destination, whichever kind it was. */
