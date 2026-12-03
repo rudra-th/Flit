@@ -12,7 +12,7 @@ use std::{
     sync::Arc,
 };
 
-use flit_api::{DeviceType, ItemKind};
+use flit_api::{DeviceType, Direction, ItemKind, Phase};
 use flit_core::{
     DiscoveryState, Engine, EngineConfig, Event, OfferId, OfferOutcome, ShareTarget, TransferId,
     collect_targets,
@@ -63,6 +63,12 @@ pub struct TransferEvent {
     pub sent: u64,
     pub files: u32,
     pub files_done: u32,
+    /// `send` or `receive`.
+    pub direction: String,
+    /// `preparing`, `waiting`, `streaming` or `finishing`.
+    pub phase: String,
+    /// Smoothed bytes per second, zero until two samples exist.
+    pub rate_bps: u64,
 }
 
 /// A file or folder that landed in the receive folder.
@@ -601,6 +607,24 @@ fn install_logger(dir: &Path) {
     }
 }
 
+/// The spelling Kotlin switches on for a direction.
+fn direction_name(direction: Direction) -> &'static str {
+    match direction {
+        Direction::Send => "send",
+        Direction::Receive => "receive",
+    }
+}
+
+/// The spelling Kotlin switches on for a phase.
+fn phase_name(phase: Phase) -> &'static str {
+    match phase {
+        Phase::Preparing => "preparing",
+        Phase::Waiting => "waiting",
+        Phase::Streaming => "streaming",
+        Phase::Finishing => "finishing",
+    }
+}
+
 /// Turn an engine event into the flat record Kotlin draws, or `None` for
 /// events the transfer row has no use for.
 fn transfer_event(event: Event) -> Option<TransferEvent> {
@@ -613,11 +637,16 @@ fn transfer_event(event: Event) -> Option<TransferEvent> {
         sent: 0,
         files: 0,
         files_done: 0,
+        direction: "send".to_string(),
+        phase: "preparing".to_string(),
+        rate_bps: 0,
     };
 
     match event {
         Event::TransferStarted {
             id,
+            direction,
+            phase,
             label,
             files,
             bytes,
@@ -626,19 +655,27 @@ fn transfer_event(event: Event) -> Option<TransferEvent> {
             label,
             files: files as u32,
             bytes,
+            direction: direction_name(direction).to_string(),
+            phase: phase_name(phase).to_string(),
             ..blank("started", id)
         }),
         Event::TransferProgress {
             id,
+            direction,
+            phase,
             sent,
             total,
             files_done,
             files_total,
+            rate_bps,
         } => Some(TransferEvent {
             bytes: total,
             sent,
             files: files_total as u32,
             files_done: files_done as u32,
+            direction: direction_name(direction).to_string(),
+            phase: phase_name(phase).to_string(),
+            rate_bps,
             ..blank("progress", id)
         }),
         Event::TransferFinished { id, items } => {
@@ -658,12 +695,27 @@ fn transfer_event(event: Event) -> Option<TransferEvent> {
             ..blank("failed", id)
         }),
         Event::TransferCancelled { id } => Some(blank("cancelled", id)),
+        Event::Received(received) => {
+            let id = TransferId::from_raw(received.offer_id);
+            let files = received.items.len() as u32;
+            let bytes = received.bytes();
+            Some(TransferEvent {
+                kind: "finished".to_string(),
+                label: received.alias.unwrap_or_default(),
+                bytes,
+                sent: bytes,
+                files,
+                files_done: files,
+                direction: "receive".to_string(),
+                phase: "finishing".to_string(),
+                ..blank("finished", id)
+            })
+        }
         Event::PeerSeen(_)
         | Event::PeerLost { .. }
         | Event::DiscoveryUnavailable { .. }
         | Event::IncomingOffer { .. }
-        | Event::OfferClosed { .. }
-        | Event::Received(_) => None,
+        | Event::OfferClosed { .. } => None,
     }
 }
 

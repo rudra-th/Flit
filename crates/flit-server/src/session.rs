@@ -15,7 +15,10 @@ use std::{
     io::{ErrorKind, Write},
     net::IpAddr,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant, SystemTime},
 };
 
@@ -134,6 +137,9 @@ pub enum Commit {
 pub struct Session {
     /// Opaque identifier used in request paths.
     pub id: String,
+    /// Number this receiver minted for the offer, kept for progress and the
+    /// finished event so a UI can close the row it has been drawing.
+    pub offer_id: u64,
     /// Digest of the manifest that opened this session.
     ///
     /// A restarted sender presents the same manifest again; matching this key
@@ -174,6 +180,7 @@ impl Session {
     fn create(
         root: &Path,
         id: String,
+        offer_id: u64,
         key: String,
         alias: Option<String>,
         owner: Option<String>,
@@ -183,6 +190,7 @@ impl Session {
         fs::create_dir_all(&dir)?;
         Ok(Self {
             id,
+            offer_id,
             key,
             alias,
             root: root.to_path_buf(),
@@ -193,6 +201,26 @@ impl Session {
             cancelled: false,
             created: SystemTime::now(),
         })
+    }
+
+    /// Bytes written, bytes expected, items installed and items accepted.
+    ///
+    /// Text items are counted at their payload length even before commit, so a
+    /// batch of links does not look like an empty transfer while it is being
+    /// verified.
+    #[must_use]
+    pub fn progress(&self) -> (u64, u64, usize, usize) {
+        let sent = self
+            .items
+            .values()
+            .map(|item| match item.kind {
+                ItemKind::Text => item.size,
+                ItemKind::File => item.received,
+            })
+            .sum();
+        let total = self.items.values().map(|item| item.size).sum();
+        let done = self.items.values().filter(|item| item.done).count();
+        (sent, total, done, self.items.len())
     }
 
     /// Whether `fingerprint` is allowed to keep using this session.
@@ -341,6 +369,7 @@ impl Session {
         // shows a folder send the way it was walked.
         landed.sort_by(|left, right| left.name.cmp(&right.name));
         Some(Received {
+            offer_id: self.offer_id,
             alias: self.alias.clone(),
             fingerprint: self.owner.clone(),
             items: landed
@@ -428,6 +457,9 @@ pub struct Sessions {
     root: PathBuf,
     map: Mutex<HashMap<String, Arc<Mutex<Session>>>>,
     admission: std::sync::Mutex<Admission>,
+    /// Numbers handed to offers. A receive is keyed by this for its whole life,
+    /// including a resume, so a UI never has to reconcile two ids for one file.
+    next_offer: AtomicU64,
 }
 
 /// Attempts per address and the window one open session claims.
@@ -446,6 +478,7 @@ impl Sessions {
             root,
             map: Mutex::new(HashMap::new()),
             admission: std::sync::Mutex::new(Admission::default()),
+            next_offer: AtomicU64::new(1),
         })
     }
 
@@ -552,10 +585,12 @@ impl Sessions {
         // the same screen while this one is unanswered.
         self.claim();
 
+        let offer_id = self.next_offer.fetch_add(1, Ordering::Relaxed);
         let bytes = manifest.iter().map(item_bytes).sum();
         let decision = match gate {
             Some(gate) => {
                 gate(Offer {
+                    id: offer_id,
                     peer: context.peer,
                     fingerprint: context.fingerprint.clone(),
                     device_id: context.device_id,
@@ -596,6 +631,7 @@ impl Sessions {
         let mut session = match Session::create(
             &self.root,
             id.clone(),
+            offer_id,
             key,
             context.alias.clone(),
             context.fingerprint.clone(),

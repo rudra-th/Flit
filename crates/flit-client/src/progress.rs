@@ -7,8 +7,32 @@
 
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering},
 };
+
+use flit_api::Phase;
+
+/// The byte a [`Phase`] is stored as. `Phase` is a `flit-api` type, so the
+/// mapping lives here rather than as an inherent method on a foreign enum.
+const fn phase_byte(phase: Phase) -> u8 {
+    match phase {
+        Phase::Preparing => 0,
+        Phase::Waiting => 1,
+        Phase::Streaming => 2,
+        Phase::Finishing => 3,
+    }
+}
+
+/// Read a phase back. An unknown byte means a newer writer, which this reader
+/// cannot understand; `Preparing` is the safe, honest default.
+const fn phase_from_byte(byte: u8) -> Phase {
+    match byte {
+        1 => Phase::Waiting,
+        2 => Phase::Streaming,
+        3 => Phase::Finishing,
+        _ => Phase::Preparing,
+    }
+}
 
 /// How far along a send is. Cheap to clone; every clone reads the same counters.
 #[derive(Debug, Clone, Default)]
@@ -23,6 +47,7 @@ struct Counters {
     total_files: AtomicUsize,
     files_done: AtomicUsize,
     cancelled: AtomicBool,
+    phase: AtomicU8,
 }
 
 impl SendProgress {
@@ -104,6 +129,18 @@ impl SendProgress {
         self.inner.files_done.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Say what the send is doing, so a UI does not have to infer it from a
+    /// byte count that has not moved yet.
+    pub fn set_phase(&self, phase: Phase) {
+        self.inner.phase.store(phase_byte(phase), Ordering::Relaxed);
+    }
+
+    /// The phase last written by [`SendProgress::set_phase`].
+    #[must_use]
+    pub fn phase(&self) -> Phase {
+        phase_from_byte(self.inner.phase.load(Ordering::Relaxed))
+    }
+
     /// Ask the sender to stop.
     ///
     /// Cooperative by design: the next chunk boundary notices, the request is
@@ -162,5 +199,22 @@ mod tests {
         assert!(!sender.is_cancelled());
         progress.cancel();
         assert!(sender.is_cancelled());
+    }
+
+    #[test]
+    fn a_fresh_send_is_preparing() {
+        assert_eq!(SendProgress::new().phase(), Phase::Preparing);
+    }
+
+    #[test]
+    fn the_phase_is_shared_by_every_clone() {
+        let writer = SendProgress::new();
+        let reader = writer.clone();
+        writer.set_phase(Phase::Waiting);
+        assert_eq!(reader.phase(), Phase::Waiting);
+        writer.set_phase(Phase::Streaming);
+        assert_eq!(reader.phase(), Phase::Streaming);
+        writer.set_phase(Phase::Finishing);
+        assert_eq!(reader.phase(), Phase::Finishing);
     }
 }

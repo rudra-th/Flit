@@ -21,13 +21,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use flit_api::{DeviceType, Info, ItemKind, ManifestItem};
+use flit_api::{DeviceType, Direction, Info, ItemKind, ManifestItem, Phase};
 use flit_client::{Client, ClientError, FileOutcome, SavedFile, SendProgress, SendTarget};
 use flit_crypto::Identity;
 use flit_discovery::{Discovery, DiscoveryConfig, Peer, PeerSource, announce_for};
 use flit_server::{
-    BrowserShare, Offer, OfferDecision, OfferGate, ReceiveSink, Received, SHARE_PORT, Server,
-    ServerConfig, ServerError, ShareError, ShareFile,
+    BrowserShare, Offer, OfferDecision, OfferGate, ReceiveProgressSink, ReceiveSink, Received,
+    SHARE_PORT, Server, ServerConfig, ServerError, ShareError, ShareFile,
 };
 use tokio::{
     sync::{Mutex, broadcast, oneshot},
@@ -72,6 +72,14 @@ impl TransferId {
     #[must_use]
     pub fn as_u64(self) -> u64 {
         self.0
+    }
+
+    /// A receive is keyed by the offer number the receiver minted, so progress
+    /// and the finished event name the same row. Send ids come from a different
+    /// counter; shells keep the direction beside the id.
+    #[must_use]
+    pub fn from_raw(number: u64) -> Self {
+        Self(number)
     }
 }
 
@@ -323,19 +331,27 @@ pub enum Event {
     /// Sent once, after the last `finish` request. The items are what landed
     /// on disk, which may differ in name from what was offered.
     Received(Received),
-    /// A send was handed to the network.
+    /// A transfer was handed to the network.
+    ///
+    /// Sent for a send before it connects and for a receive when the first
+    /// progress arrives, so one lane model can draw both ends.
     TransferStarted {
-        /// Which send.
+        /// Which transfer.
         id: TransferId,
-        /// A short name for the whole send: the first file's name, or the
-        /// folder the files came out of. Shown before any progress exists, so
-        /// a lane can say what is moving instead of "preparing".
+        /// Whether bytes are leaving or arriving.
+        direction: Direction,
+        /// What it is doing now. A send starts at [`Phase::Preparing`]; a
+        /// receive starts where its first snapshot found it.
+        phase: Phase,
+        /// A short name for the whole transfer: the first file's name, the
+        /// folder the files came out of, or the sender's claimed name for a
+        /// receive. Shown before any progress exists.
         label: String,
         /// How many files it covers.
         files: usize,
-        /// Total bytes declared by the local files.
+        /// Total bytes it covers.
         bytes: u64,
-        /// Receiver being sent to.
+        /// The other end: the receiver of a send, the sender of a receive.
         peer: SocketAddr,
     },
     /// Every item of a send has a result.
@@ -350,17 +366,25 @@ pub enum Event {
     /// Sent only when something changed, so a stalled transfer is silent
     /// instead of emitting the same numbers.
     TransferProgress {
-        /// Which send.
+        /// Which transfer.
         id: TransferId,
-        /// Bytes handed to the network, including bytes a resumed session
-        /// already held.
+        /// Whether bytes are leaving or arriving.
+        direction: Direction,
+        /// What it is doing now.
+        phase: Phase,
+        /// Bytes moved, including bytes a resumed session already held.
         sent: u64,
-        /// Bytes the send covers in total.
+        /// Bytes the transfer covers in total.
         total: u64,
         /// Files with a final result.
         files_done: usize,
-        /// Files in the send.
+        /// Files in the transfer.
         files_total: usize,
+        /// Smoothed bytes per second. Zero until a second sample exists.
+        ///
+        /// Computed once here so every shell shows the same number; a UI that
+        /// smooths its own copy drifts from the other end of the transfer.
+        rate_bps: u64,
     },
     /// The session itself failed, before any per-item result existed.
     TransferFailed {
@@ -693,6 +717,14 @@ struct Running {
     progress: SendProgress,
 }
 
+/// Rate state for one receive, kept by the engine rather than the server so
+/// both directions smooth the same way.
+struct ReceiveRate {
+    last_bytes: u64,
+    last_at: Instant,
+    rate: f64,
+}
+
 /// What a send carries, fixed before it starts.
 ///
 /// Two shapes rather than one optional field: a file send reads local paths
@@ -762,13 +794,84 @@ impl Engine {
         // A finished receive is news the shell acts on: a history row, a
         // notification, a folder that opens. The server reports it once, when
         // every item of a session has verified, and this only republishes it.
+        //
+        // Live progress is the same lane model as a send with the direction
+        // flipped. Keeping the rate here means both ends smooth identically,
+        // and a shell never has to guess a speed from two byte counts.
+        let receive_rates: Arc<StdMutex<HashMap<u64, ReceiveRate>>> =
+            Arc::new(StdMutex::new(HashMap::new()));
+
         let sink: ReceiveSink = {
             let events = events.clone();
+            let receive_rates = Arc::clone(&receive_rates);
             Arc::new(move |received| {
+                receive_rates
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner())
+                    .remove(&received.offer_id);
                 let _ = events.send(Event::Received(received));
             })
         };
         server_config = server_config.with_receive_sink(sink);
+
+        let progress_sink: ReceiveProgressSink = {
+            let events = events.clone();
+            let receive_rates = Arc::clone(&receive_rates);
+            Arc::new(move |snapshot| {
+                let now = Instant::now();
+                let mut rates = receive_rates
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner());
+                let first = !rates.contains_key(&snapshot.offer_id);
+                let entry = rates.entry(snapshot.offer_id).or_insert(ReceiveRate {
+                    last_bytes: snapshot.sent,
+                    last_at: now,
+                    rate: 0.0,
+                });
+                // A floor of half a second, the same one the desktop used: the
+                // first sample can arrive milliseconds after the start and a
+                // rate computed from it would be a number no wire has reached.
+                let elapsed = now.duration_since(entry.last_at).as_secs_f64().max(0.5);
+                let delta = snapshot.sent.saturating_sub(entry.last_bytes) as f64;
+                let measured = delta / elapsed;
+                entry.rate = if entry.rate == 0.0 {
+                    measured
+                } else {
+                    entry.rate * 0.65 + measured * 0.35
+                };
+                entry.last_bytes = snapshot.sent;
+                entry.last_at = now;
+                let rate = entry.rate;
+                drop(rates);
+
+                let id = TransferId::from_raw(snapshot.offer_id);
+                if first {
+                    let _ = events.send(Event::TransferStarted {
+                        id,
+                        direction: Direction::Receive,
+                        phase: snapshot.phase,
+                        label: snapshot.alias.unwrap_or_else(|| UNNAMED_SENDER.to_string()),
+                        files: snapshot.files_total,
+                        bytes: snapshot.total,
+                        // A receive reports the sender's address without the
+                        // ephemeral upload port. The shell already has the name
+                        // from the snapshot; the port would be a dead end.
+                        peer: SocketAddr::new(snapshot.peer, 0),
+                    });
+                }
+                let _ = events.send(Event::TransferProgress {
+                    id,
+                    direction: Direction::Receive,
+                    phase: snapshot.phase,
+                    sent: snapshot.sent,
+                    total: snapshot.total,
+                    files_done: snapshot.files_done,
+                    files_total: snapshot.files_total,
+                    rate_bps: rate.round() as u64,
+                });
+            })
+        };
+        server_config = server_config.with_receive_progress(progress_sink);
 
         // A fixed port is a convenience, not a requirement. Something else may
         // hold 47821, and on Windows a VPN driver can reserve a whole range of
@@ -1079,6 +1182,7 @@ impl Engine {
         let events = self.inner.events.clone();
         let progress = SendProgress::new();
         progress.set_totals(bytes, files);
+        progress.set_phase(Phase::Preparing);
 
         // Progress is read from the counters on a timer rather than pushed from
         // the sender: a UI that is not drawing must cost the wire nothing.
@@ -1090,23 +1194,53 @@ impl Engine {
             tokio::spawn(async move {
                 let mut tick = tokio::time::interval(PROGRESS_TICK);
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                let mut last = (0u64, 0usize);
+                let mut last = (0u64, 0usize, Phase::Preparing);
+                // Rate is measured between emitted samples, not between ticks
+                // that were skipped because nothing had changed.
+                let mut sample = (0u64, Instant::now());
+                let mut smoothed = 0f64;
                 loop {
                     tick.tick().await;
                     if done.load(Ordering::Relaxed) {
                         return;
                     }
-                    let now = (progress.sent_bytes(), progress.files_done());
-                    if now == last {
+                    let now = (
+                        progress.sent_bytes(),
+                        progress.files_done(),
+                        progress.phase(),
+                    );
+                    // A phase change is news even when no byte moved. While
+                    // bytes are streaming, every tick is news because the rate
+                    // is part of what a person is watching.
+                    if now == last && now.2 != Phase::Streaming {
                         continue;
                     }
+                    if now.2 != last.2 {
+                        // Do not count the idle time before streaming as part
+                        // of the first rate sample.
+                        sample = (now.0, Instant::now());
+                    }
+                    let elapsed = sample.1.elapsed().as_secs_f64().max(0.5);
+                    let delta = now.0.saturating_sub(sample.0) as f64;
+                    let measured = delta / elapsed;
+                    // Smoothed, because a per-tick rate jitters by an order of
+                    // magnitude and a number that jumps reads as broken.
+                    smoothed = if smoothed == 0.0 {
+                        measured
+                    } else {
+                        smoothed * 0.65 + measured * 0.35
+                    };
                     last = now;
+                    sample = (now.0, Instant::now());
                     let _ = events.send(Event::TransferProgress {
                         id,
+                        direction: Direction::Send,
+                        phase: now.2,
                         sent: now.0,
                         total: progress.total_bytes(),
                         files_done: now.1,
                         files_total: progress.total_files(),
+                        rate_bps: smoothed.round() as u64,
                     });
                 }
             })
@@ -1116,6 +1250,8 @@ impl Engine {
         let handle = tokio::spawn(async move {
             let _ = events.send(Event::TransferStarted {
                 id,
+                direction: Direction::Send,
+                phase: sending.phase(),
                 label,
                 files,
                 bytes,
@@ -1148,7 +1284,9 @@ impl Engine {
                     // Text travels inside the manifest, so nothing is streamed:
                     // the counter settles the moment the receiver has it.
                     let bytes = text.len() as u64;
-                    let result = connection.send_text(&text, &name).await;
+                    let result = connection
+                        .send_text_with(&text, &name, Some(&sending))
+                        .await;
                     if result.is_ok() {
                         sending.add_bytes(bytes);
                         sending.item_done();

@@ -3,12 +3,18 @@
 //! Kept separate from `lib.rs` so the transport setup and the protocol logic can
 //! be read independently.
 
-use std::{convert::Infallible, net::IpAddr, sync::Arc};
+use std::{
+    collections::HashMap,
+    convert::Infallible,
+    net::IpAddr,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use flit_api::{
     ALIAS_HEADER, API_PREFIX, ApiErrorBody, DEVICE_HEADER, ErrorCode, FinishRequest, Info,
     MAX_FINISH_BYTES, MAX_ITEMS, MAX_MANIFEST_BYTES, ManifestItem, PIN_HEADER, PROTO_HEADER,
-    PROTO_VERSION, PROTO_VERSION_STR, decode_header_text,
+    PROTO_VERSION, PROTO_VERSION_STR, Phase, decode_header_text,
 };
 use http_body_util::{BodyExt, Full, combinators::BoxBody};
 use hyper::{
@@ -20,10 +26,10 @@ use sha2::Digest;
 use tokio::io::{AsyncWriteExt, BufWriter};
 
 use crate::{
-    ReceiveSink,
+    ReceiveProgressSink, ReceiveSink, ReceiveSnapshot,
     consent::{OfferContext, OfferGate},
     pin::PinGuard,
-    session::Sessions,
+    session::{Session, Sessions},
 };
 
 /// Every response body, boxed so handlers can differ in shape.
@@ -48,6 +54,66 @@ pub struct State {
     pub offer_gate: Option<OfferGate>,
     /// Where a fully verified transfer is reported, when a shell wants to know.
     pub receive_sink: Option<ReceiveSink>,
+    /// Where a receive in progress is reported, when a shell wants to draw it.
+    pub receive_progress: Option<ReceiveProgressSink>,
+    /// When each offer was last reported. Upload frames arrive far faster than
+    /// a screen can draw, so the sink is throttled by offer rather than per
+    /// frame. Kept outside the session lock so the hot upload loop can read it.
+    pub last_receive_report: Mutex<HashMap<u64, Instant>>,
+}
+
+impl State {
+    /// Tell the shell what the receiver is doing, if anyone is listening.
+    ///
+    /// The counters come from the same `Item`s the hash is built from, so a
+    /// progress event can never claim bytes that were not written.
+    fn report_receive(&self, session: &Session, phase: Phase) {
+        let (sent, total, files_done, files_total) = session.progress();
+        self.emit_receive(ReceiveSnapshot {
+            offer_id: session.offer_id,
+            alias: session.alias.clone(),
+            peer: session.peer,
+            phase,
+            sent,
+            total,
+            files_done,
+            files_total,
+        });
+    }
+
+    /// Publish one snapshot. Cheap enough to call from the upload loop: the
+    /// sink only forwards to a channel.
+    fn emit_receive(&self, snapshot: ReceiveSnapshot) {
+        if let Some(sink) = &self.receive_progress {
+            self.last_receive_report
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .insert(snapshot.offer_id, Instant::now());
+            sink(snapshot);
+        }
+    }
+
+    /// Whether this offer is allowed to report again.
+    ///
+    /// The first report for an offer is always due, so a tiny transfer still
+    /// produces one progress event before it finishes.
+    fn receive_due(&self, offer_id: u64) -> bool {
+        if self.receive_progress.is_none() {
+            return false;
+        }
+        let now = Instant::now();
+        let mut last = self
+            .last_receive_report
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        match last.get(&offer_id) {
+            Some(at) if now.duration_since(*at) < Duration::from_millis(200) => false,
+            _ => {
+                last.insert(offer_id, now);
+                true
+            }
+        }
+    }
 }
 
 /// Route one request. Unknown shapes never reach the filesystem.
@@ -139,7 +205,13 @@ async fn prepare(
         .begin(items, context, state.offer_gate.as_ref())
         .await
     {
-        Ok((_session, response)) => json_with_status(StatusCode::CREATED, &response),
+        Ok((session, response)) => {
+            // The offer is answered and the session exists: from here the
+            // receiver is taking bytes, even before the first one arrives.
+            let guard = session.lock().await;
+            state.report_receive(&guard, Phase::Streaming);
+            json_with_status(StatusCode::CREATED, &response)
+        }
         Err(code) => error(code, message_for(code)),
     }
 }
@@ -193,6 +265,14 @@ async fn upload(
         Ok(start) => start,
         Err(code) => return error(code, "Content-Range must look like `bytes 1048576-`"),
     };
+
+    // Read everything a progress snapshot needs before borrowing the item: the
+    // upload loop holds that borrow for its whole life, and the sink must not
+    // need the session lock to report.
+    let (mut sent_total, total, files_done, files_total) = session.progress();
+    let offer_id = session.offer_id;
+    let alias = session.alias.clone();
+    let peer = session.peer;
 
     let Some(item) = session.items.get_mut(item_id) else {
         return error(ErrorCode::NotFound, format!("no such item: {item_id}"));
@@ -256,6 +336,19 @@ async fn upload(
             item.hasher.update(&data[..take]);
             item.received += take as u64;
             written += take as u64;
+            sent_total += take as u64;
+            if state.receive_due(offer_id) {
+                state.emit_receive(ReceiveSnapshot {
+                    offer_id,
+                    alias: alias.clone(),
+                    peer,
+                    phase: Phase::Streaming,
+                    sent: sent_total,
+                    total,
+                    files_done,
+                    files_total,
+                });
+            }
         }
         if take < data.len() {
             too_much = true;
@@ -320,6 +413,11 @@ async fn pack(
             "this session belongs to another device",
         );
     }
+
+    let (mut sent_total, total, files_done, files_total) = session.progress();
+    let offer_id = session.offer_id;
+    let alias = session.alias.clone();
+    let peer = session.peer;
 
     let mut reader = PackReader::new(request.into_body());
     let mut entries = 0usize;
@@ -405,6 +503,19 @@ async fn pack(
         item.hasher.update(&payload);
         item.received = item.size;
         entries += 1;
+        sent_total += item.size;
+        if state.receive_due(offer_id) {
+            state.emit_receive(ReceiveSnapshot {
+                offer_id,
+                alias: alias.clone(),
+                peer,
+                phase: Phase::Streaming,
+                sent: sent_total,
+                total,
+                files_done,
+                files_total,
+            });
+        }
     }
 
     if entries == 0 {
@@ -505,6 +616,9 @@ async fn finish(
             );
         }
         let response = state.sessions.finish(&mut guard, &request.item_ids);
+        // Every byte is in; what is left is verification and installation.
+        // Saying so keeps a full bar from reading as "still sending".
+        state.report_receive(&guard, Phase::Finishing);
         // `finish` only reports the ids it was asked about. The session is done
         // when *every* item it holds is committed, which matters for a
         // multi-file send finishing items one at a time. `received` is `Some`

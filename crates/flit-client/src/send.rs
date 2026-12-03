@@ -17,7 +17,7 @@ use std::time::UNIX_EPOCH;
 
 use flit_api::{
     API_PREFIX, ErrorCode, FinishRequest, FinishResponse, ItemKind, ItemResult, ManifestItem,
-    PACK_THRESHOLD, SessionResponse,
+    PACK_THRESHOLD, Phase, SessionResponse,
 };
 use futures_util::StreamExt;
 use http_body_util::{StreamBody, combinators::BoxBody};
@@ -130,14 +130,29 @@ impl Connection {
     /// file on the other side, which can be opened, copied or deleted like any
     /// other. An empty text or name is refused before any connection work.
     pub async fn send_text(&mut self, text: &str, name: &str) -> Result<SavedFile, ClientError> {
+        self.send_text_with(text, name, None).await
+    }
+
+    /// Send one inline text item, reporting the same phases as a file send.
+    ///
+    /// Text travels inside the manifest, so there is no streaming phase: the
+    /// round trip is a wait for consent followed by verification.
+    pub async fn send_text_with(
+        &mut self,
+        text: &str,
+        name: &str,
+        progress: Option<&SendProgress>,
+    ) -> Result<SavedFile, ClientError> {
         if text.is_empty() {
             return Err(ClientError::EmptyText);
         }
         if name.is_empty() {
             return Err(ClientError::Decode("a text item needs a name".into()));
         }
+        let progress = progress.cloned().unwrap_or_default();
 
         let item = text_item(0, text, name);
+        progress.set_phase(Phase::Waiting);
         let session = self.prepare(std::slice::from_ref(&item)).await?;
         if !session.accepted.contains(&item.id) {
             let reason = session
@@ -148,6 +163,7 @@ impl Connection {
             return Err(ClientError::Rejected(reason));
         }
 
+        progress.set_phase(Phase::Finishing);
         let results = self
             .finish(&session.session_id, std::slice::from_ref(&item.id))
             .await?;
@@ -177,6 +193,9 @@ impl Connection {
         progress: Option<&SendProgress>,
     ) -> Result<Vec<FileOutcome>, ClientError> {
         let progress = progress.cloned().unwrap_or_default();
+        // Hashing a large file is the longest silent stretch of a send. Saying
+        // so here is what keeps the bar from claiming to be sending at zero.
+        progress.set_phase(Phase::Preparing);
         let mut outcomes: Vec<Option<FileOutcome>> = (0..targets.len()).map(|_| None).collect();
         let mut prepared: Vec<(usize, ManifestItem)> = Vec::new();
 
@@ -206,6 +225,9 @@ impl Connection {
             prepared.len(),
         );
 
+        // The manifest is about to be announced. From here until the receiver
+        // answers, the only honest thing to say is that we are waiting.
+        progress.set_phase(Phase::Waiting);
         let session = {
             let items: Vec<ManifestItem> = prepared.iter().map(|(_, item)| item.clone()).collect();
             self.prepare(&items).await?
@@ -220,6 +242,8 @@ impl Connection {
             return Err(ClientError::Rejected(reason));
         }
 
+        // The receiver answered: bytes may move now.
+        progress.set_phase(Phase::Streaming);
         let resume_offset =
             |item: &ManifestItem| session.resume.get(&item.id).copied().unwrap_or(0);
 
@@ -379,6 +403,9 @@ impl Connection {
             .map(|(_, item)| item.id.clone())
             .collect();
 
+        // Every byte is with the receiver. The wait from here is verification,
+        // not transfer, and the bar must not pretend otherwise.
+        progress.set_phase(Phase::Finishing);
         match self.finish(&session.session_id, &ids).await {
             Ok(results) => {
                 // One lookup per item, not one scan per item: a 10,000 file

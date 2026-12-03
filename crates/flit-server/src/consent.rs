@@ -16,6 +16,12 @@ use flit_api::ManifestItem;
 /// A transfer offered by a sender, before a session exists.
 #[derive(Debug, Clone)]
 pub struct Offer {
+    /// Number this receiver minted for the offer.
+    ///
+    /// It is stable for the whole transfer, including a resumed session, and is
+    /// what progress and the finished event are keyed by. A session id is
+    /// opaque and short-lived; this is the handle a UI can keep.
+    pub id: u64,
     /// Source address of the connection.
     pub peer: IpAddr,
     /// SHA-256 of the key in the sender's client certificate, when it

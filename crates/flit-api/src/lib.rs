@@ -187,6 +187,41 @@ pub enum DeviceType {
     Headless,
 }
 
+/// Which way a transfer is moving, from this device's point of view.
+///
+/// The direction is part of every progress event so one row model can draw both
+/// ends of a transfer. It is not carried on the wire: each side knows which end
+/// it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    /// Bytes are leaving this device.
+    #[default]
+    Send,
+    /// Bytes are arriving at this device.
+    Receive,
+}
+
+/// How far a transfer has actually got.
+///
+/// A progress bar at zero is a lie while a large file is still being hashed, and
+/// a bar that sits at 100% while the receiver verifies is a different lie. The
+/// phase is what lets a UI say what is happening instead of guessing from the
+/// byte count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    /// Local files are being read and hashed. Nothing is on the wire yet.
+    #[default]
+    Preparing,
+    /// The manifest is with the receiver, waiting for a person or a policy.
+    Waiting,
+    /// Bytes are moving in either direction.
+    Streaming,
+    /// Every byte has arrived; the receiver is verifying and installing.
+    Finishing,
+}
+
 /// What an item in a manifest represents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]

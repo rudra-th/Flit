@@ -13,7 +13,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use flit_api::{DeviceType, ItemKind};
+use flit_api::{DeviceType, Direction as TransferDirection, ItemKind, Phase as TransferPhase};
 use flit_core::{Engine, EngineConfig, Event, OfferId, OfferOutcome, PeerView, Received};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::broadcast::error::RecvError;
@@ -456,6 +456,8 @@ impl Inner {
             }
             Event::TransferStarted {
                 id,
+                direction,
+                phase,
                 label,
                 files,
                 bytes,
@@ -470,12 +472,18 @@ impl Inner {
                     .into_iter()
                     .find(|view| view.addr == peer);
                 let id = id.as_u64();
-                self.data().begin(id, files, peer, known.as_ref());
+                // A receive writes its history when it lands, not when it
+                // starts: an arrival that fails verification is not a row.
+                if direction == TransferDirection::Send {
+                    self.data().begin(id, files, peer, known.as_ref());
+                }
                 if let Some(view) = known.as_ref() {
                     self.note_peer(view);
                 }
                 Some(EngineEvent::TransferStarted {
                     id,
+                    direction: transfer_direction_name(direction).to_string(),
+                    phase: transfer_phase_name(phase).to_string(),
                     label,
                     files,
                     bytes,
@@ -484,16 +492,22 @@ impl Inner {
             }
             Event::TransferProgress {
                 id,
+                direction,
+                phase,
                 sent,
                 total,
                 files_done,
                 files_total,
+                rate_bps,
             } => Some(EngineEvent::TransferProgress {
                 id: id.as_u64(),
+                direction: transfer_direction_name(direction).to_string(),
+                phase: transfer_phase_name(phase).to_string(),
                 sent,
                 total,
                 files_done,
                 files_total,
+                rate_bps,
             }),
             Event::TransferFinished { id, items } => {
                 let id = id.as_u64();
@@ -562,11 +576,30 @@ impl Inner {
                 })
             }
             Event::Received(received) => {
+                let id = received.offer_id;
                 let root = self.engine.root().to_path_buf();
                 let entry = self.data().record_received(&root, received);
-                Some(EngineEvent::Received { entry })
+                Some(EngineEvent::Received { id, entry })
             }
         }
+    }
+}
+
+/// How a direction reads in the window, in the spelling TypeScript switches on.
+fn transfer_direction_name(direction: TransferDirection) -> &'static str {
+    match direction {
+        TransferDirection::Send => "send",
+        TransferDirection::Receive => "receive",
+    }
+}
+
+/// How a phase reads in the window, in the spelling TypeScript switches on.
+fn transfer_phase_name(phase: TransferPhase) -> &'static str {
+    match phase {
+        TransferPhase::Preparing => "preparing",
+        TransferPhase::Waiting => "waiting",
+        TransferPhase::Streaming => "streaming",
+        TransferPhase::Finishing => "finishing",
     }
 }
 
@@ -927,7 +960,7 @@ fn pump(inner: Arc<Inner>, app: AppHandle) {
                                     crate::notify::offer(&app, sender, items.len());
                                 }
                             }
-                            EngineEvent::Received { entry } if !quiet => {
+                            EngineEvent::Received { entry, .. } if !quiet => {
                                 crate::notify::received(
                                     &app,
                                     inner.engine.root(),

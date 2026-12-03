@@ -30,13 +30,13 @@ pub use share::{
 
 use std::{
     future::Future,
-    net::{Ipv4Addr, SocketAddr, UdpSocket},
+    net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
     path::PathBuf,
     sync::{Arc, OnceLock},
     time::Duration,
 };
 
-use flit_api::{DEFAULT_ALIAS, DeviceType, Info, PROTO_VERSION, TLS_PORT, caps};
+use flit_api::{DEFAULT_ALIAS, DeviceType, Info, PROTO_VERSION, Phase, TLS_PORT, caps};
 use flit_crypto::{Identity, TlsError};
 use hyper::{Request, body::Incoming, service::service_fn};
 use hyper_util::rt::TokioIo;
@@ -84,6 +84,11 @@ pub struct ReceivedItem {
 /// A whole transfer that finished arriving.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Received {
+    /// The offer this transfer belongs to, as minted by [`Sessions::begin`].
+    ///
+    /// A UI that has been drawing progress for this number uses it to close the
+    /// same row rather than open a second one for the arrival.
+    pub offer_id: u64,
     /// Name the sender announced, when it announced one. Cosmetic and not
     /// trusted.
     pub alias: Option<String>,
@@ -106,6 +111,41 @@ impl Received {
 /// A closure rather than a trait, for the same reason as [`OfferGate`]: the
 /// shell captures its own event sender and the server stays free of UI types.
 pub type ReceiveSink = Arc<dyn Fn(Received) + Send + Sync>;
+
+/// One snapshot of a receive that is still moving.
+///
+/// The server reports what it has written, not what the sender claims: the
+/// counters come from the same writes that feed the hash. `phase` lets a shell
+/// say "receiving" and then "verifying" without watching the byte count.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReceiveSnapshot {
+    /// The offer this session belongs to. Stable across a resume.
+    pub offer_id: u64,
+    /// Name the sender announced, when it announced one. Cosmetic.
+    pub alias: Option<String>,
+    /// Address the bytes are arriving from.
+    ///
+    /// Only the address, not the ephemeral source port: the port a sender's
+    /// upload connection uses is not the one discovery advertises, and showing
+    /// it would suggest a way back that does not exist.
+    pub peer: IpAddr,
+    /// What the receiver is doing.
+    pub phase: Phase,
+    /// Bytes written so far, across every item.
+    pub sent: u64,
+    /// Bytes the accepted items will hold when complete.
+    pub total: u64,
+    /// Items already verified and installed.
+    pub files_done: usize,
+    /// Items this session accepted.
+    pub files_total: usize,
+}
+
+/// Where live receive progress is reported.
+///
+/// Called from the upload path, at most a few times a second, so a shell can
+/// republish it as an ordinary progress event without the wire paying for a UI.
+pub type ReceiveProgressSink = Arc<dyn Fn(ReceiveSnapshot) + Send + Sync>;
 
 /// How the server presents itself and where files land.
 #[derive(Clone)]
@@ -132,6 +172,8 @@ pub struct ServerConfig {
     /// Where a fully verified transfer is reported. `None` is silent, which is
     /// the CLI's behaviour.
     pub receive_sink: Option<ReceiveSink>,
+    /// Where a receive in progress is reported. `None` is silent.
+    pub receive_progress: Option<ReceiveProgressSink>,
 }
 
 impl Default for ServerConfig {
@@ -145,6 +187,7 @@ impl Default for ServerConfig {
             pin: None,
             offer_gate: None,
             receive_sink: None,
+            receive_progress: None,
         }
     }
 }
@@ -162,6 +205,7 @@ impl std::fmt::Debug for ServerConfig {
             .field("pin", &self.pin.as_ref().map(|_| "<set>"))
             .field("offer_gate", &self.offer_gate.is_some())
             .field("receive_sink", &self.receive_sink.is_some())
+            .field("receive_progress", &self.receive_progress.is_some())
             .finish()
     }
 }
@@ -213,6 +257,13 @@ impl ServerConfig {
     #[must_use]
     pub fn with_receive_sink(mut self, sink: ReceiveSink) -> Self {
         self.receive_sink = Some(sink);
+        self
+    }
+
+    /// Install the shell's report for a receive that is still moving.
+    #[must_use]
+    pub fn with_receive_progress(mut self, sink: ReceiveProgressSink) -> Self {
+        self.receive_progress = Some(sink);
         self
     }
 }
@@ -323,6 +374,8 @@ impl Server {
                 pins,
                 offer_gate: config.offer_gate,
                 receive_sink: config.receive_sink,
+                receive_progress: config.receive_progress,
+                last_receive_report: std::sync::Mutex::new(std::collections::HashMap::new()),
             }),
         })
     }

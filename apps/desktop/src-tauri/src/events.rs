@@ -55,31 +55,42 @@ pub enum EngineEvent {
         /// `accepted`, `declined` or `timedOut`, in that spelling.
         outcome: String,
     },
-    /// A send was handed to the network.
+    /// A transfer was handed to the network.
     TransferStarted {
-        /// Which send, as a number the window can key rows by.
+        /// Which transfer, as a number the window can key rows by.
         id: u64,
-        /// The first file's name, or the folder the files came out of.
+        /// `send` or `receive`.
+        direction: String,
+        /// `preparing`, `waiting`, `streaming` or `finishing`.
+        phase: String,
+        /// The first file's name, the folder the files came out of, or the
+        /// sender's claimed name for a receive.
         label: String,
         /// How many files it covers.
         files: usize,
-        /// Total bytes declared by the local files.
+        /// Total bytes it covers.
         bytes: u64,
-        /// Receiver address, as `ip:port`.
+        /// The other end's address, as `ip:port`.
         peer: String,
     },
-    /// A send moved forward.
+    /// A transfer moved forward.
     TransferProgress {
-        /// Which send.
+        /// Which transfer.
         id: u64,
-        /// Bytes handed to the network.
+        /// `send` or `receive`.
+        direction: String,
+        /// `preparing`, `waiting`, `streaming` or `finishing`.
+        phase: String,
+        /// Bytes moved.
         sent: u64,
-        /// Bytes the send covers in total.
+        /// Bytes the transfer covers in total.
         total: u64,
         /// Files with a final result.
         files_done: usize,
-        /// Files in the send.
+        /// Files in the transfer.
         files_total: usize,
+        /// Smoothed bytes per second, zero until two samples exist.
+        rate_bps: u64,
     },
     /// Every item of a send has a result.
     TransferFinished {
@@ -105,6 +116,9 @@ pub enum EngineEvent {
     /// The row is built by the shell, not the window, because it is the same
     /// row the history file stores: one shape, two places it is read from.
     Received {
+        /// The offer this arrival belongs to, so the window can close the row
+        /// it has been drawing instead of opening a second one.
+        id: u64,
         /// The new history row, already newest-first in the file.
         entry: HistoryEntry,
     },

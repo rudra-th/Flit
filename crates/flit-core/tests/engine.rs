@@ -11,9 +11,11 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use flit_api::{Direction, Phase};
 use flit_core::Identity;
 use flit_core::{
-    Engine, EngineConfig, EngineError, Event, ItemOutcome, OfferId, SendTarget, collect_targets,
+    Engine, EngineConfig, EngineError, Event, ItemOutcome, OfferId, SendTarget, TransferId,
+    collect_targets,
 };
 use flit_server::SHARE_PORT;
 
@@ -442,6 +444,183 @@ async fn a_send_reports_progress_between_started_and_finished() {
     }
     assert!(saw_bytes, "a 256 MiB send reports bytes while it runs");
     assert_eq!(declared, payload.len() as u64);
+
+    sender.stop().await;
+    receiver.stop().await;
+    std::fs::remove_dir_all(&receiver_root).ok();
+    std::fs::remove_dir_all(&sender_root).ok();
+}
+
+#[tokio::test]
+async fn a_send_says_which_phase_it_is_in_and_never_goes_backwards() {
+    let (receiver, receiver_root, receiver_identity) = start_engine(48, "phase-receiver").await;
+    let (sender, sender_root, _) = start_engine(49, "phase-sender").await;
+
+    let payload = vec![0u8; 256 * 1024 * 1024];
+    let source = sender_root.join("bulk.bin");
+    std::fs::write(&source, &payload).unwrap();
+
+    let mut events = sender.subscribe();
+    let id = sender
+        .send_to(
+            receiver.addr(),
+            &receiver_identity.fingerprint(),
+            vec![SendTarget {
+                path: source,
+                name: Some("bulk.bin".to_string()),
+            }],
+        )
+        .await
+        .expect("send starts");
+
+    let order = |phase| match phase {
+        Phase::Preparing => 0,
+        Phase::Waiting => 1,
+        Phase::Streaming => 2,
+        Phase::Finishing => 3,
+    };
+    let mut highest = 0;
+    let mut started = None;
+    let mut saw_streaming = false;
+    let mut saw_rate = false;
+
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(60), events.recv())
+            .await
+            .expect("an event within 60 s")
+            .expect("event stream stayed open");
+        match event {
+            Event::TransferStarted {
+                id: started_id,
+                direction,
+                phase,
+                ..
+            } => {
+                assert_eq!(started_id, id);
+                assert_eq!(direction, Direction::Send, "this end is sending");
+                started = Some(phase);
+            }
+            Event::TransferProgress {
+                id: progress_id,
+                direction,
+                phase,
+                sent,
+                total,
+                rate_bps,
+                ..
+            } => {
+                assert_eq!(progress_id, id);
+                assert_eq!(direction, Direction::Send, "this end is sending");
+                assert!(
+                    order(phase) >= highest,
+                    "a send never moves backwards: {phase:?} after {highest}"
+                );
+                highest = order(phase);
+                saw_streaming |= phase == Phase::Streaming;
+                saw_rate |= rate_bps > 0;
+                assert!(sent <= total, "progress never overshoots: {sent} of {total}");
+            }
+            Event::TransferFinished { id: finished, .. } => {
+                assert_eq!(finished, id);
+                break;
+            }
+            Event::TransferFailed { reason, .. } => panic!("send failed: {reason}"),
+            Event::TransferCancelled { .. } => panic!("send was cancelled unexpectedly"),
+            _ => {}
+        }
+    }
+
+    assert_eq!(
+        started,
+        Some(Phase::Preparing),
+        "a send announces itself while it is still reading and hashing"
+    );
+    assert!(saw_streaming, "a 256 MiB send reaches streaming");
+    assert!(saw_rate, "streaming reports a speed");
+
+    sender.stop().await;
+    receiver.stop().await;
+    std::fs::remove_dir_all(&receiver_root).ok();
+    std::fs::remove_dir_all(&sender_root).ok();
+}
+
+#[tokio::test]
+async fn a_receive_reports_progress_under_the_id_it_finishes_with() {
+    let (receiver, receiver_root, receiver_identity) = start_engine(50, "receive-progress").await;
+    let (sender, sender_root, _) = start_engine(51, "receive-sender").await;
+
+    let payload = vec![0u8; 256 * 1024 * 1024];
+    let source = sender_root.join("incoming.bin");
+    std::fs::write(&source, &payload).unwrap();
+
+    let mut events = receiver.subscribe();
+    sender
+        .send_to(
+            receiver.addr(),
+            &receiver_identity.fingerprint(),
+            vec![SendTarget {
+                path: source,
+                name: Some("incoming.bin".to_string()),
+            }],
+        )
+        .await
+        .expect("send starts");
+
+    let mut announced = None;
+    let mut saw_streaming = false;
+    let mut saw_rate = false;
+
+    let finished = loop {
+        let event = tokio::time::timeout(Duration::from_secs(60), events.recv())
+            .await
+            .expect("an event within 60 s")
+            .expect("event stream stayed open");
+        match event {
+            Event::TransferStarted { id, direction, .. } => {
+                assert_eq!(direction, Direction::Receive, "this end is receiving");
+                assert_eq!(announced, None, "a receive announces itself once");
+                announced = Some(id);
+            }
+            Event::TransferProgress {
+                id,
+                direction,
+                phase,
+                sent,
+                total,
+                rate_bps,
+                ..
+            } => {
+                assert_eq!(direction, Direction::Receive, "this end is receiving");
+                assert_eq!(
+                    announced,
+                    Some(id),
+                    "progress belongs to the transfer that was announced"
+                );
+                assert!(sent <= total, "progress never overshoots: {sent} of {total}");
+                saw_streaming |= phase == Phase::Streaming;
+                saw_rate |= rate_bps > 0;
+            }
+            Event::Received(received) => {
+                assert_eq!(
+                    received.bytes(),
+                    payload.len() as u64,
+                    "the finished event counts every byte that landed"
+                );
+                break TransferId::from_raw(received.offer_id);
+            }
+            Event::TransferFailed { reason, .. } => panic!("receive failed: {reason}"),
+            _ => {}
+        }
+    };
+
+    assert!(announced.is_some(), "a receive announces itself before its bytes");
+    assert!(saw_streaming, "a 256 MiB receive reaches streaming");
+    assert!(saw_rate, "streaming reports a speed");
+    assert_eq!(
+        Some(finished),
+        announced,
+        "progress and completion are keyed by the same offer id"
+    );
 
     sender.stop().await;
     receiver.stop().await;
