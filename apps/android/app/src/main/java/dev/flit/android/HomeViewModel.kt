@@ -59,6 +59,12 @@ data class HomeState(
     val removed: ReceivedFile? = null,
     /** A transfer offered right now, waiting for an answer. */
     val offer: OfferEvent? = null,
+    /**
+     * The arrival whose consent was given, drawn until Done. Kept separately
+     * from [offer] because the question closes the moment it is answered, and
+     * the sheet still has to show what the answer set in motion.
+     */
+    val accepted: AcceptedOffer? = null,
     /** Accept every offer without asking. Persisted. */
     val autoAccept: Boolean = false,
     /** Fingerprints accepted on their own. Persisted. */
@@ -106,6 +112,20 @@ data class HomeState(
 data class ManualTarget(
     val addr: String,
     val fingerprint: String,
+)
+
+/**
+ * What an accepted offer needs after the question is gone.
+ *
+ * The transfer lane carries the bytes, but it may not have started yet, and the
+ * sheet has to say who is sending and what is coming while it waits.
+ */
+data class AcceptedOffer(
+    val id: ULong,
+    val alias: String,
+    val first: String,
+    val items: Int,
+    val bytes: Long,
 )
 
 /**
@@ -359,6 +379,15 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
 
+                // A send that finished while the app was out of sight gets the
+                // same one line a receive gets. A receive is announced by its
+                // folder below, so only the send side speaks here; with the
+                // screen in front the lane already said it.
+                if (event.kind == "finished" && event.direction == "send" && !visible) {
+                    val files = event.files.toInt()
+                    Notices.sent(app, files, failed = files - event.filesDone.toInt())
+                }
+
                 // The tray is empty and every send has settled: nothing reads
                 // the outbox any more, so the copies go. A failed send keeps
                 // its tray, and therefore its files, for the retry.
@@ -375,13 +404,26 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 when (event.kind) {
-                    "started" -> TransferService.started(app, event.label)
+                    "started" -> TransferService.started(
+                        app,
+                        event.label,
+                        receiving = event.direction == "receive",
+                    )
                     "progress" -> TransferService.progress(
                         app,
                         event.sent.toLong(),
                         event.bytes.toLong(),
                     )
-                    "finished", "failed", "cancelled" -> TransferService.finished(app)
+                }
+
+                // A receive and a send can be on the wire together. The
+                // foreground notification belongs to the process, not to one
+                // transfer, so it only goes when nothing is still moving.
+                if (event.kind == "finished" || event.kind == "failed" ||
+                    event.kind == "cancelled"
+                ) {
+                    val active = _state.value.transfers.any { lane -> !lane.done }
+                    if (!active) TransferService.finished(app)
                 }
             }
         })
@@ -409,7 +451,15 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
             override fun onOfferClosed(id: ULong, outcome: String) {
                 _state.update { current ->
-                    if (current.offer?.id == id) current.copy(offer = null) else current
+                    if (current.offer?.id == id) {
+                        current.copy(offer = null)
+                    } else if (current.accepted?.id == id && outcome != "accepted") {
+                        // The sender withdrew, or the engine refused the
+                        // answer: the sheet has nothing left to show.
+                        current.copy(accepted = null)
+                    } else {
+                        current
+                    }
                 }
                 // The question is gone, so the notification that asked it goes
                 // too: a tap on it would now land on nothing.
@@ -546,6 +596,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     fun openFromNotification(target: String) {
         when (target) {
             Notices.TARGET_RECEIVED -> openReceived()
+            Notices.TARGET_SENT -> openSend()
             Notices.TARGET_OFFER ->
                 if (_state.value.offer == null) {
                     _state.update { it.copy(notice = "That transfer already closed.") }
@@ -1021,10 +1072,29 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         val offer = _state.value.offer ?: return
         val fingerprint = offer.fingerprint
         val trusting = remember && accepted.isNotEmpty() && fingerprint.isNotEmpty()
-        // Take the sheet down now: the sender should not wait for a round trip
-        // to the engine while the person is still looking at a dead question.
+        val accepting = accepted.isNotEmpty()
+        // The question becomes the arrival in the same frame. The engine is
+        // told on the next turn of the coroutine, but the person should see
+        // their answer acted on before the round trip finishes.
         _state.update { current ->
-            if (current.offer?.id == offer.id) current.copy(offer = null) else current
+            if (current.offer?.id == offer.id) {
+                current.copy(
+                    offer = null,
+                    accepted = if (accepting) {
+                        AcceptedOffer(
+                            id = offer.id,
+                            alias = offer.alias,
+                            first = offer.items.firstOrNull()?.name.orEmpty(),
+                            items = offer.items.size,
+                            bytes = offer.bytes.toLong(),
+                        )
+                    } else {
+                        null
+                    },
+                )
+            } else {
+                current
+            }
         }
 
         viewModelScope.launch {
@@ -1055,15 +1125,31 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             result.onSuccess { (answered, trusted, names) ->
                 when {
                     !answered -> _state.update {
-                        it.copy(notice = "That offer already closed.")
+                        it.copy(accepted = null, notice = "That offer already closed.")
                     }
                     trusted != null -> _state.update {
                         it.copy(trusted = trusted, trustedNames = names)
                     }
                 }
             }.onFailure { err ->
-                _state.update { it.copy(notice = describe(err)) }
+                _state.update { it.copy(accepted = null, notice = describe(err)) }
             }
+        }
+    }
+
+    /**
+     * Close the accepted sheet once the arrival is done.
+     *
+     * The lane and the sheet were the same transfer seen twice, so the lane
+     * goes with the sheet: its history row is already in the list on disk.
+     */
+    fun doneReceiving() {
+        val id = _state.value.accepted?.id ?: return
+        _state.update {
+            it.copy(
+                accepted = null,
+                transfers = it.transfers.filterNot { lane -> lane.id == id },
+            )
         }
     }
 

@@ -34,7 +34,7 @@ class TransferService : Service() {
             "Transfers",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Progress of a file send"
+            description = "Progress of a file transfer"
             setShowBadge(false)
         }
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
@@ -44,6 +44,7 @@ class TransferService : Service() {
         when (intent?.action) {
             ACTION_START -> {
                 label = intent.getStringExtra(EXTRA_LABEL).orEmpty().ifBlank { "Flit" }
+                receiving = intent.getBooleanExtra(EXTRA_RECEIVING, false)
                 startForeground(NOTIFICATION_ID, build(label, 0, 0))
             }
 
@@ -71,8 +72,14 @@ class TransferService : Service() {
         )
 
         val builder = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_upload)
-            .setContentTitle(name)
+            .setSmallIcon(
+                if (receiving) {
+                    android.R.drawable.stat_sys_download
+                } else {
+                    android.R.drawable.stat_sys_upload
+                },
+            )
+            .setContentTitle(if (receiving) "Receiving from $name" else "Sending $name")
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -98,6 +105,7 @@ class TransferService : Service() {
         private const val EXTRA_LABEL = "label"
         private const val EXTRA_SENT = "sent"
         private const val EXTRA_TOTAL = "total"
+        private const val EXTRA_RECEIVING = "receiving"
 
         /** Whether this process has a service to talk to. */
         private val running = AtomicBoolean(false)
@@ -105,13 +113,21 @@ class TransferService : Service() {
         /** Last label seen, so progress updates do not have to carry it. */
         private var label = "Flit"
 
-        /** A send began: put the process in the foreground for it. */
-        fun started(context: Context, name: String) {
+        /** Which way the notification's arrow points. */
+        private var receiving = false
+
+        /** A transfer began: put the process in the foreground for it. */
+        fun started(context: Context, name: String, receiving: Boolean) {
             label = name.ifBlank { "Flit" }
             val intent = Intent(context, TransferService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_LABEL, label)
-            ContextCompat.startForegroundService(context, intent)
+                .putExtra(EXTRA_RECEIVING, receiving)
+            // An auto-accepted arrival can begin while the app is behind
+            // another one, and Android 12 refuses a foreground service started
+            // from the background. The transfer still runs; it just does so
+            // without the notification, which is better than a crash.
+            runCatching { ContextCompat.startForegroundService(context, intent) }
         }
 
         /** Bytes moved. Ignored when no send is being tracked. */

@@ -29,14 +29,17 @@ internal object Notices {
     const val EXTRA_TARGET = "dev.flit.android.target"
     const val TARGET_OFFER = "offer"
     const val TARGET_RECEIVED = "received"
+    const val TARGET_SENT = "sent"
 
     private const val OFFERS = "offers"
     private const val SAVED = "saved"
+    private const val SENT = "sent"
 
     /** One of each at a time: a second offer replaces the first, and the newest
      * receive is the one worth pointing at. */
     private const val OFFER_ID = 51
     private const val SAVED_ID = 52
+    private const val SENT_ID = 53
 
     /** Create both channels. Cheap and idempotent, so it runs at every start. */
     fun channels(context: Context) {
@@ -62,6 +65,17 @@ internal object Notices {
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
                 description = "Where a received file landed"
+                setShowBadge(false)
+            },
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(
+                SENT,
+                "Sent files",
+                // The same kind of word as a receive: it already happened.
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = "A send that finished while the app was away"
                 setShowBadge(false)
             },
         )
@@ -117,6 +131,37 @@ internal object Notices {
     /** The question was answered, or ran out: the notification goes with it. */
     fun clearOffer(context: Context) {
         context.getSystemService(NotificationManager::class.java)?.cancel(OFFER_ID)
+    }
+
+    /**
+     * A send finished while the app was out of sight.
+     *
+     * The foreground notification that carried the progress has already gone
+     * by then, so without this the last thing a person saw was a half-filled
+     * bar that simply vanished. A partial batch says what did and did not
+     * leave instead of calling the whole thing sent.
+     */
+    fun sent(context: Context, files: Int, failed: Int) {
+        if (!allowed(context)) return
+        channels(context)
+        val toast = base(context, SENT)
+            .setSmallIcon(android.R.drawable.stat_sys_upload_done)
+            .setContentTitle(sentLine(files, failed))
+            .setContentIntent(tap(context, SENT_ID, TARGET_SENT))
+            .setAutoCancel(true)
+            .build()
+        post(context, SENT_ID, toast)
+    }
+
+    /**
+     * What a finished send says, without claiming a partial batch was a
+     * success. Kept here rather than in the notification builder so the
+     * wording can be read on a plain JVM.
+     */
+    internal fun sentLine(files: Int, failed: Int): String = when {
+        failed <= 0 -> "${count(files)} sent"
+        failed >= files -> "Nothing sent \u00b7 ${count(files)} failed"
+        else -> "${count(files - failed)} sent \u00b7 ${count(failed)} failed"
     }
 
     private fun base(context: Context, channel: String): Notification.Builder =

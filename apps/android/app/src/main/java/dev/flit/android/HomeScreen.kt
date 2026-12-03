@@ -44,6 +44,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -91,6 +92,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 /** The two things this app does: send something, and see what arrived. */
 private enum class FlitTab(val label: String) {
@@ -130,6 +133,7 @@ fun HomeScreen(
     onRemoveReceived: (ReceivedFile) -> Unit,
     onUndoRemove: () -> Unit,
     onAnswerOffer: (List<String>, Boolean) -> Unit,
+    onDoneReceiving: () -> Unit,
     onSetAutoAccept: (Boolean) -> Unit,
     onSetDesign: (String) -> Unit,
     onForgetTrusted: (String) -> Unit,
@@ -363,11 +367,17 @@ fun HomeScreen(
             )
         }
 
-        state.offer?.let { offer ->
+        if (state.offer != null || state.accepted != null) {
             OfferSheet(
-                offer = offer,
+                offer = state.offer,
+                accepted = state.accepted,
+                transfer = state.accepted?.let { accepted ->
+                    state.transfers.firstOrNull { it.id == accepted.id }
+                },
+                folder = state.receiveTreeName,
                 onAccept = { ids, remember -> onAnswerOffer(ids, remember) },
                 onDecline = { onAnswerOffer(emptyList(), false) },
+                onDone = onDoneReceiving,
             )
         }
     }
@@ -736,7 +746,7 @@ private fun SendTab(
     onClearPayload: () -> Unit,
     onCancelFolder: () -> Unit,
 ) {
-    val lanes = state.transfers
+    val lanes = state.transfers.filterNot { it.id == state.accepted?.id }
 
     Column(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -2404,172 +2414,324 @@ private fun addressProblem(text: String): String? {
 }
 
 /**
- * The question consent exists for: who is asking, what would land, and how much
- * room it needs. Accept sends the ids back to the engine; decline answers empty.
+ * The question consent exists for, and the arrival it becomes.
  *
- * The sender is already blocked waiting, so there is no Cancel — closing the
- * sheet is a decline, which is the honest reading of "not now".
+ * The same dialog draws both moments. Answering does not take the sheet away:
+ * the frame that asked stays and fills with the progress of what the answer set
+ * in motion, so the files do not vanish and reappear somewhere else. It stays
+ * until Done, because a finished arrival that closes itself is one a person is
+ * never sure they saw.
  */
 @Composable
 private fun OfferSheet(
-    offer: OfferEvent,
+    offer: OfferEvent?,
+    accepted: AcceptedOffer?,
+    transfer: TransferUi?,
+    folder: String?,
     onAccept: (List<String>, Boolean) -> Unit,
     onDecline: () -> Unit,
+    onDone: () -> Unit,
 ) {
     val colors = FlitPalette.colors
     val context = LocalContext.current
-    var remember by remember(offer.id) { mutableStateOf(false) }
-    val canTrust = offer.fingerprint.isNotEmpty()
-    val size = Formatter.formatShortFileSize(context, offer.bytes.toLong())
-    val shown = offer.items.take(4)
-    val extra = offer.items.size - shown.size
-    // The receiver writes under filesDir/received, so this is the number that
-    // decides whether the transfer can finish, not the phone's total storage.
-    val available = remember(offer.id) {
+    val size = { bytes: Long -> Formatter.formatShortFileSize(context, bytes) }
+
+    // The question's own state. Keyed by the offer, so a second question never
+    // inherits a tick from the first.
+    var remember by remember(offer?.id) { mutableStateOf(false) }
+
+    // An accepted offer whose sender never started. The engine has no event for
+    // "nothing happened", and a sheet waiting forever is worse than one that
+    // says the sender may have gone.
+    var stalled by remember(accepted?.id) { mutableStateOf(false) }
+    LaunchedEffect(accepted?.id, transfer?.id) {
+        stalled = false
+        if (accepted == null || transfer != null) return@LaunchedEffect
+        delay(45_000)
+        stalled = true
+    }
+
+    val arriving = accepted != null
+    val alias = accepted?.alias ?: offer?.alias.orEmpty()
+    val items = accepted?.items ?: offer?.items?.size ?: 0
+    val first = accepted?.first ?: offer?.items?.firstOrNull()?.name.orEmpty()
+    val stalledNow = arriving && transfer == null && stalled
+    val running = arriving && !stalledNow && (transfer == null || !transfer.done)
+    val finished = arriving && transfer?.finished == true && transfer.problem == null
+    val fraction = (transfer?.fraction ?: 0f).coerceIn(0f, 1f)
+    val percent = (fraction * 100).roundToInt()
+    val folderName = folder?.takeIf { it.isNotBlank() } ?: "Flit's folders"
+    val count = if (items == 1) "1 file" else "$items files"
+
+    // The question needs the room it would take, not the phone's whole disk.
+    val question = offer
+    val available = remember(question?.id) {
         runCatching {
             val dir = File(context.filesDir, "received")
             StatFs(dir.path).availableBytes
         }.getOrDefault(Long.MAX_VALUE)
     }
-    val fits = offer.bytes.toLong() <= available
+    val fits = question == null || question.bytes.toLong() <= available
 
     AlertDialog(
-        onDismissRequest = onDecline,
+        onDismissRequest = {
+            if (!arriving) onDecline() else if (!running) onDone()
+        },
         shape = RoundedCornerShape(24.dp),
         containerColor = colors.card,
         title = {
-            // Who is asking, in one line, with the size of the ask under it.
-            // The alias is the only thing the person can recognise, so it gets
-            // the line to itself instead of sharing it with a verb.
-            Column {
-                Text(
-                    text = offer.alias,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "wants to send " +
-                        (if (offer.items.size == 1) "1 item" else "${offer.items.size} items") +
-                        " \u00b7 " + size,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.ink3,
-                )
+            if (question != null) {
+                // Who is asking, in one line, with the size of the ask under
+                // it. The alias is the only thing the person can recognise, so
+                // it gets the line to itself instead of sharing it with a verb.
+                Column {
+                    Text(
+                        text = question.alias,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "wants to send " +
+                            (if (question.items.size == 1) "1 item" else
+                                "${question.items.size} items") +
+                            " \u00b7 " + size(question.bytes.toLong()),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.ink3,
+                    )
+                }
+            } else {
+                Column {
+                    Text(
+                        text = when {
+                            running -> "Receiving"
+                            finished -> "Received"
+                            else -> "Stopped"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.ink3,
+                    )
+                    Text(
+                        text = when {
+                            running -> "Receiving from $alias"
+                            finished -> "$count from $alias"
+                            else -> "Receiving from $alias stopped"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         },
         text = {
-            Column {
-                shown.forEach { item ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = item.name,
-                                style = MaterialTheme.typography.titleSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            // A single file's size is already in the title; only
-                            // a list needs it per row.
-                            if (offer.items.size > 1 || item.kind == "text") {
+            if (question != null) {
+                Column {
+                    question.items.take(4).forEach { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = (if (item.kind == "text") "Text" else
-                                        Formatter.formatShortFileSize(
-                                            context,
-                                            item.size.toLong(),
-                                        )),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.ink3,
+                                    text = item.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
+                                // A single file's size is already in the
+                                // title; only a list needs it per row.
+                                if (question.items.size > 1 || item.kind == "text") {
+                                    Text(
+                                        text = if (item.kind == "text") {
+                                            "Text"
+                                        } else {
+                                            size(item.size.toLong())
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.ink3,
+                                    )
+                                }
                             }
                         }
                     }
-                }
-                if (extra > 0) {
-                    Text(
-                        text = "and $extra more",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.ink3,
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                if (canTrust) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (question.items.size > 4) {
                         Text(
-                            text = "from",
+                            text = "and ${question.items.size - 4} more",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.ink3,
                         )
-                        Spacer(Modifier.width(6.dp))
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    if (question.fingerprint.isNotEmpty()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "from",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.ink3,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = shortFingerprint(question.fingerprint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.ink2,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                    } else {
                         Text(
-                            text = shortFingerprint(offer.fingerprint),
+                            text = "This sender did not prove an identity, so this phone " +
+                                "cannot remember it.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = colors.ink2,
-                            fontFamily = FontFamily.Monospace,
+                            color = colors.ink3,
                         )
                     }
-                } else {
-                    Text(
-                        text = "This sender did not prove an identity, so this phone " +
-                            "cannot remember it.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.ink3,
-                    )
-                }
-                if (canTrust) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { remember = !remember }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(
-                            checked = remember,
-                            onCheckedChange = { remember = it },
-                        )
-                        Spacer(Modifier.width(4.dp))
+                    if (question.fingerprint.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { remember = !remember }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                checked = remember,
+                                onCheckedChange = { remember = it },
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Always accept from this device",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    if (!fits) {
+                        Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "Always accept from this device",
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f),
+                            text = "Not enough space on this phone for " +
+                                size(question.bytes.toLong()) + ".",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
                         )
                     }
                 }
-                if (!fits) {
-                    Spacer(Modifier.height(2.dp))
+            } else {
+                Column {
                     Text(
-                        text = "Not enough space on this phone for $size.",
+                        text = when {
+                            running && transfer == null -> "The sender is starting."
+                            running -> if (items == 1) {
+                                "$first \u00b7 ${size(transfer?.sent ?: 0L)} of " +
+                                    size(transfer?.total ?: 0L)
+                            } else {
+                                "$first and ${items - 1} more \u00b7 " +
+                                    "${size(transfer?.sent ?: 0L)} of " +
+                                    size(transfer?.total ?: 0L)
+                            }
+                            finished -> "Saved to $folderName."
+                            stalledNow ->
+                                "The sender did not start. It may have gone offline."
+                            else -> transfer?.problem
+                                ?: "The sender stopped before everything arrived."
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
+                        color = colors.ink2,
                     )
+
+                    Spacer(Modifier.height(18.dp))
+                    if (transfer == null && running) {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = colors.raised,
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            progress = { fraction },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = colors.raised,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = when {
+                                !running -> if (finished) "Complete" else "Stopped"
+                                transfer == null || transfer.phase == "waiting" ->
+                                    "Waiting for the sender"
+                                transfer.phase == "preparing" -> "Preparing"
+                                transfer.phase == "finishing" -> "Finishing"
+                                else -> "Receiving"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.ink3,
+                        )
+                        Text(
+                            text = buildString {
+                                val rate = transfer?.rate ?: 0L
+                                if (running && rate > 0L) {
+                                    append(size(rate))
+                                    append("/s \u00b7 ")
+                                }
+                                append(percent)
+                                append("%")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.ink3,
+                        )
+                    }
                 }
             }
         },
         confirmButton = {
-            // Accept is the one thing the sheet is for, so it is the only
-            // filled control on it. Decline is a plain word, not a rival.
-            Button(
-                enabled = fits && offer.items.isNotEmpty(),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                onClick = { onAccept(offer.items.map { it.id }, remember) },
-            ) {
-                Text("Accept", style = MaterialTheme.typography.labelMedium)
+            if (question != null) {
+                // Accept is the one thing the sheet is for, so it is the only
+                // filled control on it. Decline is a plain word, not a rival.
+                Button(
+                    enabled = fits && question.items.isNotEmpty(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                    onClick = { onAccept(question.items.map { it.id }, remember) },
+                ) {
+                    Text("Accept", style = MaterialTheme.typography.labelMedium)
+                }
+            } else {
+                Button(
+                    enabled = !running,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                    onClick = onDone,
+                ) {
+                    Text(
+                        text = if (running) "Receiving\u2026" else "Done",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
             }
         },
-        dismissButton = {
-            TextButton(onClick = onDecline) {
-                Text("Decline", color = colors.ink2)
+        dismissButton = if (question != null) {
+            {
+                TextButton(onClick = onDecline) {
+                    Text("Decline", color = colors.ink2)
+                }
             }
+        } else {
+            null
         },
     )
 }
