@@ -83,6 +83,26 @@ pub fn received(app: &AppHandle, root: &Path, files: usize, saved: &[String], at
     );
 }
 
+/// Files left this computer.
+///
+/// Only raised while the window is out of sight: the stage already says this
+/// when it is in front, and a toast that repeats the screen is a toast people
+/// learn to ignore.
+pub fn sent(app: &AppHandle, files: usize, failed: usize) {
+    show(app, sent_line(files, failed), &[]);
+}
+
+/// What a finished send says, without claiming a partial batch was a success.
+fn sent_line(files: usize, failed: usize) -> String {
+    if failed == 0 {
+        format!("{} sent", count(files))
+    } else if failed >= files {
+        format!("Nothing sent · {} failed", count(files))
+    } else {
+        format!("{} sent · {} failed", count(files - failed), count(failed))
+    }
+}
+
 /// Raise one toast, or say in the log why it could not be raised.
 ///
 /// A machine that refuses toasts is not a machine where the transfer failed, so
@@ -139,6 +159,14 @@ mod tests {
         assert_eq!(count(1), "1 file");
         assert_eq!(count(0), "0 files");
         assert_eq!(count(4), "4 files");
+    }
+
+    #[test]
+    fn a_finished_send_says_what_left_and_what_did_not() {
+        assert_eq!(sent_line(3, 0), "3 files sent");
+        assert_eq!(sent_line(1, 0), "1 file sent");
+        assert_eq!(sent_line(3, 1), "2 files sent · 1 file failed");
+        assert_eq!(sent_line(2, 2), "Nothing sent · 2 files failed");
     }
 
     #[test]

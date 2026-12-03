@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getCurrentWindow, ProgressBarStatus } from "@tauri-apps/api/window";
 
 import { DropIcon } from "./components/Icons";
 import { AddressDialog, type AddressTarget } from "./components/AddressDialog";
-import { ConsentDialog } from "./components/ConsentDialog";
+import { IncomingDialog } from "./components/IncomingDialog";
 import { TopBar, type View } from "./components/TopBar";
-import { getBridge, watchDrag, type FlitBridge } from "./lib/bridge";
-import { hostPart } from "./lib/format";
+import {
+  getBridge,
+  runningInShell,
+  watchDrag,
+  type FlitBridge,
+} from "./lib/bridge";
+import { hostPart, percent } from "./lib/format";
 import type {
   Doctor,
   Device,
@@ -28,15 +34,19 @@ import { HistoryView } from "./views/HistoryView";
 import { IdentitySheet } from "./views/IdentitySheet";
 import { SendView } from "./views/SendView";
 
-interface Sample {
-  sent: number;
-  at: number;
-  rate: number;
-}
-
 interface Toast {
   text: string;
   tone: "ok" | "bad";
+}
+
+/** The question on screen, and whether it has been answered.
+ *
+ * The same sheet stays up after Accept and becomes the progress for that
+ * transfer, so accepting does not make the question vanish and the arrival
+ * reappear somewhere else. */
+interface Incoming {
+  offer: Offer;
+  accepted: boolean;
 }
 
 /** The receiving policy is two calls on the bridge; read them together so a
@@ -70,8 +80,12 @@ export default function App() {
   const [sheet, setSheet] = useState<"identity" | "network" | null>(null);
   const [dragging, setDragging] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
-  /** The question on screen, if a device is waiting for an answer. */
-  const [offer, setOffer] = useState<Offer | null>(null);
+  /** The sheet on screen: a question, or the progress of the transfer it
+   * became once answered. */
+  const [incoming, setIncoming] = useState<Incoming | null>(null);
+  /** Transfers the stage is showing, oldest first. A finished stage stays
+   * until Done rather than disappearing on its own. */
+  const [stageIds, setStageIds] = useState<number[]>([]);
   /** A row a notification sent the person to, until it has been shown. */
   const [focusAt, setFocusAt] = useState<number | null>(null);
   /** The browser share whose address is on screen, if one is open. */
@@ -100,13 +114,12 @@ export default function App() {
   trayRef.current = tray;
   const statusRef = useRef(status);
   statusRef.current = status;
-  /** The question on screen, for the notification handler: a click that lands
+  /** The sheet on screen, for the notification handler: a click that lands
    * after the offer closed must say so instead of doing nothing. */
-  const offerRef = useRef(offer);
-  offerRef.current = offer;
+  const incomingRef = useRef(incoming);
+  incomingRef.current = incoming;
   const bridgeRef = useRef<FlitBridge | null>(null);
   bridgeRef.current = bridge;
-  const samples = useRef(new Map<number, Sample>());
   const toastTimer = useRef<number | undefined>(undefined);
   /** Bumped whenever a share is written from outside the poller. A poll that
    * started before the change carries the old number, so its answer cannot
@@ -169,8 +182,12 @@ export default function App() {
         setFocusAt(target.at);
         return;
       }
-      if (target.target === "offer" && offerRef.current === null) {
-        say("That transfer already closed.", "bad");
+      if (target.target === "offer") {
+        const current = incomingRef.current;
+        // An accepted sheet is already showing the arrival; a click on its
+        // notification only brings the window forward. A question that closed
+        // is worth saying so, because the click otherwise does nothing.
+        if (current === null) say("That transfer already closed.", "bad");
       }
     },
     [go, say],
@@ -586,30 +603,40 @@ export default function App() {
           return;
 
         case "incomingOffer":
-          setOffer({
-            id: event.id,
-            sender: event.sender,
-            fingerprint: event.fingerprint,
-            items: event.items,
-            bytes: event.bytes,
+          setIncoming({
+            offer: {
+              id: event.id,
+              sender: event.sender,
+              fingerprint: event.fingerprint,
+              items: event.items,
+              bytes: event.bytes,
+            },
+            accepted: false,
           });
           return;
 
         case "offerClosed":
-          // Only the question it names: a later one may already be up.
-          setOffer((current) => (current?.id === event.id ? null : current));
+          // Only the question it names, and only while it is still a
+          // question: an accepted sheet stays up as the arrival's progress.
+          setIncoming((current) =>
+            current !== null &&
+            current.offer.id === event.id &&
+            !current.accepted
+              ? null
+              : current,
+          );
           return;
 
         case "transferStarted": {
+          // A receive names the sender in the event, because its address has no
+          // usable port to look up. A send is matched to the peer table so the
+          // row shows a name rather than an address.
           const alias =
-            Object.values(peersRef.current).find(
-              (peer) => peer.addr === event.peer,
-            )?.alias ?? hostPart(event.peer);
-          samples.current.set(event.id, {
-            sent: 0,
-            at: Date.now(),
-            rate: 0,
-          });
+            event.direction === "receive"
+              ? event.label
+              : (Object.values(peersRef.current).find(
+                  (peer) => peer.addr === event.peer,
+                )?.alias ?? hostPart(event.peer));
           setTransfers((current) => ({
             ...current,
             [event.id]: {
@@ -628,35 +655,22 @@ export default function App() {
               startedAt: Date.now(),
               endedAt: null,
               rate: 0,
+              direction: event.direction,
+              phase: event.phase,
             },
           }));
+          // Every transfer belongs on the stage, whichever way it moves. A
+          // receive may have been answered through the sheet, and a send was
+          // started from the tray; either way the same lane model draws it.
+          setStageIds((current) =>
+            current.includes(event.id) ? current : [...current, event.id],
+          );
           return;
         }
 
-        case "transferProgress": {
-          const now = Date.now();
-          const previous = samples.current.get(event.id) ?? {
-            sent: 0,
-            at: now,
-            rate: 0,
-          };
-          // A floor of half a second: the first sample can arrive a few
-          // milliseconds after the start event, and dividing by that would
-          // print a rate no network has ever reached.
-          const seconds = Math.max(500, now - previous.at) / 1000;
-          const delta = Math.max(0, event.sent - previous.sent);
-          // Smoothed, because a per-tick rate jitters by an order of magnitude
-          // and a number that jumps reads as a broken counter.
-          const measured = delta / seconds;
-          const rate =
-            previous.rate === 0
-              ? measured
-              : previous.rate * 0.65 + measured * 0.35;
-          samples.current.set(event.id, {
-            sent: event.sent,
-            at: now,
-            rate,
-          });
+        case "transferProgress":
+          // The engine smoothed the rate. A second smoothing pass here would
+          // drift from the number the other end is showing.
           setTransfers((current) => {
             const transfer = current[event.id];
             if (!transfer) return current;
@@ -667,12 +681,12 @@ export default function App() {
                 sent: event.sent,
                 total: event.total,
                 filesDone: event.filesDone,
-                rate,
+                phase: event.phase,
+                rate: event.rateBps,
               },
             };
           });
           return;
-        }
 
         case "transferFinished": {
           const refused = event.items.filter((item) => item.error !== null);
@@ -697,11 +711,11 @@ export default function App() {
                 state: outcome,
                 sent: outcome === "done" ? transfer.total : savedBytes,
                 filesDone: outcome === "done" ? transfer.files : saved.length,
+                phase: "finishing",
                 endedAt: Date.now(),
               },
             };
           });
-          samples.current.delete(event.id);
           if (refused.length === 0) {
             say(savedNote(event.items));
           } else if (refused.length === event.items.length) {
@@ -735,7 +749,6 @@ export default function App() {
               },
             };
           });
-          samples.current.delete(event.id);
           say(event.reason, "bad");
           void reload();
           return;
@@ -753,17 +766,34 @@ export default function App() {
               },
             };
           });
-          samples.current.delete(event.id);
           say("Send cancelled. The receiver dropped its partial bytes.");
           void reload();
           return;
 
-        case "received":
+        case "received": {
           // The shell already wrote the row to disk; the window only has to
           // show it. Capped like the file, so a long session cannot grow the
           // list past what a restart would read.
           setHistory((current) => [event.entry, ...current].slice(0, 200));
+          // Close the same row progress has been drawing. Without this the
+          // stage would sit at 100% and the arrival would be announced twice.
+          setTransfers((current) => {
+            const transfer = current[event.id];
+            if (!transfer) return current;
+            return {
+              ...current,
+              [event.id]: {
+                ...transfer,
+                state: "done",
+                sent: transfer.total,
+                filesDone: transfer.files,
+                phase: "finishing",
+                endedAt: Date.now(),
+              },
+            };
+          });
           return;
+        }
       }
     },
     [reload, say],
@@ -959,16 +989,21 @@ export default function App() {
     // One independent session per destination. A device that packed up
     // should not take the others down with it, and every session has its
     // own lane.
+    const started: number[] = [];
     const jobs =
       typed === null
         ? targets.map((id) => ({
             label: peersRef.current[id]?.alias ?? id,
             run: async () => {
               if (paths.length > 0) {
-                noteExtra(await live.sendToPeer(id, paths));
+                const lane = await live.sendToPeer(id, paths);
+                started.push(lane);
+                noteExtra(lane);
               }
               for (const entry of texts) {
-                await live.sendTextToPeer(id, entry.text ?? "", entry.name);
+                started.push(
+                  await live.sendTextToPeer(id, entry.text ?? "", entry.name),
+                );
               }
             },
           }))
@@ -977,20 +1012,22 @@ export default function App() {
               label: typed.label ?? typed.addr,
               run: async () => {
                 if (paths.length > 0) {
-                  noteExtra(
-                    await live.sendToAddress(
-                      typed.addr,
-                      typed.fingerprint,
-                      paths,
-                    ),
-                  );
-                }
-                for (const entry of texts) {
-                  await live.sendTextToAddress(
+                  const lane = await live.sendToAddress(
                     typed.addr,
                     typed.fingerprint,
-                    entry.text ?? "",
-                    entry.name,
+                    paths,
+                  );
+                  started.push(lane);
+                  noteExtra(lane);
+                }
+                for (const entry of texts) {
+                  started.push(
+                    await live.sendTextToAddress(
+                      typed.addr,
+                      typed.fingerprint,
+                      entry.text ?? "",
+                      entry.name,
+                    ),
                   );
                 }
               },
@@ -1009,14 +1046,20 @@ export default function App() {
         : [],
     );
 
-    if (refused.length === 0) {
+    // The composer becomes the stage the moment a send starts, so the same
+    // slot that held the files now holds the track they are moving along.
+    if (started.length > 0) {
       setTray([]);
-      return;
+      setStageIds((current) => [...new Set([...current, ...started])]);
     }
 
-    // The tray keeps its files when a device refused: the ones that went
-    // already landed, and re-sending them would leave copies at the receiver.
+    if (refused.length === 0) return;
+
+    // Nothing left the machine: the files go back where they were, ready to
+    // try again. A partial refusal keeps the tray empty, because the items
+    // that did land would be copied a second time by a retry.
     if (refused.length === jobs.length) {
+      setTray((current) => (current.length === 0 ? items : current));
       say(
         jobs.length === 1
           ? refused[0].error
@@ -1144,37 +1187,53 @@ export default function App() {
   const answerOffer = useCallback(
     async (id: number, accept: boolean, remember: boolean) => {
       const live = bridgeRef.current;
-      setOffer((current) => (current?.id === id ? null : current));
+      // Declining takes the sheet down. Accepting keeps it up: the same frame
+      // becomes the progress for the transfer that was just allowed, so the
+      // files do not vanish and reappear somewhere else.
+      setIncoming((current) => {
+        if (current === null || current.offer.id !== id) return current;
+        return accept ? { ...current, accepted: true } : null;
+      });
       if (!live) return;
       try {
         const answered = await live.answerOffer(id, accept, remember);
         if (!answered) {
-          say("That transfer already closed.", "bad");
-        } else if (accept) {
-          // Accepting is the moment the file stops being a question and
-          // becomes a path on this disk, so it is the moment to say which one.
-          const root = statusRef.current?.root;
-          say(
-            remember
-              ? `Accepted, and this device is trusted. Files land in ${root ?? "the receive folder"}.`
-              : `Accepted. Files land in ${root ?? "the receive folder"}.`,
+          setIncoming((current) =>
+            current !== null && current.offer.id === id ? null : current,
           );
-          if (remember) {
-            // The shell wrote the key before answering, but the panel was read
-            // separately; refresh it so the new row is there when the question
-            // comes down, not a reload later.
-            void live
-              .trustedDevices()
-              .then((trusted) => setPolicy((current) => ({ ...current, trusted })))
-              .catch(() => undefined);
-          }
+          say("That transfer already closed.", "bad");
+        } else if (accept && remember) {
+          // The shell wrote the key before answering, but the panel was read
+          // separately; refresh it so the new row is there when the question
+          // comes down, not a reload later.
+          void live
+            .trustedDevices()
+            .then((trusted) => setPolicy((current) => ({ ...current, trusted })))
+            .catch(() => undefined);
         }
       } catch (error) {
+        setIncoming((current) =>
+          current !== null && current.offer.id === id ? null : current,
+        );
         say(describe(error), "bad");
       }
     },
     [say],
   );
+
+  /** Close the accepted sheet once the arrival is done. Its history row is
+   * already on disk, so the stage does not need to keep it. */
+  const doneIncoming = useCallback(() => {
+    const current = incomingRef.current;
+    if (current !== null) {
+      const id = current.offer.id;
+      setStageIds((ids) => ids.filter((known) => known !== id));
+    }
+    setIncoming(null);
+  }, []);
+
+  /** Clear the stage. The history rows stay. */
+  const doneStage = useCallback(() => setStageIds([]), []);
 
   /**
    * Turn "accept every device" on or off.
@@ -1231,6 +1290,48 @@ export default function App() {
           ? chosen[0].alias
           : `${chosen.length} devices`;
 
+  // The stage is the current batch plus any arrival that skipped the sheet. A
+  // receive whose own sheet is up is drawn there instead, not twice.
+  const stage = stageIds
+    .map((id) => transfers[id])
+    .filter((transfer): transfer is Transfer => transfer !== undefined)
+    .filter(
+      (transfer) => !(incoming?.accepted && incoming.offer.id === transfer.id),
+    );
+
+  // One number for the taskbar and the title: how far the whole running batch
+  // has got. It reads the ids rather than the stage, because a receive whose
+  // sheet is up is still running even though the stage is not drawing it. A
+  // person who alt-tabs away should see the number without bringing the window
+  // forward, and a finished batch should leave nothing behind.
+  const runningAll = stageIds
+    .map((id) => transfers[id])
+    .filter((transfer): transfer is Transfer => transfer !== undefined)
+    .filter((transfer) => transfer.state === "running");
+  const overall = percent(
+    runningAll.reduce((sum, transfer) => sum + transfer.sent, 0),
+    runningAll.reduce((sum, transfer) => sum + transfer.total, 0),
+  );
+  const progressKey =
+    runningAll.length === 0 ? "idle" : `${overall}|${runningAll.length}`;
+
+  useEffect(() => {
+    const title = progressKey === "idle" ? "Flit" : `${overall}% · Flit`;
+    document.title = title;
+    if (!runningInShell()) return;
+    const current = getCurrentWindow();
+    void current.setTitle(title).catch(() => undefined);
+    void current
+      .setProgressBar({
+        status:
+          progressKey === "idle"
+            ? ProgressBarStatus.None
+            : ProgressBarStatus.Normal,
+        progress: overall,
+      })
+      .catch(() => undefined);
+  }, [progressKey, overall]);
+
   return (
     <div className="app">
       <TopBar
@@ -1248,7 +1349,7 @@ export default function App() {
             devices={devices}
             selected={selected}
             tray={tray}
-            transfers={Object.values(transfers)}
+            stage={stage}
             history={history}
             share={share}
             sharing={sharing}
@@ -1291,6 +1392,7 @@ export default function App() {
               void send();
             }}
             onCancel={cancelSend}
+            onDoneStage={doneStage}
             onResend={(entry) => {
               void resend(entry);
             }}
@@ -1375,13 +1477,20 @@ export default function App() {
         </div>
       ) : null}
 
-      {offer !== null ? (
-        <ConsentDialog
-          key={offer.id}
-          offer={offer}
+      {incoming !== null ? (
+        <IncomingDialog
+          offer={incoming.offer}
+          accepted={incoming.accepted}
+          transfer={transfers[incoming.offer.id] ?? null}
           folder={status?.root ?? null}
           onAnswer={(accept, remember) => {
-            void answerOffer(offer.id, accept, remember);
+            void answerOffer(incoming.offer.id, accept, remember);
+          }}
+          onClose={() => {
+            // An unanswered question is a decline; an accepted sheet only
+            // closes once the arrival is done, which is what Done means.
+            if (incoming.accepted) doneIncoming();
+            else void answerOffer(incoming.offer.id, false, false);
           }}
         />
       ) : null}

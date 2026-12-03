@@ -969,6 +969,14 @@ fn pump(inner: Arc<Inner>, app: AppHandle) {
                                     entry.at,
                                 );
                             }
+                            // `TransferFinished` is a send: a receive ends as
+                            // `Received`. A send that finished out of sight is
+                            // worth the same one line a receive gets.
+                            EngineEvent::TransferFinished { items, .. } if !quiet => {
+                                let failed =
+                                    items.iter().filter(|item| item.error.is_some()).count();
+                                crate::notify::sent(&app, items.len(), failed);
+                            }
                             _ => {}
                         }
                         // A closed window is not an error: the engine keeps

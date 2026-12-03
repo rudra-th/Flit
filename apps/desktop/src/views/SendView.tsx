@@ -9,10 +9,10 @@ import {
   CopyIcon,
   PlusIcon,
 } from "../components/Icons";
-import { Lane } from "../components/Lane";
 import { SharePanel } from "../components/SharePanel";
+import { TransferStage } from "../components/TransferStage";
 import { Tray } from "../components/Tray";
-import { rate, shortFingerprint } from "../lib/format";
+import { shortFingerprint } from "../lib/format";
 import type { AddressTarget } from "../components/AddressDialog";
 import type {
   Device,
@@ -34,7 +34,7 @@ export function SendView({
   devices,
   selected,
   tray,
-  transfers,
+  stage,
   history,
   share,
   sharing,
@@ -55,6 +55,7 @@ export function SendView({
   onClear,
   onSend,
   onCancel,
+  onDoneStage,
   onResend,
   onOpenHistory,
   onOpenNetwork,
@@ -63,7 +64,9 @@ export function SendView({
   devices: Device[];
   selected: string[];
   tray: TrayEntry[];
-  transfers: Transfer[];
+  /** The batch the stage is showing, oldest first. Empty when the tray has the
+   * slot back. */
+  stage: Transfer[];
   history: HistoryEntry[];
   share: Share | null;
   sharing: boolean;
@@ -84,6 +87,7 @@ export function SendView({
   onClear: () => void;
   onSend: () => void;
   onCancel: (id: number) => void;
+  onDoneStage: () => void;
   onResend: (entry: HistoryEntry) => void;
   onOpenHistory: () => void;
   onOpenNetwork: () => void;
@@ -97,7 +101,6 @@ export function SendView({
     return () => window.clearInterval(timer);
   }, []);
 
-  const running = transfers.filter((transfer) => transfer.state === "running");
   const online = devices.filter((device) => device.online);
   const pinnedRows = devices.filter((device) => device.pinned);
   const nearbyRows = devices.filter((device) => device.online && !device.pinned);
@@ -303,46 +306,26 @@ export function SendView({
       </section>
 
       <div className="section-gap">
-        <Tray
-          entries={tray}
-          target={target}
-          canSend={manual !== null || chosen.length > 0}
-          onAdd={onAdd}
-          onAddFolder={onAddFolder}
-          onAddText={onAddText}
-          onRemove={onRemove}
-          onClear={onClear}
-          onSend={() => onSend()}
-        />
+        {stage.length > 0 ? (
+          <TransferStage
+            transfers={stage}
+            onCancel={onCancel}
+            onDone={onDoneStage}
+          />
+        ) : (
+          <Tray
+            entries={tray}
+            target={target}
+            canSend={manual !== null || chosen.length > 0}
+            onAdd={onAdd}
+            onAddFolder={onAddFolder}
+            onAddText={onAddText}
+            onRemove={onRemove}
+            onClear={onClear}
+            onSend={() => onSend()}
+          />
+        )}
       </div>
-
-      {transfers.length > 0 ? (
-        <section className="panel section-gap" aria-label="Transfers">
-          <div className="panel-head">
-            <span className="panel-title">Transfers</span>
-            <span className="panel-meta">
-              {running.length > 0
-                ? `${running.length} running${
-                    running.length > 1
-                      ? ` · ${rate(running.reduce((sum, item) => sum + item.rate, 0))}`
-                      : ""
-                  }`
-                : `${transfers.length} this session`}
-            </span>
-          </div>
-          <div className="lanes">
-            {[...transfers]
-              .sort((a, b) => b.startedAt - a.startedAt)
-              .map((transfer) => (
-                <Lane
-                  key={transfer.id}
-                  transfer={transfer}
-                  onCancel={() => onCancel(transfer.id)}
-                />
-              ))}
-          </div>
-        </section>
-      ) : null}
 
       {history.some((entry) => entry.direction === "sent") ? (
         <section className="panel section-gap" aria-label="Recent sends">

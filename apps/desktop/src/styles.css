@@ -1216,6 +1216,36 @@ button {
   background: var(--line-strong);
 }
 
+/* ------------------------------------------------------------------ stage -- */
+
+/* The tray's slot once there is something to watch. Same frame, same width:
+   choosing and watching are two moments of one decision, not two screens. */
+.stage {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.stage-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+  border-top: 1px solid var(--line);
+}
+
+.stage-sum {
+  margin-right: auto;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+
+.stage-foot .btn {
+  height: 38px;
+  padding: 0 18px;
+  font-size: 14px;
+}
+
 /* ------------------------------------------------------------------- rows -- */
 
 .rows {
@@ -2348,6 +2378,72 @@ button {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 20px;
+}
+
+/* -------------------------------------------------------------- receive -- */
+
+/* The consent sheet after Accept. The question and the arrival are one sheet,
+   so the frame, width and typography do not move when the answer is given. */
+.consent.receive {
+  width: min(460px, 100%);
+}
+
+.receive-track {
+  position: relative;
+  height: 6px;
+  margin: 20px 0 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--raised);
+}
+
+.receive-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 160ms linear;
+}
+
+.consent.receive[data-state="done"] .receive-fill {
+  background: var(--ok);
+}
+
+.consent.receive[data-state="failed"] .receive-fill,
+.consent.receive[data-state="refused"] .receive-fill,
+.consent.receive[data-state="cancelled"] .receive-fill {
+  background: var(--danger);
+}
+
+/* Before the first snapshot there is no byte count to draw, and a bar sitting
+   at zero looks stuck. A slow sweep says work is happening without claiming
+   how much is done. */
+.receive-track[data-indeterminate] .receive-fill {
+  left: 0;
+  width: 34% !important;
+  animation: receive-sweep 1.15s ease-in-out infinite;
+}
+
+@keyframes receive-sweep {
+  0% {
+    left: -34%;
+  }
+  100% {
+    left: 100%;
+  }
+}
+
+.receive-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+.receive-line span:last-child {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* ------------------------------------------------------------------- misc -- */

@@ -5,6 +5,13 @@
 export type DeviceType = "desktop" | "laptop" | "phone" | "tablet" | "headless";
 export type PeerSource = "multicast" | "scan" | "manual";
 
+/** Which way a transfer is moving, from this computer's point of view. */
+export type TransferDirection = "send" | "receive";
+
+/** How far a transfer has actually got. `preparing` and `waiting` are work a
+ * byte count cannot show: hashing a large file, or a receiver deciding. */
+export type Phase = "preparing" | "waiting" | "streaming" | "finishing";
+
 export interface Peer {
   deviceId: string;
   alias: string;
@@ -216,19 +223,32 @@ export type EngineEvent =
       bytes: number;
     }
   | { kind: "offerClosed"; id: number; outcome: "accepted" | "declined" | "timedOut" }
-  | { kind: "transferStarted"; id: number; label: string; files: number; bytes: number; peer: string }
+  | {
+      kind: "transferStarted";
+      id: number;
+      direction: TransferDirection;
+      phase: Phase;
+      label: string;
+      files: number;
+      bytes: number;
+      peer: string;
+    }
   | {
       kind: "transferProgress";
       id: number;
+      direction: TransferDirection;
+      phase: Phase;
       sent: number;
       total: number;
       filesDone: number;
       filesTotal: number;
+      /** Smoothed bytes per second, computed by the engine. */
+      rateBps: number;
     }
   | { kind: "transferFinished"; id: number; items: ItemOutcome[] }
   | { kind: "transferFailed"; id: number; reason: string }
   | { kind: "transferCancelled"; id: number }
-  | { kind: "received"; entry: HistoryEntry };
+  | { kind: "received"; id: number; entry: HistoryEntry };
 
 export interface Transfer {
   id: number;
@@ -247,6 +267,10 @@ export interface Transfer {
   reason: string | null;
   startedAt: number;
   endedAt: number | null;
-  /** Bytes per second, smoothed. Zero until two samples exist. */
+  /** Bytes per second, smoothed by the engine. Zero until two samples exist. */
   rate: number;
+  /** Which way it is moving. */
+  direction: TransferDirection;
+  /** What it is doing now. */
+  phase: Phase;
 }

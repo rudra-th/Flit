@@ -352,29 +352,42 @@ export function createDemo(): FlitBridge {
     emit({
       kind: "transferStarted",
       id,
+      direction: "send",
+      phase: "preparing",
       label,
       files,
       bytes,
       peer: peer.addr,
     });
 
+    let previousSent = 0;
+    let previousAt = started;
+
     const runner: Runner = {
       cancelled: false,
       timer: window.setInterval(() => {
         if (runner.cancelled) return;
-        const elapsed = Date.now() - started;
+        const now = Date.now();
+        const elapsed = now - started;
         const t = Math.min(1, elapsed / duration);
         // Real transfers slow near the end (small tail items). Easing here is
         // for the reviewer's eye, not a model of the wire.
         const eased = 1 - Math.pow(1 - t, 1.6);
         const sent = Math.round(bytes * eased);
+        const seconds = Math.max(0.2, (now - previousAt) / 1000);
+        const rateBps = Math.round((sent - previousSent) / seconds);
+        previousSent = sent;
+        previousAt = now;
         emit({
           kind: "transferProgress",
           id,
+          direction: "send",
+          phase: "streaming",
           sent,
           total: bytes,
           filesDone: t >= 1 ? files : Math.floor(files * t),
           filesTotal: files,
+          rateBps,
         });
 
         if (t >= 1) {
@@ -399,6 +412,71 @@ export function createDemo(): FlitBridge {
     };
     runners.set(id, runner);
     return id;
+  };
+
+  /** The arrival an accepted offer becomes: the same lane, from the other
+   * end. It is slower than the real thing only because it is watchable. */
+  const receive = (waiting: Offer) => {
+    const started = Date.now();
+    const duration = 3_400;
+    const files = waiting.items.length;
+    emit({
+      kind: "transferStarted",
+      id: waiting.id,
+      direction: "receive",
+      phase: "waiting",
+      label: waiting.sender,
+      files,
+      bytes: waiting.bytes,
+      peer: waiting.sender,
+    });
+
+    let previousSent = 0;
+    let previousAt = started;
+
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      const t = Math.min(1, (now - started) / duration);
+      if (t >= 1) {
+        window.clearInterval(timer);
+        const paths = waiting.items.map(
+          (item) => `C:/Users/rhea/Downloads/Flit/${item.name}`,
+        );
+        const entry: HistoryEntry = {
+          at: now,
+          direction: "received",
+          peer: waiting.sender,
+          fingerprint: waiting.fingerprint,
+          addr: "",
+          files,
+          bytes: waiting.bytes,
+          ms: duration,
+          ok: true,
+          error: null,
+          paths,
+        };
+        history.unshift(entry);
+        emit({ kind: "received", id: waiting.id, entry });
+        return;
+      }
+      const eased = 1 - Math.pow(1 - t, 1.6);
+      const sent = Math.round(waiting.bytes * eased);
+      const seconds = Math.max(0.2, (now - previousAt) / 1000);
+      const rateBps = Math.round((sent - previousSent) / seconds);
+      previousSent = sent;
+      previousAt = now;
+      emit({
+        kind: "transferProgress",
+        id: waiting.id,
+        direction: "receive",
+        phase: "streaming",
+        sent,
+        total: waiting.bytes,
+        filesDone: Math.floor(files * t),
+        filesTotal: files,
+        rateBps,
+      });
+    }, TICK_MS);
   };
 
   /** The outcomes a file send ends with, one per path. */
@@ -428,6 +506,8 @@ export function createDemo(): FlitBridge {
     emit({
       kind: "transferStarted",
       id: 902,
+      direction: "send",
+      phase: "preparing",
       label: "session-raw.wav",
       files: 1,
       bytes: 412_000_000,
@@ -436,15 +516,20 @@ export function createDemo(): FlitBridge {
     emit({
       kind: "transferProgress",
       id: 902,
+      direction: "send",
+      phase: "streaming",
       sent: 188_400_000,
       total: 412_000_000,
       filesDone: 0,
       filesTotal: 1,
+      rateBps: 62_400_000,
     });
 
     emit({
       kind: "transferStarted",
       id: 903,
+      direction: "send",
+      phase: "preparing",
       label: "floorplan.pdf",
       files: 1,
       bytes: 2_100_000_000,
@@ -453,10 +538,13 @@ export function createDemo(): FlitBridge {
     emit({
       kind: "transferProgress",
       id: 903,
+      direction: "send",
+      phase: "streaming",
       sent: 41_000_000,
       total: 2_100_000_000,
       filesDone: 0,
       filesTotal: 1,
+      rateBps: 4_800_000,
     });
     emit({
       kind: "transferFailed",
@@ -467,6 +555,8 @@ export function createDemo(): FlitBridge {
     emit({
       kind: "transferStarted",
       id: 904,
+      direction: "send",
+      phase: "preparing",
       label: "Q3 handover",
       files: 14,
       bytes: 186_400_000,
@@ -476,10 +566,13 @@ export function createDemo(): FlitBridge {
       emit({
         kind: "transferProgress",
         id: 904,
+        direction: "send",
+        phase: "finishing",
         sent: 186_400_000,
         total: 186_400_000,
         filesDone: 14,
         filesTotal: 14,
+        rateBps: 30_000_000,
       });
       emit({
         kind: "transferFinished",
@@ -724,6 +817,7 @@ export function createDemo(): FlitBridge {
         policy.trusted = [...new Set([...policy.trusted, waiting.fingerprint])]
           .sort();
       }
+      if (accept) receive(waiting);
       emit({
         kind: "offerClosed",
         id,
