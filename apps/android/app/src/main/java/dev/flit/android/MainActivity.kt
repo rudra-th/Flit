@@ -132,7 +132,7 @@ class MainActivity : ComponentActivity() {
             Intent.EXTRA_STREAM,
             Uri::class.java,
         )
-        val uris = if (action == Intent.ACTION_SEND_MULTIPLE) {
+        val streams = if (action == Intent.ACTION_SEND_MULTIPLE) {
             // Some senders put one Uri in a MULTIPLE intent; a list that is
             // empty is not the same as "this app shared no files".
             IntentCompat.getParcelableArrayListExtra(
@@ -143,13 +143,29 @@ class MainActivity : ComponentActivity() {
         } else {
             listOfNotNull(single)
         }
-        val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+        // A sender may put the file in ClipData instead of EXTRA_STREAM, and
+        // the system copies one into the other on the way out, so both can
+        // name the same file. Merge them before anything is staged.
+        val clip = intent.clipData
+        val clipped = if (clip == null) {
+            emptyList()
+        } else {
+            (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+        }
+        val uris = mergeShared(
+            streams.map { it.toString() },
+            clipped.map { it.toString() },
+        ).map { Uri.parse(it) }
+        // A browser can hand the text over as a Spanned, which getStringExtra
+        // would quietly drop.
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
 
         // The intent is spent. A rotation re-delivers the same intent, and the
         // tray must not end up with two copies of what was shared once.
         intent.action = null
         intent.removeExtra(Intent.EXTRA_STREAM)
         intent.removeExtra(Intent.EXTRA_TEXT)
+        intent.clipData = null
 
         when {
             uris.isNotEmpty() -> {
@@ -173,4 +189,17 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         home.refreshAll()
     }
+}
+
+/**
+ * The streams one share carries, from both places a sender can put them.
+ *
+ * `EXTRA_STREAM` is the documented home for a shared file and `ClipData` is
+ * the other one; the system copies one into the other on the way out of the
+ * sending app, so the same URI can arrive twice. The sender's order is kept
+ * and a file is staged once.
+ */
+internal fun mergeShared(first: List<String>, second: List<String>): List<String> {
+    val seen = HashSet<String>(first.size + second.size)
+    return (first + second).filter { it.isNotBlank() && seen.add(it) }
 }
