@@ -171,11 +171,30 @@ network, and a manifest whose signature is wrong — are still hand tests and ha
 not been run.
 
 The phone updates the other way: installing a newer APK over the older one,
-which Android allows only while both are signed with the same key. The published
-0.2.0 and 0.3.0 APKs share Flit's release key, so 0.3.0 installs over 0.2.0
-without an uninstall. That has not been recorded here yet, because the phone
-currently carries a debug build from the share-sheet check and the release APK
-cannot replace it without an uninstall first.
+which Android allows only while both are signed with the same key. That path was
+walked on an API 37 x86_64 emulator with the published files: the published
+0.2.0 APK (`versionCode 3`) was installed, launched, and given an identity, then
+the published 0.3.0 APK installed over it with no uninstall. The package moved
+to `versionCode 4` / `versionName 0.3.0`, `firstInstallTime` stayed the same, and
+the app came up still calling itself "shadow tapir" — the identity is the proof
+that the update kept its data.
+
+The same build then received a real transfer. With the desktop choosing
+`127.0.0.1:47900` by address and the emulator's port forwarded over `adb`, the
+2.1 MB file raised the consent sheet, Accept turned it into the receive stage,
+and it finished at "Received · 1 file · Complete · 100%" with Done clearing both
+the sheet and the lane. The pulled file's SHA-256 matched the sent one exactly.
+
+One thing that emulator found is worth writing down. Its image uses 16 KB pages,
+and Android warns that Flit is not 16 KB compatible: the `arm64-v8a` libraries
+are aligned (`libflit_mobile.so`, JNA, and the graphics path helper all pass),
+but JNA 5.14's `x86_64` prebuilt has 4 KB `LOAD` alignment, so the notice appears
+on an x86_64 emulator and would not on an arm64 phone. A newer JNA is the fix if
+that notice ever matters; it does not change how the app runs.
+
+The phone itself still carries the debug build from the share-sheet check, so its
+own update is the one step left, and it needs an uninstall before the release APK
+can be installed.
 
 ## When the signing key changes
 
