@@ -632,10 +632,10 @@ async fn pack(
         // A previous attempt may have left a partial part file. Pack entries
         // always carry the whole item, so starting over is safe and keeps a
         // retry from being refused for a half-written predecessor.
-        if item.received > 0 {
-            if let Err(err) = item.reset() {
-                return io_error("could not reset the part file", err);
-            }
+        if item.received > 0
+            && let Err(err) = item.reset()
+        {
+            return io_error("could not reset the part file", err);
         }
 
         let Some(payload) = reader.read_exact(item.size as usize).await else {

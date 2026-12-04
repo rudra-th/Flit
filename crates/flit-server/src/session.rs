@@ -450,10 +450,10 @@ impl Session {
 
     /// Remove the working directory. Called after every terminal outcome.
     fn cleanup(&self) {
-        if let Err(err) = fs::remove_dir_all(&self.dir) {
-            if err.kind() != ErrorKind::NotFound {
-                log::warn!("could not remove {}: {err}", self.dir.display());
-            }
+        if let Err(err) = fs::remove_dir_all(&self.dir)
+            && err.kind() != ErrorKind::NotFound
+        {
+            log::warn!("could not remove {}: {err}", self.dir.display());
         }
     }
 }

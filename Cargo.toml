@@ -14,9 +14,11 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
-rust-version = "1.85"
+# The updater plugin needs 1.90 and `time` needs 1.88, so the floor is the
+# higher of the two rather than a promise the lockfile cannot keep.
+rust-version = "1.90"
 license = "MIT OR Apache-2.0"
 authors = ["Flit contributors"]
 publish = false

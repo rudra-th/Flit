@@ -70,10 +70,12 @@ unsafe fn walk(head: *const IP_ADAPTER_ADDRESSES_LH) -> Vec<Interface> {
             let mut unicast = entry.FirstUnicastAddress;
             while !unicast.is_null() {
                 let address = unsafe { &*unicast };
-                if let Some(ip) = ipv4(&address.Address) {
-                    if !ip.is_loopback() && !ip.is_unspecified() && !ip.is_link_local() {
-                        out.push(Interface::new(index, ip, address.OnLinkPrefixLength));
-                    }
+                if let Some(ip) = ipv4(&address.Address)
+                    && !ip.is_loopback()
+                    && !ip.is_unspecified()
+                    && !ip.is_link_local()
+                {
+                    out.push(Interface::new(index, ip, address.OnLinkPrefixLength));
                 }
                 unicast = address.Next;
             }

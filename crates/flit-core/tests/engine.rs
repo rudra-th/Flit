@@ -667,10 +667,10 @@ async fn cancelling_a_send_reports_it_and_writes_nothing() {
             .await
             .expect("an event within 30 s")
             .expect("event stream stayed open");
-        if let Event::TransferProgress { sent, .. } = event {
-            if sent > 0 {
-                break;
-            }
+        if let Event::TransferProgress { sent, .. } = event
+            && sent > 0
+        {
+            break;
         }
     }
     assert!(sender.cancel(id).await, "a running send can be cancelled");

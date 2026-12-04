@@ -418,10 +418,8 @@ impl Inner {
             .engine
             .answer_offer(OfferId::from_raw(id), ids, trusting)
             .await;
-        if answered {
-            if let Some(fingerprint) = pending.fingerprint.filter(|_| trusting) {
-                self.trust(&fingerprint, &pending.alias);
-            }
+        if answered && let Some(fingerprint) = pending.fingerprint.filter(|_| trusting) {
+            self.trust(&fingerprint, &pending.alias);
         }
         answered
     }
@@ -920,14 +918,14 @@ impl Data {
                 return;
             }
         };
-        if let Some(parent) = self.history_path.parent() {
-            if let Err(err) = std::fs::create_dir_all(parent) {
-                log::warn!(
-                    "history folder {} could not be created: {err}",
-                    parent.display()
-                );
-                return;
-            }
+        if let Some(parent) = self.history_path.parent()
+            && let Err(err) = std::fs::create_dir_all(parent)
+        {
+            log::warn!(
+                "history folder {} could not be created: {err}",
+                parent.display()
+            );
+            return;
         }
         let temporary = self.history_path.with_extension("json.tmp");
         if let Err(err) = std::fs::write(&temporary, &body) {

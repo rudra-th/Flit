@@ -342,10 +342,10 @@ impl Discovery {
 
         // Announce immediately: waiting two seconds to be visible is exactly
         // the delay the product is trying to avoid.
-        if config.announce {
-            if let Err(err) = discovery.announce_once().await {
-                log::debug!("discovery: first announce failed: {err}");
-            }
+        if config.announce
+            && let Err(err) = discovery.announce_once().await
+        {
+            log::debug!("discovery: first announce failed: {err}");
         }
 
         Ok(discovery)

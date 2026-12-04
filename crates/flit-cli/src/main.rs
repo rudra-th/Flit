@@ -390,11 +390,11 @@ async fn discover(
             .join("\n")
     );
 
-    if let Some(report) = scan_report {
-        if report.incomplete() {
-            println!();
-            println!("The scan ran out of time; run it again on a quieter network.");
-        }
+    if let Some(report) = scan_report
+        && report.incomplete()
+    {
+        println!();
+        println!("The scan ran out of time; run it again on a quieter network.");
     }
     0
 }

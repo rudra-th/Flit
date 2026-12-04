@@ -425,10 +425,10 @@ pub async fn inspect_paths(paths: Vec<PathBuf>) -> Result<Vec<TrayEntry>, String
         }
     }
 
-    if entries.is_empty() {
-        if let Some(err) = first_error {
-            return Err(err);
-        }
+    if entries.is_empty()
+        && let Some(err) = first_error
+    {
+        return Err(err);
     }
     Ok(entries)
 }
