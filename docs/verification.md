@@ -239,6 +239,43 @@ took 525 ms was divided as if it had taken a second and read 2.1 MB/s instead
 of 4.0. The guard is now one millisecond, and the lane and the history row
 agree on a sub-second transfer.
 
+### The release that carries it
+
+0.3.0 was already public when the clock was fixed, so its binaries still
+measured the wait. 0.3.1 exists to put the fix in something a person can
+download. The same release took the dependency advisories that were open on the
+default branch: the critical one was a zip parser differential compiled into
+the updater by `tauri-plugin-updater` 2.12.0, which only 2.14.1 replaces with
+`zip` 9, and `time` moved to 0.3.55 because Flit parses peer certificates and
+the older version could be made to exhaust the stack.
+
+The installed 0.3.0 replaced itself with 0.3.1 the same way 0.2.0 had been
+replaced. **Check now** answered "Flit 0.3.1 is available", **Install and
+restart** closed the app, and `%LOCALAPPDATA%\Flit\flit-desktop.exe` went from
+file version 0.3.0 to 0.3.1 while a single process came back up. The reopened
+sheet's Build line read "Flit 0.3.1 · protocol 1", and a second **Check now**
+answered "Flit 0.3.1 is the newest version." The manifest's signature was made
+by the same key compiled into the app (`464e2c183c764bd8`) and covered the
+4,454,577-byte setup executable, whose SHA-256 matched `SHA256SUMS.txt`.
+
+The first launch after that install raised two Windows Firewall prompts, one
+for the bundled `engine` sidecar and one for `multicast`; the app is unusable
+until both are allowed. That is a property of shipping the engine as a sidecar
+and not of this version, but it is the first thing a person sees.
+
+The phone took 0.3.1 over 0.3.0 with `adb install -r` and no uninstall. The
+package moved to `versionCode 5` / `versionName 0.3.1`, `firstInstallTime` did
+not change, and the APK's certificate digest was still
+`84A232F2551F207D1FF2245E4AA72BAA97D06959ACB103EDB27D28A977044B36`.
+
+Then the shipped 0.3.1 desktop sent a 2.1 MB file to the shipped 0.3.1 phone
+and the sheet was left alone for ten seconds. Accept was tapped at 15:58:17,
+the transfer finished in a fraction of a second, and the lane read
+"Sent · 180 ms" at 12 MB/s while the history row read `180 ms | 12 MB/s`. The
+file landed as `proof-2mb (14).bin`, 2,097,152 bytes, SHA-256
+`DAC7494485CF5BCE3989B90F0135D5CC2F68AE532A3E9B7FAD4B9CE2F4DBA88C`, identical
+to the source. The ten seconds are in neither number.
+
 ## When the signing key changes
 
 `scripts/verify-update-signature.mjs` is the gate for the one mistake that is
