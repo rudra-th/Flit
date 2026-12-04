@@ -152,6 +152,31 @@ Case 3 is the one that is easy to get wrong: the check has to be once per
 session. A window reopened from the tray is not a new session, and a check every
 time the window appears would be a poll.
 
+### The first real update
+
+On 4 December 2026 the installed 0.2.0 was replaced by the app itself, not by
+running an installer over it. In the identity sheet, **Check now** answered
+"Flit 0.3.0 is available" from the published manifest at
+`releases/latest/download/latest.json`; **Install and restart** closed the app,
+and the executable at `%LOCALAPPDATA%\Flit\flit-desktop.exe` went from file
+version 0.2.0 to 0.3.0 while a single process came back up. The reopened sheet's
+Build line read "Flit 0.3.0 · protocol 1", and a second **Check now** answered
+"Flit 0.3.0 is the newest version."
+
+That update is the whole chain exercised at once: the manifest named the asset,
+the signature was made by the key compiled into 0.2.0 (`464e2c183c764bd8`), it
+covered the 4,413,916-byte setup executable that was published, and that file's
+SHA-256 matched `SHA256SUMS.txt`. Cases 6 and 7 — a download that loses the
+network, and a manifest whose signature is wrong — are still hand tests and have
+not been run.
+
+The phone updates the other way: installing a newer APK over the older one,
+which Android allows only while both are signed with the same key. The published
+0.2.0 and 0.3.0 APKs share Flit's release key, so 0.3.0 installs over 0.2.0
+without an uninstall. That has not been recorded here yet, because the phone
+currently carries a debug build from the share-sheet check and the release APK
+cannot replace it without an uninstall first.
+
 ## When the signing key changes
 
 `scripts/verify-update-signature.mjs` is the gate for the one mistake that is
