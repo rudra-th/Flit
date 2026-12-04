@@ -245,7 +245,13 @@ export type EngineEvent =
       /** Smoothed bytes per second, computed by the engine. */
       rateBps: number;
     }
-  | { kind: "transferFinished"; id: number; items: ItemOutcome[] }
+  | {
+      kind: "transferFinished";
+      id: number;
+      items: ItemOutcome[];
+      /** How long the transfer itself took, from the receiver's answer. */
+      ms: number;
+    }
   | { kind: "transferFailed"; id: number; reason: string }
   | { kind: "transferCancelled"; id: number }
   | { kind: "received"; id: number; entry: HistoryEntry };
@@ -267,6 +273,10 @@ export interface Transfer {
   reason: string | null;
   startedAt: number;
   endedAt: number | null;
+  /** How long the transfer itself took, in milliseconds, once it finished.
+   * Measured from the receiver's answer, so a person deciding whether to
+   * accept is not counted. Absent for a receive, which has no such clock. */
+  tookMs?: number;
   /** Bytes per second, smoothed by the engine. Zero until two samples exist. */
   rate: number;
   /** Which way it is moving. */

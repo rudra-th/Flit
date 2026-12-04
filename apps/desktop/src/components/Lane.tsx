@@ -22,21 +22,31 @@ export function Lane({
   const running = transfer.state === "running";
   const sending = transfer.direction === "send";
   const done = percent(transfer.sent, transfer.total);
+  // A send's own clock starts when the receiver answers, not when it was
+  // queued: the time a person spends deciding whether to accept is not part of
+  // how long the transfer took. A receive has no such clock, so it keeps the
+  // span from the first byte it saw.
+  const took =
+    transfer.tookMs ?? (transfer.endedAt ?? Date.now()) - transfer.startedAt;
   const live = running
     ? transfer.rate
     : transfer.endedAt
       ? // A finished lane reports what actually crossed the wire, not the size
-        // of the batch: a send that stopped early did not move the rest.
-        transfer.sent /
-        Math.max(1, (transfer.endedAt - transfer.startedAt) / 1000)
+        // of the batch: a send that stopped early did not move the rest. The
+        // guard is one millisecond, not one second: a fast transfer that took
+        // 525 ms is not slower than one that took a whole second.
+        (transfer.sent /
+          Math.max(
+            1,
+            transfer.tookMs ?? transfer.endedAt - transfer.startedAt,
+          )) *
+        1000
       : 0;
 
   const summary = running
     ? phaseLine(transfer.phase, transfer)
     : transfer.state === "done"
-      ? `${sending ? "Sent" : "Saved"} · ${duration(
-          (transfer.endedAt ?? Date.now()) - transfer.startedAt,
-        )}`
+      ? `${sending ? "Sent" : "Saved"} · ${duration(took)}`
       : transfer.state === "partial"
         ? `${sending ? "Sent" : "Saved"} ${transfer.filesDone} of ${transfer.files} · ${
             transfer.files - transfer.filesDone

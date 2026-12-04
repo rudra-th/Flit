@@ -98,6 +98,9 @@ pub enum EngineEvent {
         id: u64,
         /// One entry per file, in the order they were offered.
         items: Vec<Item>,
+        /// How long the transfer itself took, in milliseconds, from the moment
+        /// the receiver answered.
+        ms: u64,
     },
     /// The session itself failed, before any per-item result existed.
     TransferFailed {

@@ -707,6 +707,9 @@ export default function App() {
                 state: "running",
                 reason: null,
                 endedAt: null,
+                // A resumed transfer runs a fresh clock; the engine reports a
+                // new one when it finishes again.
+                tookMs: undefined,
               },
             };
           });
@@ -739,6 +742,9 @@ export default function App() {
                 filesDone: outcome === "done" ? transfer.files : saved.length,
                 phase: "finishing",
                 endedAt: Date.now(),
+                // The engine's clock starts at the receiver's answer, so the
+                // wait on a consent sheet is not part of the reported time.
+                tookMs: event.ms,
               },
             };
           });

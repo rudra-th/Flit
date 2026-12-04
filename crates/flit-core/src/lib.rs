@@ -25,7 +25,7 @@
 //! while let Ok(event) = events.recv().await {
 //!     match event {
 //!         Event::PeerSeen(peer) => println!("{} at {}", peer.alias, peer.addr),
-//!         Event::TransferFinished { id, items } => {
+//!         Event::TransferFinished { id, items, .. } => {
 //!             println!("{id}: {} item(s)", items.len());
 //!             break;
 //!         }

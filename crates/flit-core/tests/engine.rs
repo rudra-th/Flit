@@ -136,7 +136,7 @@ async fn a_send_between_two_engines_verifies_and_installs_the_file() {
 
     assert!(matches!(
         terminal(&mut events).await,
-        Event::TransferFinished { id: finished, ref items }
+        Event::TransferFinished { id: finished, ref items, .. }
             if finished == id
                 && items.len() == 1
                 && items[0].saved_as.as_deref() == Some("greeting.txt")
@@ -172,7 +172,7 @@ async fn a_text_send_arrives_as_a_verified_file() {
 
     assert!(matches!(
         terminal(&mut events).await,
-        Event::TransferFinished { id: finished, ref items }
+        Event::TransferFinished { id: finished, ref items, .. }
             if finished == id
                 && items.len() == 1
                 && items[0].name == "clipboard.txt"
@@ -432,6 +432,7 @@ async fn a_send_reports_progress_between_started_and_finished() {
             Event::TransferFinished {
                 id: finished,
                 items,
+                ..
             } => {
                 assert_eq!(finished, id);
                 assert_eq!(items[0].bytes, payload.len() as u64);
@@ -817,6 +818,60 @@ async fn a_declined_offer_writes_nothing_and_remembers_nothing() {
     assert!(
         !receiver.answer_offer(offer, ids, false).await,
         "a closed offer cannot be answered twice"
+    );
+
+    sender.stop().await;
+    receiver.stop().await;
+    std::fs::remove_dir_all(&receiver_root).ok();
+    std::fs::remove_dir_all(&sender_root).ok();
+}
+
+/// The number a person reads after a send is the time the bytes took, not the
+/// time they spent deciding. A receiver that answers after a pause must not
+/// inflate the duration or deflate the rate.
+#[tokio::test]
+async fn the_reported_time_starts_when_the_receiver_answers() {
+    let (receiver, receiver_root, receiver_identity) = start_asking(51, "clock-receiver").await;
+    let (sender, sender_root, _) = start_engine(52, "clock-sender").await;
+
+    let source = sender_root.join("note.txt");
+    std::fs::write(&source, b"the wait is not the transfer").unwrap();
+
+    let mut sender_events = sender.subscribe();
+    let mut receiver_events = receiver.subscribe();
+    let id = sender
+        .send_to(
+            receiver.addr(),
+            &receiver_identity.fingerprint(),
+            vec![SendTarget {
+                path: source,
+                name: Some("note.txt".to_string()),
+            }],
+        )
+        .await
+        .expect("send starts");
+
+    let (offer, ids, _) = offered(&mut receiver_events).await;
+    // A person looking at the sheet before they answer.
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(receiver.answer_offer(offer, ids, true).await);
+
+    let ms = match terminal(&mut sender_events).await {
+        Event::TransferFinished {
+            id: finished, ms, ..
+        } => {
+            assert_eq!(finished, id);
+            ms
+        }
+        other => panic!("expected a finished transfer, got {other:?}"),
+    };
+    assert!(
+        ms < 300,
+        "the 700 ms wait is not part of the transfer: reported {ms} ms"
+    );
+    assert_eq!(
+        std::fs::read(receiver_root.join("note.txt")).unwrap(),
+        b"the wait is not the transfer"
     );
 
     sender.stop().await;

@@ -360,6 +360,13 @@ pub enum Event {
         id: TransferId,
         /// One entry per file, in the order they were offered.
         items: Vec<ItemOutcome>,
+        /// How long the transfer itself took, in milliseconds.
+        ///
+        /// Measured from the moment the receiver answered, not from the moment
+        /// the send was queued: the time a person spends deciding whether to
+        /// accept is not part of what the rate describes. A send that never
+        /// reached the receiver fails instead of finishing.
+        ms: u64,
     },
     /// A send moved forward, at most a few times a second.
     ///
@@ -1266,6 +1273,10 @@ impl Engine {
 
         let sending = progress.clone();
         let handle = tokio::spawn(async move {
+            // The fallback clock for a send that never gets an answer. Only a
+            // failed or cancelled send can end without a streaming window, and
+            // neither reports this number.
+            let queued = Instant::now();
             let _ = events.send(Event::TransferStarted {
                 id,
                 direction: Direction::Send,
@@ -1319,9 +1330,17 @@ impl Engine {
             done.store(true, Ordering::Relaxed);
             ticker.abort();
 
+            // The transfer's own clock, read before the terminal event goes
+            // out. It starts when the receiver answered; the queue time is the
+            // fallback for the rare send that finishes without a session.
+            let ms = sending
+                .streaming_for()
+                .unwrap_or_else(|| queued.elapsed())
+                .as_millis() as u64;
+
             match result {
                 Ok(items) => {
-                    let _ = events.send(Event::TransferFinished { id, items });
+                    let _ = events.send(Event::TransferFinished { id, items, ms });
                 }
                 Err(ClientError::Cancelled) => {
                     let _ = events.send(Event::TransferCancelled { id });

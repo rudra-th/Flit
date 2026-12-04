@@ -509,16 +509,17 @@ impl Inner {
                 files_total,
                 rate_bps,
             }),
-            Event::TransferFinished { id, items } => {
+            Event::TransferFinished { id, items, ms } => {
                 let id = id.as_u64();
                 let items: Vec<Item> = items.iter().map(Item::from).collect();
                 self.data().close(
                     id,
                     Ending::Finished {
                         items: items.clone(),
+                        ms,
                     },
                 );
-                Some(EngineEvent::TransferFinished { id, items })
+                Some(EngineEvent::TransferFinished { id, items, ms })
             }
             Event::TransferFailed { id, reason } => {
                 let id = id.as_u64();
@@ -618,6 +619,9 @@ pub enum Ending {
     Finished {
         /// One entry per file.
         items: Vec<Item>,
+        /// How long the transfer itself took, in milliseconds, from the moment
+        /// the receiver answered.
+        ms: u64,
     },
     /// The session failed before any per-item result existed.
     Failed(String),
@@ -855,19 +859,30 @@ impl Data {
             return;
         };
 
-        let (files, bytes, ok, error) = match ending {
-            Ending::Finished { items } => (
+        let (files, bytes, ok, error, ms) = match ending {
+            Ending::Finished { items, ms } => (
                 items.len(),
                 items.iter().map(|item| item.bytes).sum(),
                 items.iter().all(|item| item.error.is_none()),
                 items.iter().find_map(|item| item.error.clone()),
+                // The transfer's own clock, not the queue's: a person deciding
+                // whether to accept is not part of how long it took.
+                ms,
             ),
-            Ending::Failed(reason) => (send.files, 0, false, Some(reason)),
+            // Nothing streamed, so the wall clock is the only honest span.
+            Ending::Failed(reason) => (
+                send.files,
+                0,
+                false,
+                Some(reason),
+                now_ms().saturating_sub(send.at),
+            ),
             Ending::Cancelled => (
                 send.files,
                 0,
                 false,
                 Some("Cancelled before it finished.".to_string()),
+                now_ms().saturating_sub(send.at),
             ),
         };
 
@@ -881,7 +896,7 @@ impl Data {
                 addr: send.addr.to_string(),
                 files,
                 bytes,
-                ms: now_ms().saturating_sub(send.at),
+                ms,
                 ok,
                 error,
                 paths: send.paths,

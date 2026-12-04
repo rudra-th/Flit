@@ -393,7 +393,7 @@ export function createDemo(): FlitBridge {
         if (t >= 1) {
           window.clearInterval(runner.timer);
           runners.delete(id);
-          emit({ kind: "transferFinished", id, items: outcomes });
+          emit({ kind: "transferFinished", id, items: outcomes, ms: duration });
           history.unshift({
             at: Date.now(),
             direction: "sent",
@@ -577,6 +577,7 @@ export function createDemo(): FlitBridge {
       emit({
         kind: "transferFinished",
         id: 904,
+        ms: 3_400,
         items: Array.from({ length: 14 }, (_, index) => ({
           path: `C:/Users/rhea/Pictures/Q3 handover/file-${index + 1}.jpg`,
           name: `Q3 handover/file-${index + 1}.jpg`,

@@ -5,9 +5,12 @@
 //! atomics as bytes leave and the UI reads them on its own schedule: no lock,
 //! no channel, and a reader can never slow the transfer down.
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering},
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
 use flit_api::Phase;
@@ -48,6 +51,8 @@ struct Counters {
     files_done: AtomicUsize,
     cancelled: AtomicBool,
     phase: AtomicU8,
+    /// When the receiver answered and bytes could move. `None` until then.
+    streaming_at: Mutex<Option<Instant>>,
 }
 
 impl SendProgress {
@@ -133,6 +138,33 @@ impl SendProgress {
     /// byte count that has not moved yet.
     pub fn set_phase(&self, phase: Phase) {
         self.inner.phase.store(phase_byte(phase), Ordering::Relaxed);
+        // The receiver's answer is the moment the transfer itself begins.
+        // Waiting for a person to decide is not part of it, so the clock
+        // starts at the first phase that can only follow that answer.
+        if matches!(phase, Phase::Streaming | Phase::Finishing) {
+            let mut at = self
+                .inner
+                .streaming_at
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if at.is_none() {
+                *at = Some(Instant::now());
+            }
+        }
+    }
+
+    /// How long bytes have had to move, or `None` before the receiver answers.
+    ///
+    /// This is the number a finished send reports: the time the transfer took,
+    /// not the time the person spent deciding whether to accept it. A send that
+    /// never got past [`Phase::Waiting`] has no streaming window at all.
+    #[must_use]
+    pub fn streaming_for(&self) -> Option<Duration> {
+        self.inner
+            .streaming_at
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .map(|at| at.elapsed())
     }
 
     /// The phase last written by [`SendProgress::set_phase`].
@@ -216,5 +248,54 @@ mod tests {
         assert_eq!(reader.phase(), Phase::Streaming);
         writer.set_phase(Phase::Finishing);
         assert_eq!(reader.phase(), Phase::Finishing);
+    }
+
+    #[test]
+    fn the_transfer_clock_starts_when_the_receiver_answers() {
+        let progress = SendProgress::new();
+        assert!(
+            progress.streaming_for().is_none(),
+            "nothing has been sent yet"
+        );
+        progress.set_phase(Phase::Preparing);
+        assert!(
+            progress.streaming_for().is_none(),
+            "hashing is not the transfer"
+        );
+        progress.set_phase(Phase::Waiting);
+        assert!(
+            progress.streaming_for().is_none(),
+            "a person deciding is not the transfer"
+        );
+        progress.set_phase(Phase::Streaming);
+        assert!(
+            progress.streaming_for().is_some(),
+            "the answer starts the clock"
+        );
+    }
+
+    #[test]
+    fn the_transfer_clock_does_not_restart_on_a_later_phase() {
+        let progress = SendProgress::new();
+        progress.set_phase(Phase::Streaming);
+        let first = progress.streaming_for().expect("streaming started");
+        std::thread::sleep(Duration::from_millis(10));
+        progress.set_phase(Phase::Finishing);
+        let second = progress.streaming_for().expect("still streaming");
+        assert!(
+            second > first,
+            "finishing continues the same window instead of restarting it"
+        );
+    }
+
+    #[test]
+    fn a_text_send_starts_its_clock_at_the_answer_too() {
+        // Text never enters `Streaming`: the receiver answers and the send
+        // goes straight to `Finishing`. The clock still starts at that answer.
+        let progress = SendProgress::new();
+        progress.set_phase(Phase::Waiting);
+        assert!(progress.streaming_for().is_none());
+        progress.set_phase(Phase::Finishing);
+        assert!(progress.streaming_for().is_some());
     }
 }

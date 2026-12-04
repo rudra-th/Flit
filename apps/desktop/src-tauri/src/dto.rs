@@ -293,7 +293,11 @@ pub struct HistoryEntry {
     pub files: usize,
     /// Bytes the receiver verified.
     pub bytes: u64,
-    /// How long it took, in milliseconds.
+    /// How long the transfer itself took, in milliseconds.
+    ///
+    /// A send is measured from the receiver's answer, so the time a person
+    /// spent deciding whether to accept is not in it. Zero for a receive,
+    /// which has no clock on this side.
     pub ms: u64,
     /// True when every item was accepted.
     pub ok: bool,

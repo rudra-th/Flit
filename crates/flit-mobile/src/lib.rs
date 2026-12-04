@@ -678,7 +678,7 @@ fn transfer_event(event: Event) -> Option<TransferEvent> {
             rate_bps,
             ..blank("progress", id)
         }),
-        Event::TransferFinished { id, items } => {
+        Event::TransferFinished { id, items, .. } => {
             let failed = items.iter().find(|item| item.error.is_some());
             Some(TransferEvent {
                 detail: failed

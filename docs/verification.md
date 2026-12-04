@@ -192,9 +192,52 @@ but JNA 5.14's `x86_64` prebuilt has 4 KB `LOAD` alignment, so the notice appear
 on an x86_64 emulator and would not on an arm64 phone. A newer JNA is the fix if
 that notice ever matters; it does not change how the app runs.
 
-The phone itself still carries the debug build from the share-sheet check, so its
-own update is the one step left, and it needs an uninstall before the release APK
-can be installed.
+The phone itself had been carrying a debug build from the share-sheet check,
+which is signed with a different key, so the release APK could not go over it.
+That build was uninstalled and the published 0.2.0 APK installed in its place
+(`versionCode 3`, identity "gusty spider"), then the published 0.3.0 APK
+installed over it with `adb install -r` and no uninstall. The package moved to
+`versionCode 4` / `versionName 0.3.0`, `firstInstallTime` did not change, and the
+app came up still calling itself "gusty spider". The two APKs' signing
+certificates were identical
+(`SHA-256 84A232F2551F207D1FF2245E4AA72BAA97D06959ACB103EDB27D28A977044B36`,
+`CN=Flit, O=Flit, C=IN`), which is what allowed the update at all.
+
+The same release build then received a real transfer on the phone, not on the
+emulator. The desktop sent a 2.1 MB file, the consent sheet appeared, Accept
+turned it into the receive stage, and Done cleared both the sheet and the lane.
+The file landed in `Download/Flit` with SHA-256
+`DAC7494485CF5BCE3989B90F0135D5CC2F68AE532A3E9B7FAD4B9CE2F4DBA88C`, identical
+to the source.
+
+### The clock starts when the transfer does
+
+The duration and rate a finished send reported were measured from the moment
+the send was queued, so the time a person spent looking at the consent sheet
+was counted as part of the transfer. A 2.1 MB file that moved in well under a
+second after a ten second wait read "Sent · 15 s" at 121 KB/s, which is not
+what happened. The live rate was already right because the engine resets its
+sample when the phase changes; only the number left on screen afterwards was
+wrong.
+
+The client now records the moment the receiver answers: the first phase that
+can only follow that answer, which is `Streaming` for files and `Finishing` for
+text. The engine carries that elapsed time as `ms` on the finished event, and
+the desktop uses it for the lane's Sent line and for the history row. A send
+that never got an answer still falls back to the wall clock, but that path ends
+in a failure or a cancellation, where the wait is the honest story.
+
+This was measured on the real phone, not the emulator. The send was clicked,
+the sheet was left alone for 9.6 s, Accept was tapped, and the transfer
+finished 0.8 s later. The lane read "Sent · 273 ms" at 7.7 MB/s and the history
+row read `273 ms | 7.7 MB/s`; a second run read 525 ms at 4.0 MB/s. Neither
+number contains the wait.
+
+That second run also exposed a smaller defect the change made visible: the
+lane's rate guard clamped the divisor to one whole second, so a transfer that
+took 525 ms was divided as if it had taken a second and read 2.1 MB/s instead
+of 4.0. The guard is now one millisecond, and the lane and the history row
+agree on a sub-second transfer.
 
 ## When the signing key changes
 
