@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 import { bytes, percent, rate } from "../lib/format";
 import type { Transfer } from "../lib/types";
@@ -58,16 +58,13 @@ export function TransferStage({
   // change, each quarter, the end — rather than on every 200 ms tick. A live
   // region that reads a changing number is noise, not information.
   const said = announce(transfers);
-  const [spoken, setSpoken] = useState("");
-  useEffect(() => {
-    if (said !== spoken) setSpoken(said);
-  }, [said, spoken]);
 
   return (
     <section
       ref={panel}
       className="panel stage"
       aria-label="Transfer"
+      aria-describedby="stage-status"
       tabIndex={-1}
     >
       <div className="panel-head">
@@ -108,8 +105,14 @@ export function TransferStage({
         </div>
       ) : null}
 
-      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-        {spoken}
+      <p
+        id="stage-status"
+        className="sr-only"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {said}
       </p>
     </section>
   );

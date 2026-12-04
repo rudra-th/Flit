@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { bytes, percent, rate, shortFingerprint } from "../lib/format";
 import type { Offer, Transfer } from "../lib/types";
@@ -39,6 +39,7 @@ export function IncomingDialog({
   onClose: () => void;
 }) {
   const [remember, setRemember] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
   /** An accepted offer whose sender never started. The engine has no event
    * for "nothing happened", and a sheet waiting forever is worse than one that
    * says the sender may have gone. */
@@ -79,6 +80,45 @@ export function IncomingDialog({
     return () => window.clearTimeout(timer);
   }, [accepted, transfer]);
 
+  // The question arrives over the window, so focus moves into it: a screen
+  // reader has to hear what is being asked before anything else, and Tab must
+  // not wander into the device list behind the veil. Accepting replaces the
+  // buttons with progress, which would otherwise drop focus at the document.
+  useEffect(() => {
+    panel.current?.focus();
+  }, [accepted]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Tab" || !panel.current) return;
+      const focusable = panel.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+      );
+      // While the arrival is running, Done is the only control and it is
+      // disabled. Keeping focus on the panel is the trap: there is nowhere
+      // else in this dialog to go.
+      if (focusable.length === 0) {
+        event.preventDefault();
+        panel.current.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (
+        event.shiftKey &&
+        (document.activeElement === first || document.activeElement === panel.current)
+      ) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   // Escape is the only keyboard path. Accepting a transfer is a decision about
   // what lands on this disk, so it does not get a key that is easy to hit by
   // accident while typing somewhere else. Once it has become progress, Escape
@@ -107,12 +147,14 @@ export function IncomingDialog({
       }}
     >
       <div
+        ref={panel}
         className="consent receive"
         data-state={accepted ? state : "asking"}
-        role="alertdialog"
+        role={accepted ? "dialog" : "alertdialog"}
         aria-modal="true"
         aria-labelledby="consent-title"
         aria-describedby="consent-note"
+        tabIndex={-1}
       >
         {accepted ? (
           <>
