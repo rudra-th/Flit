@@ -61,7 +61,7 @@ pub const CONTROL_TIMEOUT: Duration = Duration::from_secs(90);
 /// This is a ceiling on a whole transfer, not an idle timeout. Four gigabytes
 /// over slow Wi-Fi is slow, not broken, so the budget is deliberately large.
 /// A peer that has stopped reading entirely is caught much sooner by the idle
-/// watchdog in [`Connection::execute_streaming`], which watches bytes leave
+/// watchdog in `Connection::execute_streaming`, which watches bytes leave
 /// rather than the clock.
 pub const TRANSFER_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
