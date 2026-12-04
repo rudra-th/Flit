@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -75,6 +76,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -1110,6 +1113,7 @@ private fun TransferPanel(
                 Spacer(Modifier.height(16.dp))
                 ProgressTrack(
                     fraction = transfer.fraction,
+                    label = detail,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(end = 12.dp),
@@ -1143,9 +1147,17 @@ private fun TransferPanel(
     }
 }
 
-/** A 6 dp track whose fill eases toward the last reported fraction. */
+/** A 6 dp track whose fill eases toward the last reported fraction.
+ *
+ * The track carries the progress semantics itself, so TalkBack reads the
+ * percentage on the thing that actually moves. The row's detail is the state
+ * description: a number without "55 MB of 186 MB" is not the whole story. */
 @Composable
-private fun ProgressTrack(fraction: Float, modifier: Modifier = Modifier) {
+private fun ProgressTrack(
+    fraction: Float,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
     val colors = FlitPalette.colors
     val shown by animateFloatAsState(
         targetValue = fraction.coerceIn(0f, 1f),
@@ -1157,6 +1169,8 @@ private fun ProgressTrack(fraction: Float, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .height(6.dp)
+            .progressSemantics(shown)
+            .semantics { stateDescription = label }
             .background(fill.copy(alpha = 0.16f), CircleShape),
     ) {
         if (shown > 0f) {

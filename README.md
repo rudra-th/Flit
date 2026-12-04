@@ -12,19 +12,27 @@ own network. No account, no cloud, no configuration.
 > lands without an answer: the receiver asks before a transfer, and "always
 > accept" remembers a key rather than a name.
 >
-> 0.2 is one window with two destinations. **Send** is the tray: put files, a
-> folder or a line of text in it, tick the devices, send. **History** is one list
-> of everything that crossed, in both directions, and it is where a notification
-> takes you. Identity, the network doctor and every setting live behind the chip
-> in the corner, because they are things you check rather than places you work.
-> The desktop can replace itself with a signed download, and the sheet says so
-> plainly. The Android app is in `apps/android`, with the same receiving rules,
-> the same browser share and the same two destinations. A borrowed computer needs
+> 0.3 is the transfer itself. **Send** is still the tray: put files, a folder
+> or a line of text in it, tick the devices, send. But once you send, the tray
+> becomes the lane — the phase is named (preparing, waiting, sending,
+> finishing), the bytes and the rate are the engine's, and the receiver's
+> screen moves at the same time. A finished transfer stays until Done, a batch
+> that lost an item says so, and a send that stops moving offers a Retry that
+> resumes from the bytes the other side already holds. **History** is one list
+> of everything that crossed, in both directions, and it is where a
+> notification takes you. Identity, the network doctor and every setting live
+> behind the chip in the corner, because they are things you check rather than
+> places you work. The desktop can replace itself with a signed download, and
+> the sheet says so plainly. The Android app is in `apps/android`, with the
+> same receiving rules, the same browser share, the same two destinations, a
+> share target that any app can hand a file to, and an optional Material You
+> design that borrows the wallpaper's colours. A borrowed computer needs
 > nothing installed: the sender serves a read-only page on port 47822, and
 > nothing is uploaded. The
-> [0.2.0 preview](https://github.com/rudra-th/Flit/releases/tag/v0.2.0) is the
-> first build that can update itself: the Windows installer is still unsigned,
-> the APK is signed with Flit's own release key, and both say so.
+> [0.3.0 preview](https://github.com/rudra-th/Flit/releases/tag/v0.3.0) is the
+> first release that should arrive as an update: the Windows installer is
+> still unsigned, the APK is signed with Flit's own release key, and both say
+> so.
 
 **[getflit.surge.sh](https://getflit.surge.sh)** is the page that explains it: the
 three moves, a real size-to-time figure, and five promises you can switch off.
@@ -113,14 +121,16 @@ npm run tauri dev
 ```
 
 The window is the tray and the list. Drop files on it, or add a folder or a line
-of text, then tick the devices you want and send once; the lane shows what has
-crossed the wire with a cancel beside it. Paste puts whatever is on the clipboard
-in the tray as text — a link or a note leaves without a file ever touching the
-disk. History holds everything that crossed, in both directions, with a filter
-and a way to send the same thing again. Closing the window does not stop
-receiving — Flit stays in the tray, and quitting is a tray menu item, because a
-transfer app that stops listening the moment its window is dismissed is not doing
-its job.
+of text, then tick the devices you want and send once; the tray becomes the
+transfer in place, naming its phase and showing what has crossed the wire, with
+a cancel beside it. A receive asks first and then becomes the same progress
+inside the question, so the answer is visibly acted on. Paste puts whatever is
+on the clipboard in the tray as text — a link or a note leaves without a file
+ever touching the disk. History holds everything that crossed, in both
+directions, with a filter and a way to send the same thing again. Closing the
+window does not stop receiving — Flit stays in the tray, and quitting is a tray
+menu item, because a transfer app that stops listening the moment its window is
+dismissed is not doing its job.
 
 `npm run dev` opens the same window in a browser against a demo engine, which is
 how the design gets reviewed without a display. That demo code is compiled out of
@@ -139,13 +149,13 @@ CI runs the same check, plus the frontend build, on every push.
 
 ### Install on Windows
 
-The [0.2.0 preview](https://github.com/rudra-th/Flit/releases/tag/v0.2.0)
+The [0.3.0 preview](https://github.com/rudra-th/Flit/releases/tag/v0.3.0)
 contains the two ways to run the window:
 
-- `Flit-0.2.0-windows-x64-setup.exe` — a per-user NSIS installer. No administrator
+- `Flit-0.3.0-windows-x64-setup.exe` — a per-user NSIS installer. No administrator
   prompt, no `Program Files`; it installs under `%LOCALAPPDATA%\Flit` and adds a
   Start menu entry.
-- `Flit-0.2.0-windows-x64.zip` — the executable and this README, for machines
+- `Flit-0.3.0-windows-x64.zip` — the executable and this README, for machines
   where an installer is not allowed. Unzip it anywhere and run
   `flit-desktop.exe`.
 
@@ -182,14 +192,14 @@ artifact, `flit-windows-x64`, for a commit that has no tag yet.
 
 ### Install on Android
 
-The same release carries `Flit-0.2.0-android.apk`, signed with Flit's release key
+The same release carries `Flit-0.3.0-android.apk`, signed with Flit's release key
 for `arm64-v8a` and `x86_64`. It is a sideload build: no store, and the app does
 not replace itself — Settings → **Check for updates** opens the release page in
 your browser, and installing stays a deliberate step. With USB debugging on:
 
 ```sh
 adb uninstall dev.flit.android   # only if a 0.1.1 debug build is installed
-adb install Flit-0.2.0-android.apk
+adb install Flit-0.3.0-android.apk
 ```
 
 The uninstall is a one-time cost. The 0.1.1 build was signed with CI's throwaway

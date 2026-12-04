@@ -1236,6 +1236,13 @@ button {
   min-width: 0;
 }
 
+/* The stage takes focus when the tray it replaced had it, so a keyboard user
+   is not dropped at the top of the document. It is a container, not a
+   control: the ring would only point at the whole panel. */
+.stage:focus {
+  outline: none;
+}
+
 .stage-foot {
   display: flex;
   align-items: center;

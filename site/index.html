@@ -193,7 +193,8 @@
               </div>
 
               <p class="ui-footnote">
-                The bar is the receiver's byte count, not a timer.
+                The bar is the receiver's byte count, not a timer. The phase is
+                named while it hashes or waits.
               </p>
             </figure>
 
@@ -671,7 +672,23 @@
               <p class="faq-a">
                 The send picks up where it stopped. The receiver keeps the partial
                 file and reports the byte range it has, so the next attempt
-                carries only the rest.
+                carries only the rest. If the bytes stop moving for 45 seconds,
+                the lane says the other device stopped answering and offers
+                Retry; the retry asks for the range the receiver already holds.
+              </p>
+            </details>
+
+            <details class="faq-tile" name="question" data-reveal>
+              <summary>
+                <span class="faq-q">Can I see it moving on both devices?</span>
+                <span class="faq-plus" aria-hidden="true"></span>
+              </summary>
+              <p class="faq-a">
+                Yes. The sender reports the phase and the bytes it has pushed,
+                and the receiver reports the bytes it has written, so both
+                screens move at once. A finished transfer stays on screen until
+                you press Done, and a batch that lost an item says "Partly sent"
+                rather than "Sent".
               </p>
             </details>
 
@@ -734,10 +751,13 @@
                 <span class="faq-plus" aria-hidden="true"></span>
               </summary>
               <p class="faq-a">
-                Yes. The Android app does what the desktop does: nearby devices, the
-                consent question with a key it remembers, and a browser share. Both
-                shells build today. What is missing is a signed release, so there is
-                nothing on this page to click yet.
+                Yes. The Android app does what the desktop does: nearby devices,
+                the consent question with a key it remembers, the same transfer
+                progress, and a browser share. It also appears in the system
+                share sheet, so a photo or a document from another app can land
+                in the tray without opening Flit first. The APK on this page is
+                signed with Flit's release key and sideloads; it is not in a
+                store.
               </p>
             </details>
 
@@ -762,42 +782,45 @@
         <div class="grid">
           <div class="col-1-7">
             <h2 class="section-head" id="get-title" data-reveal>
-              Download the 0.2.0 preview.
+              Download the 0.3.0 preview.
             </h2>
             <p class="get-body" data-reveal>
-              Flit is a preview and feature-complete for v1. 0.2 is one window
-              with two destinations: put files, a folder or a line of text in
-              Send and tick the devices, and everything that crosses in either
-              direction lands in History. Identity, the network doctor and every
-              setting live behind the chip in the corner, because they are things
-              you check rather than places you work. It is also the first build
-              that can replace itself: a download checked against Flit's own key
-              before it runs. The Windows installer is still unsigned, so Windows
-              will warn before it runs; the Android APK is signed with Flit's
-              release key and sideloads like any other app. No email, no
-              waitlist, no counter on this page.
+              Flit is a preview and feature-complete for v1. 0.3 is the transfer
+              itself: the send bar becomes the lane, the phase is named while it
+              prepares or waits, and the receiver's screen moves at the same
+              time. A finished transfer stays until Done, a batch that lost an
+              item says "Partly sent", and a send that stops moving offers a
+              Retry that resumes from the bytes the other side already holds.
+              The Android app takes a file from any app's share sheet, and its
+              Design setting can borrow the wallpaper's colours on Android 12+.
+              It is also the first release that should arrive as an update: a
+              download checked against Flit's own key before it runs. The
+              Windows installer is still unsigned, so Windows will warn before
+              it runs; the Android APK is signed with Flit's release key and
+              sideloads like any other app. No email, no waitlist, no counter on
+              this page.
             </p>
             <div class="get-actions" data-reveal>
               <a
                 class="btn btn-solid"
-                href="https://github.com/rudra-th/Flit/releases/download/v0.2.0/Flit-0.2.0-windows-x64-setup.exe"
+                href="https://github.com/rudra-th/Flit/releases/download/v0.3.0/Flit-0.3.0-windows-x64-setup.exe"
                 >Windows installer</a
               >
               <a
                 class="btn btn-line"
-                href="https://github.com/rudra-th/Flit/releases/download/v0.2.0/Flit-0.2.0-windows-x64.zip"
+                href="https://github.com/rudra-th/Flit/releases/download/v0.3.0/Flit-0.3.0-windows-x64.zip"
                 >Portable zip</a
               >
               <a
                 class="btn btn-line"
-                href="https://github.com/rudra-th/Flit/releases/download/v0.2.0/Flit-0.2.0-android.apk"
+                href="https://github.com/rudra-th/Flit/releases/download/v0.3.0/Flit-0.3.0-android.apk"
                 >Android APK</a
               >
             </div>
             <p class="get-small" data-reveal>
               <a
                 class="link"
-                href="https://github.com/rudra-th/Flit/releases/download/v0.2.0/SHA256SUMS.txt"
+                href="https://github.com/rudra-th/Flit/releases/download/v0.3.0/SHA256SUMS.txt"
                 >SHA256SUMS</a
               >
               · unreleased in any store · the source is on
@@ -816,12 +839,20 @@
                 <span class="status-state">asks before a file lands</span>
               </li>
               <li data-reveal>
+                <span>Transfer progress</span>
+                <span class="status-state">phases, rate and resume on both ends</span>
+              </li>
+              <li data-reveal>
                 <span>Desktop shell</span>
                 <span class="status-state">Windows installer; Linux from source</span>
               </li>
               <li data-reveal>
                 <span>Android</span>
-                <span class="status-state">signed APK, sideload</span>
+                <span class="status-state">signed APK, sideload, share target</span>
+              </li>
+              <li data-reveal>
+                <span>Accessibility</span>
+                <span class="status-state">keyboard, screen-reader progress, reduced motion</span>
               </li>
               <li data-reveal>
                 <span>Code signing</span>

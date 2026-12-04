@@ -59,6 +59,17 @@ export function IncomingDialog({
   const finished = accepted && !running;
   const done = percent(transfer?.sent ?? 0, transfer?.total ?? 0);
 
+  // A live region that reads every tick is noise. Quarters, the start and the
+  // end are the moments a person would say out loud.
+  const quarter = Math.floor(done / 25) * 25;
+  const said = !running
+    ? done >= 100
+      ? "Received."
+      : "Stopped."
+    : transfer === null || transfer.phase === "waiting"
+      ? "Waiting for the sender."
+      : `Receiving ${quarter} percent.`;
+
   useEffect(() => {
     if (!accepted || transfer !== null) {
       setStalled(false);
@@ -149,11 +160,27 @@ export function IncomingDialog({
               role="progressbar"
               aria-valuemin={0}
               aria-valuemax={100}
-              aria-valuenow={done}
+              aria-valuenow={transfer === null ? undefined : done}
+              aria-valuetext={
+                transfer === null
+                  ? "Waiting for the sender"
+                  : `${done} percent, ${bytes(transfer.sent)} of ${bytes(
+                      transfer.total,
+                    )}`
+              }
               aria-label={`Receiving from ${offer.sender}`}
             >
               <div className="receive-fill" style={{ width: `${done}%` }} />
             </div>
+
+            <p
+              className="sr-only"
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              {said}
+            </p>
 
             <div className="receive-line">
               <span>

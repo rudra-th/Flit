@@ -83,6 +83,7 @@ export function Lane({
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={done}
+        aria-valuetext={spokenValue(transfer, done, live)}
         aria-label={`${sending ? "Sending" : "Receiving"} ${transfer.label}`}
       >
         <div className="lane-fill" style={{ width: `${done}%` }} />
@@ -107,6 +108,36 @@ export function Lane({
       </div>
     </div>
   );
+}
+
+/** The track read as a sentence rather than a bare number.
+ *
+ * `aria-valuenow` gives assistive tech a percentage; the useful part is the
+ * bytes and what happened at the end, which a percentage alone cannot say. */
+function spokenValue(transfer: Transfer, done: number, live: number): string {
+  const sending = transfer.direction === "send";
+  if (transfer.state === "running") {
+    const speed = live > 0 ? `, ${rate(live)}` : "";
+    return `${done} percent, ${bytes(transfer.sent)} of ${bytes(
+      transfer.total,
+    )}${speed}`;
+  }
+  switch (transfer.state) {
+    case "done":
+      return `${sending ? "Sent" : "Saved"}, ${bytes(
+        transfer.sent,
+      )} of ${bytes(transfer.total)}`;
+    case "partial":
+      return `${sending ? "Sent" : "Saved"} ${transfer.filesDone} of ${
+        transfer.files
+      }, ${transfer.files - transfer.filesDone} refused`;
+    case "refused":
+      return `Nothing ${sending ? "sent" : "saved"}`;
+    case "cancelled":
+      return `Cancelled at ${done} percent, ${bytes(transfer.sent)} moved`;
+    default:
+      return `Failed at ${done} percent`;
+  }
 }
 
 /** What the transfer is doing, in the words the person would use.

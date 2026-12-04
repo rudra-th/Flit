@@ -78,6 +78,39 @@ instead of a sheet. What to check once, on Windows:
   own name. Stop makes the address stop answering, and a share left alone
   closes itself after ten minutes and takes the panel with it.
 
+## The transfer
+
+The transfer is the part a person watches, so it gets its own cases. The
+desktop demo modes (`?demo=lanes`, `?demo=offer`, `?demo=share`) drive the same
+reducer as a real transfer, so every phase can be reviewed without a peer; the
+phone needs a real sender for the same walk.
+
+| # | Case | Expected |
+|---|------|----------|
+| 1 | A 4 GB single file | "Preparing" with its size, never 0% "Sending" while it hashes |
+| 2 | The receiver accepts | The sender moves Waiting → Sending, and both bars move at once |
+| 3 | The receiver declines | The sender says it was declined; the lane does not freeze at 0% |
+| 4 | Cancel at 50% | Cancelled at the bytes reached, the tray comes back, nothing says Sent |
+| 5 | A batch with one refused item | "Partly sent", with the refused item still named |
+| 6 | The sender disappears mid-stream | After 45 s the lane says the peer stopped and offers Retry; Retry resumes from the receiver's offsets and the final hash matches |
+| 7 | The transfer finishes | The stage stays until Done; Done clears the stage and that arrival's lane |
+| 8 | Reduced motion | The fill and head do not animate; the numbers still update |
+| 9 | A screen reader | The lane's bar reports a percentage and a byte sentence; the stage announces quarters and the end, not every tick |
+| 10 | 200% zoom | No lane is clipped, and Done stays reachable |
+| 11 | The done colour | The green fill and the "Sent"/"Saved" line are legible on both the paper and ink grounds |
+
+Cases 1–6 are covered by the loopback tests in
+`crates/flit-core/tests/engine.rs` and `crates/flit-client/tests/stall.rs`, and
+by the desktop demo states; case 7 is the demo's done state. Case 8 is the
+global reduced-motion rule and case 10 is the stage's single column, but both
+still want a look at 200% zoom. Cases 9 and 11 need NVDA on the desktop and
+TalkBack on a phone — that is the remaining audit, not a claim.
+
+The phone's share target was checked from the system sheet on a real device
+(a Gallery photo) and on an emulator (a file from `ClipData`, `EXTRA_TEXT`,
+`SEND_MULTIPLE`, and the same file shared twice). Each landed in the tray as a
+staged item, with no device chosen and Send disabled.
+
 ## The update path
 
 The desktop can replace itself, and the parts of that are worth checking by hand

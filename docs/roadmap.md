@@ -16,9 +16,10 @@ opened the app still sees a question, answers it, and gets the file.
 
 ## Decided
 
-**Folder sending is v1.1.** A folder needs its own manifest shape, path rules
-and a design pass; the sheet cannot say "3 items" for a tree of ninety files.
-v1 sends what it can explain in one line.
+**Folder sending is v1.** A folder keeps its own name and its subdirectories at
+the receiver, and travels as one manifest with one progress lane and one cancel.
+The question names the tree instead of counting ninety files one by one, and
+each file is still hashed and verified before it gets its real name.
 
 **"Stay discoverable" means while the app is open.** No foreground service, no
 persistent notification, no promise the battery has to keep. The receiver lives
@@ -74,6 +75,20 @@ the phone were receiving from a screen, which is the opposite direction.
    phone opens the release page instead of installing anything. What this does
    not do is make the Windows installer Authenticode-signed, which is still the
    one thing standing between a first install and a warning screen.
+7. **The transfer, from first byte to saved file.** `v0.3.0` makes the transfer
+   itself the thing on screen. The send bar becomes the lane and the receive
+   question becomes the arrival, so choosing, watching and finishing are one
+   surface rather than three. The engine names its phase — preparing, waiting,
+   sending, finishing — because hashing a large file and waiting for a person
+   both look like zero bytes a second. The receiver reports progress too, so
+   both screens move at once. A finished transfer stays until Done; a batch that
+   lost an item says "Partly sent", never "Sent". A send that stops moving for
+   45 seconds says so and offers Retry, which resumes from the bytes the
+   receiver already holds.
+8. **Sharing from another app.** Android's share sheet lists Flit. A photo from
+   Gallery, several files from Files, or a line of text from a browser lands in
+   the tray as a staged item, deduplicated, with the device list ready. Nothing
+   is sent until the person chooses a device and presses Send.
 
 ## Not planned
 
