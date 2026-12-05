@@ -13,10 +13,12 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -26,15 +28,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -334,11 +339,22 @@ fun HomeScreen(
 
             SnackbarHost(
                 hostState = snacks,
-                modifier = Modifier.padding(horizontal = 12.dp),
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = FlitInsets.BarClearance),
             )
-
-            BottomBar(active = active, onSelect = { tab = it.name })
         }
+
+        // The bar floats over the field, and the lists scroll underneath it.
+        BottomBar(
+            active = active,
+            onSelect = { tab = it.name },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 20.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 12.dp),
+        )
 
         if (renaming) {
             RenameDialog(
@@ -907,7 +923,12 @@ private fun SendTab(
 ) {
     val lanes = state.transfers.filterNot { it.id == state.accepted?.id }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            // The dock, and everything above it, stay clear of the floating bar.
+            .padding(bottom = FlitInsets.BarClearance),
+    ) {
         LazyColumn(
             modifier = Modifier.weight(1f),
             state = listState,
@@ -2338,54 +2359,74 @@ private fun openReleases(context: android.content.Context, onSay: (String) -> Un
 // ------------------------------------------------------------- bottom bar --
 
 @Composable
-private fun BottomBar(active: FlitTab, onSelect: (FlitTab) -> Unit) {
+private fun BottomBar(
+    active: FlitTab,
+    onSelect: (FlitTab) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val colors = FlitPalette.colors
-    val line = MaterialTheme.colorScheme.outline
+    val accent = MaterialTheme.colorScheme.primary
+    val view = LocalView.current
 
-    Column(modifier = Modifier.navigationBarsPadding()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(line),
-        )
-        Row(modifier = Modifier.height(68.dp)) {
-            FlitTab.entries.forEach { item ->
-                val selected = item == active
-                val tint by animateColorAsState(
-                    targetValue = if (selected) {
-                        MaterialTheme.colorScheme.onBackground
-                    } else {
-                        colors.ink3
-                    },
-                    animationSpec = tween(160),
-                    label = "tab-${item.name}",
-                )
+    GlassSurface(
+        modifier = modifier.height(64.dp),
+        thickness = GlassThickness.Chrome,
+        shape = CircleShape,
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(6.dp)) {
+            val itemWidth = maxWidth / 2
+            val pillX by animateDpAsState(
+                targetValue = if (active == FlitTab.Send) 0.dp else itemWidth,
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 550f),
+                label = "tab-pill",
+            )
 
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxSize()
-                        // Two tabs, one selected: without the selected state
-                        // TalkBack cannot say which tab is the current one.
-                        .selectable(
-                            selected = selected,
-                            role = Role.Tab,
-                            onClick = { onSelect(item) },
-                        ),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    when (item) {
-                        FlitTab.Send -> SendGlyph(tint = tint)
-                        FlitTab.Received -> RadarGlyph(tint = tint)
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = item.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tint,
+            Box(
+                modifier = Modifier
+                    .offset(x = pillX)
+                    .width(itemWidth)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.10f)),
+            )
+
+            Row(modifier = Modifier.fillMaxSize()) {
+                FlitTab.entries.forEach { item ->
+                    val selected = item == active
+                    val tint by animateColorAsState(
+                        targetValue = if (selected) accent else colors.ink3,
+                        animationSpec = tween(160),
+                        label = "tab-${item.name}",
                     )
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            // Two tabs, one selected: without the selected state
+                            // TalkBack cannot say which tab is the current one.
+                            .pressSelect(
+                                selected = selected,
+                                role = Role.Tab,
+                                onClick = {
+                                    FlitHaptics.tick(view)
+                                    onSelect(item)
+                                },
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        when (item) {
+                            FlitTab.Send -> SendGlyph(tint = tint)
+                            FlitTab.Received -> RadarGlyph(tint = tint)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = item.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tint,
+                        )
+                    }
                 }
             }
         }
