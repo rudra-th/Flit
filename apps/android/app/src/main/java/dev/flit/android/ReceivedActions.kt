@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
+import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
 import dev.flit.android.ffi.ReceivedFile
@@ -147,10 +148,15 @@ internal class DestinationWriter(
 
                 val source = resolveReceived(app, file.name)
                 if (!source.isFile) continue
-                val label = if (tree != null) {
-                    copyToTree(file, source, dirs)
-                } else {
-                    copyToPublic(file, source)
+                val label = when {
+                    tree != null -> copyToTree(file, source, dirs)
+                    // RELATIVE_PATH, IS_PENDING and the Downloads collection
+                    // all arrived in API 29. The early return above already
+                    // keeps older phones out of here; stating it again is what
+                    // makes the requirement visible to a reader and to lint.
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
+                        copyToPublic(file, source)
+                    else -> null
                 }
                 if (label == null) {
                     // The sentence has to name the folder that refused, which
@@ -251,6 +257,7 @@ internal class DestinationWriter(
     }
 
     /** The public store, in the collection this file's type belongs to. */
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun copyToPublic(file: ReceivedFile, source: File): String? = runCatching {
         val mime = mimeFor(file.name)
         val collection = when {

@@ -104,7 +104,13 @@ Cases 1–6 are covered by the loopback tests in
 by the desktop demo states; case 7 is the demo's done state. Case 8 is the
 global reduced-motion rule and case 10 is the stage's single column, but both
 still want a look at 200% zoom. Cases 9 and 11 need NVDA on the desktop and
-TalkBack on a phone — that is the remaining audit, not a claim.
+TalkBack on a phone — that is the remaining audit, not a claim. The Android
+controls now expose the state that audit will read: a device row is a checkbox
+that reports whether it is selected, the bottom bar is a pair of tabs that
+report which one is current, the auto-accept and always-accept settings are the
+names of their switch and checkbox instead of unlabelled boxes beside a
+sentence, and an icon-only button carries the name of the action it performs.
+Those are code changes; they are not a substitute for hearing the result.
 
 The phone's share target was checked from the system sheet on a real device
 (a Gallery photo) and on an emulator (a file from `ClipData`, `EXTRA_TEXT`,

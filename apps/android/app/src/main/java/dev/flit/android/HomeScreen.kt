@@ -37,6 +37,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.progressSemantics
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -76,6 +78,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
@@ -470,6 +475,9 @@ private fun Monogram(name: String, size: Int = 36) {
     Box(
         modifier = Modifier
             .size(size.dp)
+            // The initials are a picture of the name always spelled out beside
+            // them, so reading "SP" first is noise.
+            .clearAndSetSemantics { }
             .background(FlitPalette.colors.raised, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
@@ -492,10 +500,22 @@ private fun IconTap(
     Box(
         modifier = Modifier
             .size(48.dp)
-            .clickable(enabled = enabled, onClickLabel = label, onClick = onClick),
+            .clickable(
+                enabled = enabled,
+                onClickLabel = label,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            // `onClickLabel` names the action, not the button. An icon with no
+            // text would otherwise be announced as an unnamed button.
+            .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        content()
+        // A glyph has nothing to say; the spinner inside the refresh button
+        // would otherwise be a second node with a progress state of its own.
+        Box(modifier = Modifier.clearAndSetSemantics { }) {
+            content()
+        }
     }
 }
 
@@ -709,6 +729,8 @@ private fun Avatar(alias: String?) {
     Box(
         modifier = Modifier
             .size(96.dp)
+            // The name is the next line down; the circle is its picture.
+            .clearAndSetSemantics { }
             .background(ink, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
@@ -922,12 +944,12 @@ private fun PeerRow(peer: PeerInfo, selected: Boolean, onToggle: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = 4.dp)
-            .clickable(
-                onClickLabel = if (selected) {
-                    "Remove ${peer.alias}"
-                } else {
-                    "Choose ${peer.alias}"
-                },
+            // The row is a checkbox, so TalkBack must hear which state it is
+            // in; a click alone says "double tap" without saying what a tap
+            // did.
+            .selectable(
+                selected = selected,
+                role = Role.Checkbox,
                 onClick = onToggle,
             ),
         color = band,
@@ -1919,6 +1941,14 @@ private fun SettingsSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    // The label is in the column; the row is the switch, so a
+                    // tap anywhere on the sentence flips it and TalkBack reads
+                    // the sentence as the switch's name.
+                    .toggleable(
+                        value = state.autoAccept,
+                        role = Role.Switch,
+                        onValueChange = onSetAutoAccept,
+                    )
                     .padding(end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1937,7 +1967,8 @@ private fun SettingsSheet(
                 }
                 Switch(
                     checked = state.autoAccept,
-                    onCheckedChange = onSetAutoAccept,
+                    onCheckedChange = null,
+                    modifier = Modifier.clearAndSetSemantics { },
                 )
             }
         }
@@ -2056,7 +2087,12 @@ private fun DesignOption(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = enabled, onClick = onClick)
+            .selectable(
+                selected = selected,
+                enabled = enabled,
+                role = Role.RadioButton,
+                onClick = onClick,
+            )
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -2064,6 +2100,9 @@ private fun DesignOption(
             selected = selected,
             onClick = null,
             enabled = enabled,
+            // The row above is the control; a second, inert radio node would
+            // only be another stop on the way through.
+            modifier = Modifier.clearAndSetSemantics { },
         )
         Spacer(Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -2133,8 +2172,11 @@ private fun BottomBar(active: FlitTab, onSelect: (FlitTab) -> Unit) {
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxSize()
-                        .clickable(
-                            onClickLabel = item.label,
+                        // Two tabs, one selected: without the selected state
+                        // TalkBack cannot say which tab is the current one.
+                        .selectable(
+                            selected = selected,
+                            role = Role.Tab,
                             onClick = { onSelect(item) },
                         ),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -2619,13 +2661,21 @@ private fun OfferSheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { remember = !remember }
+                                // The checkbox and its sentence are one control;
+                                // two nodes would make TalkBack read an unnamed
+                                // box and then the words it belongs to.
+                                .toggleable(
+                                    value = remember,
+                                    role = Role.Checkbox,
+                                    onValueChange = { remember = it },
+                                )
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Checkbox(
                                 checked = remember,
-                                onCheckedChange = { remember = it },
+                                onCheckedChange = null,
+                                modifier = Modifier.clearAndSetSemantics { },
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(

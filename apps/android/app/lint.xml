@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!--
+      The uniffi-generated bindings pick java.lang.ref.Cleaner when it exists
+      and fall back to JNA's cleaner otherwise. The check is a Class.forName
+      done at runtime, which lint cannot follow, so it reads the three calls as
+      unguarded API 33 usage. The file is regenerated from the Rust library in
+      CI, so an annotation added here would not survive; ignoring this one
+      generated file keeps NewApi on for every hand-written source file.
+    -->
+    <issue id="NewApi">
+        <ignore path="src/main/java/dev/flit/android/ffi/flit_mobile.kt" />
+    </issue>
+</lint>
