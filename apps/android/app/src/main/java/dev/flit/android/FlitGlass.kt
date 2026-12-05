@@ -142,6 +142,8 @@ fun FrostField(modifier: Modifier = Modifier) {
 /**
  * One sheet of the material. The shadow is drawn before the clip so a rounded
  * panel keeps it; drawing the clip first is what makes Compose shadows vanish.
+ * A tint is drawn between the fill and the edge, so a selection wash is a
+ * property of the glass rather than paint over it.
  */
 @Composable
 fun GlassSurface(

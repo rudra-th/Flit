@@ -306,6 +306,85 @@ file landed as `proof-2mb (14).bin`, 2,097,152 bytes, SHA-256
 `DAC7494485CF5BCE3989B90F0135D5CC2F68AE532A3E9B7FAD4B9CE2F4DBA88C`, identical
 to the source. The ten seconds are in neither number.
 
+## The phone's frosted glass
+
+The phone is being repainted, not rerouted: the same screens, flows, protocol and
+words, in a new material. The desktop is untouched, and no release carries this
+yet.
+
+The palette is data. `FlitValues.kt` holds both palettes as plain ARGB integers
+and their alphas, and `GlassMathTest.kt` reads the shipped values rather than a
+copy: seven JVM tests pin the contrast of ink, secondary and tertiary text
+against the ground and against a blend of each of the three colour blooms at its
+own alpha, in light and at night. The weakest pair is above 4.5:1 in every
+combination, so a filename over the green bloom reads like a filename on plain
+ground. Two more tests pin the header's scroll arithmetic — zero to one across
+the threshold, complete once the first row is past — and one pins the entrance
+stagger at 40 ms per row, capped after six.
+
+The material is honest glass, not a blur. There is no backdrop blur and no layer
+capture, because neither is cheap on this platform and a captured layer goes
+stale the moment the wallpaper changes. `FrostField` draws one ground and three
+large radial blooms behind everything, once per size; `GlassSurface` draws a
+translucent white fill in one of three thicknesses, a bright top edge against a
+darker bottom edge, and a soft shadow, in that order, so the shadow survives the
+rounded clip. High contrast replaces the fill with the near-opaque one and
+thickens the edge from 0.8 dp to 1 dp. Material You still changes the colours,
+but it now retints the glass instead of replacing it: the wallpaper's primary
+becomes the accent and its containers become the blooms.
+
+Nothing large inverts any more. The selected device, the send tray, the transfer
+card, the browser share panel and the settings sheet were all near-black slabs
+with white text in light mode; they are glass now, and emphasis is an accent
+wash or one elevation step rather than a value flip.
+
+Motion is spring-first, because a spring can be caught mid-flight and a duration
+cannot. Press feedback is a 0.975 scale that starts on pointer-down, selection is
+a ring that fills into an accent circle whose tick draws itself, the tab pill
+slides between its two halves on a spring, the transfer's completion is one check
+drawn along its path with a single halo, and entrances are staggered by index.
+Nothing loops except two things with a reason: the radar breathes at 0.4 Hz while
+the phone is actually discovering, and the consent sheet's two-dp accent line
+shrinks over the sixty seconds the receiver waits. They part company when the
+system asks for reduced motion — the radar stops, because it is atmosphere, and
+the countdown keeps moving, because it is information. Every other spring, tween,
+stagger and sheet entrance reads `rememberReduceMotion()`; with animator duration
+scale at zero the app changes state in one frame.
+
+The tab bar floats. It is a 64 dp glass capsule inset 20 dp from the sides and 12
+dp above the navigation inset, with the content scrolling underneath it. Both
+lists carry the bar's clearance in their bottom padding and the send dock sits
+above it, so the last ledger row, the last payload row and the send button are
+always reachable; that clearance is one named constant in the screen, so the
+places that need it cannot drift apart.
+
+### What the machine proved, and what is still a look
+
+Proven by machine: the contrast and collapse arithmetic in seven JVM tests, a
+clean Kotlin compile and lint run after every task of the redesign, and a clean
+debug assembly with the unit tests passing on the final tree. The
+reduced-motion, high-contrast and role branches are present and compile.
+
+Not proven, and not claimed here:
+
+- The look of it on a real phone. No device was attached during this pass, so
+  nothing was installed and no screenshot exists.
+- TalkBack reading the redesigned screens: the two design tiles as radio
+  buttons, the auto-accept row as a switch, the device cards as checkboxes, the
+  tabs reporting which one is current, and the consent sheet, which now refuses
+  back and outside taps and can only be left by Accept or Decline.
+- 200% zoom on the send dock, the settings sheet, the consent sheet and the
+  transfer card.
+- High contrast text, with the near-opaque panels and their 1 dp edge.
+- Animator duration scale at zero, watching that nothing moves, nothing
+  disappears and the radar holds still.
+- A real arrival driving the consent sheet from question to arrival in one
+  frame, and a real transfer ending in the completion check and its single
+  haptic.
+
+Those belong to the user's test session; they are not something the builder can
+declare.
+
 ## When the signing key changes
 
 `scripts/verify-update-signature.mjs` is the gate for the one mistake that is
