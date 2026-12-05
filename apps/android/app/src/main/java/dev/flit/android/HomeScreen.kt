@@ -82,7 +82,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -1128,12 +1131,9 @@ private fun TransferPanel(
     val colors = FlitPalette.colors
     val context = LocalContext.current
     val size = { bytes: Long -> Formatter.formatShortFileSize(context, bytes) }
-    val slab = MaterialTheme.colorScheme.onBackground
-    val paperText = colors.paper
-    // On the ink slab the theme's light-mode error is too dark to read, so the
-    // danger colour the dark theme uses — light enough for ink — is the one
-    // the slab borrows.
-    val slabDanger = Color(0xFFFF8A80)
+    val onGlass = MaterialTheme.colorScheme.onBackground
+    val danger = MaterialTheme.colorScheme.error
+    val accent = MaterialTheme.colorScheme.primary
 
     val receiving = transfer.direction == "receive"
     val headline = when {
@@ -1174,27 +1174,33 @@ private fun TransferPanel(
         else -> "Getting ready\u2026"
     }
 
-    Surface(
+    GlassSurface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 18.dp, bottom = 4.dp),
-        color = slab,
-        shape = RoundedCornerShape(24.dp),
+        thickness = GlassThickness.Panel,
+        shape = RoundedCornerShape(28.dp),
     ) {
-        Column(modifier = Modifier.padding(start = 22.dp, end = 10.dp, top = 18.dp, bottom = 12.dp)) {
-            Text(
-                text = headline,
-                style = MaterialTheme.typography.headlineSmall,
-                color = paperText,
-            )
+        Column(modifier = Modifier.padding(start = 20.dp, end = 12.dp, top = 18.dp, bottom = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = headline,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = if (transfer.problem != null) danger else onGlass,
+                    modifier = Modifier.weight(1f),
+                )
+                if (transfer.finished && transfer.problem == null) {
+                    CompletionMark(id = transfer.id)
+                }
+            }
             Spacer(Modifier.height(4.dp))
             Text(
                 text = detail,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                 color = if (transfer.problem != null && !transfer.finished) {
-                    slabDanger
+                    danger
                 } else {
-                    paperText.copy(alpha = 0.66f)
+                    colors.ink2
                 },
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -1202,12 +1208,13 @@ private fun TransferPanel(
 
             if (!transfer.done) {
                 Spacer(Modifier.height(16.dp))
-                ProgressTrack(
+                SheenBar(
                     fraction = transfer.fraction,
+                    active = transfer.phase == "streaming",
                     label = detail,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(end = 12.dp),
+                        .padding(end = 8.dp),
                 )
             }
 
@@ -1223,13 +1230,13 @@ private fun TransferPanel(
                     // save is not offered: retrying would copy what landed.
                     if (!receiving && transfer.problem != null && !transfer.finished) {
                         TextButton(onClick = onRetry) {
-                            Text(text = "Retry", color = paperText)
+                            Text(text = "Retry", color = danger)
                         }
                     }
                     TextButton(onClick = if (transfer.done) onDismiss else onCancel) {
                         Text(
                             text = if (transfer.done) "Done" else "Cancel",
-                            color = paperText,
+                            color = if (transfer.done) accent else colors.ink2,
                         )
                     }
                 }
@@ -1238,40 +1245,54 @@ private fun TransferPanel(
     }
 }
 
-/** A 6 dp track whose fill eases toward the last reported fraction.
- *
- * The track carries the progress semantics itself, so TalkBack reads the
- * percentage on the thing that actually moves. The row's detail is the state
- * description: a number without "55 MB of 186 MB" is not the whole story. */
+/**
+ * The completion moment: one check drawn along its path after a short beat, and
+ * a single soft halo that fades once. It speaks to the hand as well as the eye,
+ * and it never loops.
+ */
 @Composable
-private fun ProgressTrack(
-    fraction: Float,
-    label: String,
-    modifier: Modifier = Modifier,
-) {
-    val colors = FlitPalette.colors
-    val shown by animateFloatAsState(
-        targetValue = fraction.coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 400, easing = LinearEasing),
-        label = "send-progress",
-    )
-    val fill = colors.paper
+private fun CompletionMark(id: ULong) {
+    val accent = MaterialTheme.colorScheme.primary
+    val reduceMotion = rememberReduceMotion()
+    val view = LocalView.current
+    var landed by remember(id) { mutableStateOf(false) }
 
-    Box(
-        modifier = modifier
-            .height(6.dp)
-            .progressSemantics(shown)
-            .semantics { stateDescription = label }
-            .background(fill.copy(alpha = 0.16f), CircleShape),
-    ) {
-        if (shown > 0f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(shown)
-                    .height(6.dp)
-                    .background(fill, CircleShape),
-            )
+    LaunchedEffect(id) {
+        if (!reduceMotion) delay(120)
+        landed = true
+        FlitHaptics.confirm(view)
+    }
+
+    val draw by animateFloatAsState(
+        targetValue = if (landed) 1f else 0f,
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 260),
+        label = "check-draw",
+    )
+    val halo by animateFloatAsState(
+        targetValue = if (landed) 0f else 0.18f,
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 320),
+        label = "check-halo",
+    )
+
+    Canvas(modifier = Modifier.size(26.dp)) {
+        drawCircle(color = accent.copy(alpha = halo), radius = size.minDimension / 2f)
+        val path = Path().apply {
+            moveTo(size.width * 0.20f, size.height * 0.54f)
+            lineTo(size.width * 0.43f, size.height * 0.74f)
+            lineTo(size.width * 0.82f, size.height * 0.29f)
         }
+        val measure = PathMeasure().apply { setPath(path, false) }
+        val drawn = Path()
+        measure.getSegment(0f, measure.length * draw, drawn, true)
+        drawPath(
+            path = drawn,
+            color = accent,
+            style = Stroke(
+                width = 2.4.dp.toPx(),
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+            ),
+        )
     }
 }
 
@@ -1378,10 +1399,11 @@ private fun QuietAction(label: String, onClick: () -> Unit, enabled: Boolean = t
 @Composable
 private fun SharePanel(share: ShareInfo, onStop: () -> Unit) {
     val colors = FlitPalette.colors
-    val slab = MaterialTheme.colorScheme.onBackground
-    val paper = colors.paper
+    val accent = MaterialTheme.colorScheme.primary
+    val onGlass = MaterialTheme.colorScheme.onBackground
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    val view = LocalView.current
 
     val files = if (share.files == 1u) "1 file" else "${share.files} files"
     val left = if (share.minutes <= 1u) {
@@ -1390,39 +1412,46 @@ private fun SharePanel(share: ShareInfo, onStop: () -> Unit) {
         "about ${share.minutes} minutes left"
     }
 
-    Surface(
+    GlassSurface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 12.dp),
-        color = slab,
-        shape = RoundedCornerShape(24.dp),
+        thickness = GlassThickness.Panel,
+        shape = RoundedCornerShape(28.dp),
     ) {
         Column(
-            modifier = Modifier.padding(start = 22.dp, end = 14.dp, top = 18.dp, bottom = 8.dp),
+            modifier = Modifier.padding(start = 20.dp, end = 16.dp, top = 18.dp, bottom = 14.dp),
         ) {
             Text(
                 text = "Read this on the other computer",
                 style = MaterialTheme.typography.headlineSmall,
-                color = paper,
             )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = share.url,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
-                color = paper,
-            )
+            Spacer(Modifier.height(10.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(accent.copy(alpha = 0.08f))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            ) {
+                Text(
+                    text = share.url,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    color = onGlass,
+                )
+            }
             Spacer(Modifier.height(10.dp))
             Text(
                 text = "$files \u00b7 $left",
-                style = MaterialTheme.typography.bodySmall,
-                color = paper.copy(alpha = 0.66f),
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                color = colors.ink2,
             )
             Text(
                 text = "Any browser on this Wi\u2011Fi. Nothing to install.",
                 style = MaterialTheme.typography.bodySmall,
-                color = paper.copy(alpha = 0.66f),
+                color = colors.ink3,
             )
 
             Row(
@@ -1433,22 +1462,31 @@ private fun SharePanel(share: ShareInfo, onStop: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(onClick = onStop) {
-                    Text(text = "Stop", color = paper)
+                    Text(text = "Stop", color = colors.ink2)
                 }
                 Spacer(Modifier.width(4.dp))
-                Button(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(share.url))
-                        Toast.makeText(context, "Address copied", Toast.LENGTH_SHORT).show()
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                Box(
+                    modifier = Modifier
+                        .height(44.dp)
+                        .clip(CircleShape)
+                        .background(accent)
+                        .pressClick(
+                            onClickLabel = "Copy address",
+                            role = Role.Button,
+                            onClick = {
+                                clipboard.setText(AnnotatedString(share.url))
+                                FlitHaptics.confirm(view)
+                                Toast.makeText(context, "Address copied", Toast.LENGTH_SHORT).show()
+                            },
+                        )
+                        .padding(horizontal = 20.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text("Copy address", style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        text = "Copy address",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
                 }
             }
         }
@@ -2974,19 +3012,21 @@ private fun OfferSheet(
 @Composable
 private fun ErrorPanel(message: String, onRetry: () -> Unit) {
     val colors = FlitPalette.colors
+    val danger = MaterialTheme.colorScheme.error
+    val accent = MaterialTheme.colorScheme.primary
 
-    Surface(
+    GlassSurface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 18.dp),
-        color = colors.dangerSoft,
-        shape = RoundedCornerShape(18.dp),
+        thickness = GlassThickness.Panel,
+        shape = RoundedCornerShape(28.dp),
     ) {
-        Column(modifier = Modifier.padding(start = 20.dp, end = 8.dp, top = 14.dp, bottom = 8.dp)) {
+        Column(modifier = Modifier.padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 10.dp)) {
             Text(
                 text = "The receiver did not start",
                 style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.error,
+                color = danger,
             )
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2996,7 +3036,7 @@ private fun ErrorPanel(message: String, onRetry: () -> Unit) {
                     color = colors.ink2,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onRetry) { Text("Retry") }
+                TextButton(onClick = onRetry) { Text("Retry", color = accent) }
             }
         }
     }
@@ -3006,23 +3046,29 @@ private fun ErrorPanel(message: String, onRetry: () -> Unit) {
 private fun StartingRow() {
     val colors = FlitPalette.colors
 
-    Row(
+    GlassSurface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 24.dp, start = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(top = 24.dp),
+        thickness = GlassThickness.Chrome,
+        shape = RoundedCornerShape(22.dp),
     ) {
-        CircularProgressIndicator(
-            modifier = Modifier.size(16.dp),
-            strokeWidth = 1.8.dp,
-            color = MaterialTheme.colorScheme.primary,
-        )
-        Spacer(Modifier.width(12.dp))
-        Text(
-            text = "Opening the receiver\u2026",
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.ink2,
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 1.8.dp,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = "Opening the receiver\u2026",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.ink2,
+            )
+        }
     }
 }
 

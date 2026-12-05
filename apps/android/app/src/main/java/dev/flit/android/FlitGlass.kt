@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,6 +58,8 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -291,6 +294,7 @@ fun SheenBar(
     active: Boolean,
     modifier: Modifier = Modifier,
     height: Dp = 8.dp,
+    label: String? = null,
 ) {
     val reduceMotion = rememberReduceMotion()
     val shown by animateFloatAsState(
@@ -306,8 +310,21 @@ fun SheenBar(
         label = "sheen-x",
     )
     val accent = MaterialTheme.colorScheme.primary
+    val described = label
 
-    Canvas(modifier.fillMaxWidth().height(height)) {
+    Canvas(
+        modifier
+            .fillMaxWidth()
+            .height(height)
+            .progressSemantics(fraction.coerceIn(0f, 1f))
+            .then(
+                if (described == null) {
+                    Modifier
+                } else {
+                    Modifier.semantics { stateDescription = described }
+                },
+            ),
+    ) {
         val radius = CornerRadius(size.height / 2f)
         drawRoundRect(color = accent.copy(alpha = 0.14f), cornerRadius = radius)
         val filled = size.width * shown
