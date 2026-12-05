@@ -1,0 +1,87 @@
+package dev.flit.android
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Legibility on glass is not a matter of taste when it can be measured. These
+ * pin the two things that can silently break it: text over a bloom, and a
+ * header that collapses from a list which cannot scroll.
+ */
+class GlassMathTest {
+    private val white = 0xFFFFFFFF.toInt()
+
+    @Test
+    fun half_white_over_black_lands_mid_grey() {
+        val mid = GlassMath.blend(white, 0xFF000000.toInt(), 0.5f)
+        val red = (mid ushr 16) and 0xFF
+        assertTrue("red channel was $red", red in 0x7F..0x81)
+        assertEquals(0xFF, (mid ushr 24) and 0xFF)
+    }
+
+    @Test
+    fun black_on_white_is_twenty_one_to_one() {
+        assertEquals(21.0, GlassMath.contrastRatio(0xFF000000.toInt(), white), 0.05)
+    }
+
+    @Test
+    fun every_light_text_tone_clears_four_and_a_half_on_every_bloom() {
+        val blooms = listOf(
+            FlitValues.BloomAccent to FlitValues.BloomAccentAlpha,
+            FlitValues.BloomCool to FlitValues.BloomCoolAlpha,
+            FlitValues.BloomWarm to FlitValues.BloomWarmAlpha,
+        )
+        for ((bloom, alpha) in blooms) {
+            val glass = GlassMath.blend(
+                white,
+                GlassMath.blend(bloom, FlitValues.Ground, alpha),
+                FlitValues.PanelFillAlpha,
+            )
+            assertTrue("ink over $bloom", GlassMath.contrastRatio(FlitValues.Ink, glass) >= 4.5)
+            assertTrue("ink2 over $bloom", GlassMath.contrastRatio(FlitValues.Ink2, glass) >= 4.5)
+            assertTrue("ink3 over $bloom", GlassMath.contrastRatio(FlitValues.Ink3, glass) >= 4.5)
+        }
+    }
+
+    @Test
+    fun every_dark_text_tone_clears_four_and_a_half_on_every_bloom() {
+        val blooms = listOf(
+            FlitValues.NightBloomAccent to FlitValues.NightBloomAccentAlpha,
+            FlitValues.NightBloomCool to FlitValues.NightBloomCoolAlpha,
+            FlitValues.NightBloomWarm to FlitValues.NightBloomWarmAlpha,
+        )
+        for ((bloom, alpha) in blooms) {
+            val glass = GlassMath.blend(
+                white,
+                GlassMath.blend(bloom, FlitValues.NightGround, alpha),
+                FlitValues.NightPanelFillAlpha,
+            )
+            assertTrue("night ink", GlassMath.contrastRatio(FlitValues.NightInk, glass) >= 4.5)
+            assertTrue("night ink2", GlassMath.contrastRatio(FlitValues.NightInk2, glass) >= 4.5)
+            assertTrue("night ink3", GlassMath.contrastRatio(FlitValues.NightInk3, glass) >= 4.5)
+        }
+    }
+
+    @Test
+    fun collapse_runs_from_zero_to_one_over_the_range() {
+        assertEquals(0f, GlassMath.collapseProgress(0, 0, 48), 0.001f)
+        assertEquals(0.5f, GlassMath.collapseProgress(0, 24, 48), 0.001f)
+        assertEquals(1f, GlassMath.collapseProgress(0, 48, 48), 0.001f)
+        assertEquals(1f, GlassMath.collapseProgress(0, 96, 48), 0.001f)
+    }
+
+    @Test
+    fun collapse_is_complete_once_the_list_has_scrolled_past_the_first_row() {
+        assertEquals(1f, GlassMath.collapseProgress(1, 0, 48), 0.001f)
+        assertEquals(0f, GlassMath.collapseProgress(0, 30, 0), 0.001f)
+    }
+
+    @Test
+    fun stagger_stops_growing_after_six_items() {
+        assertEquals(0L, GlassMath.staggerDelay(0))
+        assertEquals(120L, GlassMath.staggerDelay(3))
+        assertEquals(240L, GlassMath.staggerDelay(6))
+        assertEquals(240L, GlassMath.staggerDelay(40))
+    }
+}
