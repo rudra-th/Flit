@@ -10,8 +10,13 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -83,6 +88,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -300,6 +306,7 @@ fun HomeScreen(
                     )
                     FlitTab.Send -> SendTab(
                         state = state,
+                        listState = sendList,
                         onToggle = onToggle,
                         onPick = { picker.launch(arrayOf("*/*")) },
                         onFolder = { folderPicker.launch(null) },
@@ -878,6 +885,7 @@ private fun Avatar(alias: String?) {
 @Composable
 private fun SendTab(
     state: HomeState,
+    listState: LazyListState,
     onToggle: (String) -> Unit,
     onPick: () -> Unit,
     onFolder: () -> Unit,
@@ -899,6 +907,7 @@ private fun SendTab(
     Column(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.weight(1f),
+            state = listState,
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp),
         ) {
             // One send is one session per device, so several lanes can run at
@@ -1027,13 +1036,13 @@ private fun SectionHeading(title: String, trailing: String?) {
         Text(
             text = title,
             style = MaterialTheme.typography.labelMedium,
-            color = colors.ink2,
+            color = colors.ink3,
         )
         Spacer(Modifier.weight(1f))
         if (trailing != null) {
             Text(
                 text = trailing,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 color = colors.ink3,
             )
         }
@@ -1043,120 +1052,60 @@ private fun SectionHeading(title: String, trailing: String?) {
 @Composable
 private fun PeerRow(peer: PeerInfo, selected: Boolean, onToggle: () -> Unit) {
     val colors = FlitPalette.colors
-    val ink = MaterialTheme.colorScheme.onBackground
-    val band by animateColorAsState(
-        targetValue = if (selected) ink else Color.Transparent,
-        animationSpec = tween(180),
-        label = "peer-band",
-    )
-    val titleColor by animateColorAsState(
-        targetValue = if (selected) colors.paper else MaterialTheme.colorScheme.onBackground,
-        animationSpec = tween(180),
-        label = "peer-title",
-    )
-    val metaColor by animateColorAsState(
-        targetValue = if (selected) colors.paper.copy(alpha = 0.62f) else colors.ink3,
-        animationSpec = tween(180),
-        label = "peer-meta",
-    )
+    val view = LocalView.current
+    val accent = MaterialTheme.colorScheme.primary
 
-    Surface(
+    GlassSurface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 4.dp)
+            .padding(bottom = 8.dp)
             // The row is a checkbox, so TalkBack must hear which state it is
             // in; a click alone says "double tap" without saying what a tap
-            // did.
-            .selectable(
+            // did. The press wrapper keeps that role and adds the spring.
+            .pressSelect(
                 selected = selected,
                 role = Role.Checkbox,
-                onClick = onToggle,
+                onClick = {
+                    FlitHaptics.tick(view)
+                    onToggle()
+                },
             ),
-        color = band,
-        shape = RoundedCornerShape(18.dp),
+        thickness = GlassThickness.Panel,
+        shape = RoundedCornerShape(22.dp),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .background(if (selected) accent.copy(alpha = 0.10f) else Color.Transparent)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            DeviceGlyph(
-                kind = peer.deviceType,
-                tint = if (selected) colors.paper else colors.ink2,
-            )
-            Spacer(Modifier.width(16.dp))
+            Monogram(name = peer.alias, size = 40)
+            Spacer(Modifier.width(14.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = peer.alias,
                     style = MaterialTheme.typography.titleLarge,
-                    color = titleColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(3.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = peer.deviceType,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = metaColor,
-                    )
-                    Dot(color = metaColor)
-                    Text(
-                        text = shortFingerprint(peer.fingerprint),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.5.sp,
-                        letterSpacing = 0.3.sp,
-                        color = metaColor,
-                    )
-                }
-            }
-
-            SelectionBadge(selected = selected)
-        }
-    }
-}
-
-/** The checkbox the row is: a tick on the ink band, a ring on paper. */
-@Composable
-private fun SelectionBadge(selected: Boolean) {
-    val colors = FlitPalette.colors
-    val ring by animateColorAsState(
-        targetValue = if (selected) Color.Transparent else colors.ink3.copy(alpha = 0.55f),
-        animationSpec = tween(160),
-        label = "peer-ring",
-    )
-    val fill by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-        animationSpec = tween(160),
-        label = "peer-fill",
-    )
-
-    Box(
-        modifier = Modifier
-            .padding(start = 10.dp)
-            .size(26.dp)
-            .background(fill, CircleShape)
-            .border(1.6.dp, ring, CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (selected) {
-            Canvas(Modifier.size(13.dp)) {
-                val stroke = 1.9.dp.toPx()
-                drawLine(
-                    color = Color.White,
-                    start = Offset(size.width * 0.08f, size.height * 0.55f),
-                    end = Offset(size.width * 0.38f, size.height * 0.84f),
-                    strokeWidth = stroke,
-                    cap = StrokeCap.Round,
-                )
-                drawLine(
-                    color = Color.White,
-                    start = Offset(size.width * 0.38f, size.height * 0.84f),
-                    end = Offset(size.width * 0.94f, size.height * 0.2f),
-                    strokeWidth = stroke,
-                    cap = StrokeCap.Round,
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = if (peer.source == "manual") {
+                        "${peer.deviceType} \u00b7 Added by address"
+                    } else {
+                        "${peer.deviceType} \u00b7 Ready to send"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.ink3,
+                    maxLines = 1,
                 )
             }
+
+            Spacer(Modifier.width(10.dp))
+            SelectionMark(selected = selected)
         }
     }
 }
@@ -1340,10 +1289,7 @@ private fun Empty(discovering: Boolean) {
             .padding(top = 28.dp, bottom = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        EmptyGlyph(
-            near = MaterialTheme.colorScheme.primary,
-            far = colors.ink3,
-        )
+        Radar(discovering = discovering)
         Spacer(Modifier.height(18.dp))
         Text(
             text = "No one here yet",
@@ -1366,6 +1312,41 @@ private fun Empty(discovering: Boolean) {
     }
 }
 
+/**
+ * The empty state's radar. It breathes only while the phone is actually
+ * listening, and it holds still when motion is reduced — the one loop in the
+ * app that is not progress.
+ */
+@Composable
+private fun Radar(discovering: Boolean) {
+    val colors = FlitPalette.colors
+    val reduceMotion = rememberReduceMotion()
+    val near = MaterialTheme.colorScheme.primary
+    val far = colors.ink3
+
+    if (discovering && !reduceMotion) {
+        val breath by rememberInfiniteTransition(label = "radar").animateFloat(
+            initialValue = 0.94f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "radar-breath",
+        )
+        Box(
+            modifier = Modifier.graphicsLayer {
+                scaleX = breath
+                scaleY = breath
+            },
+        ) {
+            EmptyGlyph(near = near, far = far)
+        }
+    } else {
+        EmptyGlyph(near = near, far = far)
+    }
+}
+
 /** A quiet footer action: text, 48 dp tall, no fill, no outline. */
 @Composable
 private fun QuietAction(label: String, onClick: () -> Unit, enabled: Boolean = true) {
@@ -1376,7 +1357,7 @@ private fun QuietAction(label: String, onClick: () -> Unit, enabled: Boolean = t
             .fillMaxWidth()
             .padding(top = 6.dp)
             .heightIn(min = 48.dp)
-            .clickable(enabled = enabled, onClick = onClick),
+            .pressClick(enabled = enabled, role = Role.Button, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -1604,9 +1585,9 @@ private fun SendSlab(
     onCancelFolder: () -> Unit,
 ) {
     val colors = FlitPalette.colors
-    val slab = MaterialTheme.colorScheme.onBackground
-    val paper = colors.paper
-    val muted = paper.copy(alpha = 0.58f)
+    val view = LocalView.current
+    val accent = MaterialTheme.colorScheme.primary
+    val onGlass = MaterialTheme.colorScheme.onBackground
 
     val destination = when {
         typed != null -> "To $typed"
@@ -1632,44 +1613,36 @@ private fun SendSlab(
         "Send"
     }
 
-    Surface(
+    GlassSurface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
-        color = slab,
-        shape = RoundedCornerShape(24.dp),
+        thickness = GlassThickness.Sheet,
+        shape = RoundedCornerShape(28.dp),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 22.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
+                .padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 16.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "To send",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = muted,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = count,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = muted.copy(alpha = 0.75f),
-                        )
-                    }
+                    Text(
+                        text = "To send \u00b7 $count",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.ink3,
+                    )
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         text = destination,
                         style = MaterialTheme.typography.titleLarge,
-                        color = paper,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (typed != null) {
                     IconTap(label = "Clear the address", onClick = onClearTarget) {
-                        CloseGlyph(tint = paper.copy(alpha = 0.6f))
+                        CloseGlyph(tint = colors.ink2)
                     }
                 }
                 if (payload.isNotEmpty()) {
@@ -1677,7 +1650,7 @@ private fun SendSlab(
                         Text(
                             text = "Clear",
                             style = MaterialTheme.typography.labelMedium,
-                            color = paper.copy(alpha = 0.72f),
+                            color = accent,
                         )
                     }
                 }
@@ -1688,19 +1661,21 @@ private fun SendSlab(
                     text = "Nothing chosen yet. Pick files or write a message, then " +
                         "tick a device above.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = muted,
+                    color = colors.ink3,
                     modifier = Modifier.padding(top = 8.dp, end = 8.dp),
                 )
             } else {
-                Spacer(Modifier.height(6.dp))
-                payload.take(PAYLOAD_ROWS).forEach { item ->
-                    PayloadRow(item = item, onRemove = { onRemove(item.id) })
+                Spacer(Modifier.height(8.dp))
+                payload.take(PAYLOAD_ROWS).forEachIndexed { index, item ->
+                    StaggerIn(index = index) {
+                        PayloadRow(item = item, onRemove = { onRemove(item.id) })
+                    }
                 }
                 if (payload.size > PAYLOAD_ROWS) {
                     Text(
                         text = "+ ${payload.size - PAYLOAD_ROWS} more",
                         style = MaterialTheme.typography.bodySmall,
-                        color = muted,
+                        color = colors.ink3,
                         modifier = Modifier.padding(start = 2.dp, top = 2.dp),
                     )
                 }
@@ -1719,47 +1694,63 @@ private fun SendSlab(
                     Text(
                         text = preparing,
                         style = MaterialTheme.typography.bodySmall,
-                        color = muted,
+                        color = colors.ink3,
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(onClick = onCancelFolder) {
                         Text(
                             text = "Cancel",
                             style = MaterialTheme.typography.labelMedium,
-                            color = paper.copy(alpha = 0.72f),
+                            color = colors.ink2,
                         )
                     }
                 }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    SlabAction(label = "Files", onClick = onPick, tint = paper)
-                    SlabAction(label = "Folder", onClick = onFolder, tint = paper)
-                    SlabAction(label = "Message", onClick = onText, tint = paper)
+                    SlabAction(label = "Files", onClick = onPick, tint = accent)
+                    SlabAction(label = "Folder", onClick = onFolder, tint = accent)
+                    SlabAction(label = "Message", onClick = onText, tint = accent)
                     Spacer(Modifier.weight(1f))
                     if (reason != null) {
                         Text(
                             text = reason,
                             style = MaterialTheme.typography.labelSmall,
-                            color = muted.copy(alpha = 0.85f),
+                            color = colors.ink3,
                         )
                     }
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
 
-            Button(
-                onClick = onSend,
-                enabled = canSend && preparing == null,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
-                contentPadding = PaddingValues(vertical = 13.dp),
+            // A capsule, not a slab: the one filled control on the screen.
+            val active = canSend && preparing == null
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .clip(CircleShape)
+                    .background(if (active) accent else colors.ink3.copy(alpha = 0.12f))
+                    .pressClick(
+                        enabled = active,
+                        onClickLabel = sendLabel,
+                        role = Role.Button,
+                        onClick = {
+                            FlitHaptics.confirm(view)
+                            onSend()
+                        },
+                    ),
+                contentAlignment = Alignment.Center,
             ) {
-                Text(sendLabel, style = MaterialTheme.typography.labelMedium)
+                Text(
+                    text = sendLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (active) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        colors.ink3
+                    },
+                )
             }
         }
     }
@@ -1773,8 +1764,6 @@ private const val PAYLOAD_ROWS = 3
 private fun PayloadRow(item: PayloadItem, onRemove: () -> Unit) {
     val colors = FlitPalette.colors
     val context = LocalContext.current
-    val paper = colors.paper
-    val muted = paper.copy(alpha = 0.6f)
     val known = item.bytes
     val sizeText = when {
         item.text != null -> "message"
@@ -1787,31 +1776,61 @@ private fun PayloadRow(item: PayloadItem, onRemove: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 40.dp),
+            .heightIn(min = 44.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = item.name,
                 style = MaterialTheme.typography.bodyMedium,
-                color = paper,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = sizeText,
-                style = MaterialTheme.typography.bodySmall,
-                color = muted,
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                color = colors.ink3,
                 maxLines = 1,
             )
         }
         IconTap(label = "Remove ${item.name}", onClick = onRemove) {
-            CloseGlyph(tint = muted)
+            CloseGlyph(tint = colors.ink3)
         }
     }
 }
 
-/** A quiet action on the ink slab: text only, no fill. */
+/**
+ * A row's first appearance, delayed by its index and capped by GlassMath so a
+ * long tray never turns into a waterfall. Reduced motion shows it at once.
+ */
+@Composable
+private fun StaggerIn(index: Int, content: @Composable () -> Unit) {
+    val reduceMotion = rememberReduceMotion()
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val delay = if (reduceMotion) 0 else GlassMath.staggerDelay(index).toInt()
+    val alpha by animateFloatAsState(
+        targetValue = if (shown || reduceMotion) 1f else 0f,
+        animationSpec = tween(durationMillis = 180, delayMillis = delay),
+        label = "stagger-alpha",
+    )
+    val rise by animateFloatAsState(
+        targetValue = if (shown || reduceMotion) 0f else 12f,
+        animationSpec = tween(durationMillis = 220, delayMillis = delay),
+        label = "stagger-rise",
+    )
+
+    Box(
+        modifier = Modifier.graphicsLayer {
+            this.alpha = alpha
+            translationY = rise.dp.toPx()
+        },
+    ) {
+        content()
+    }
+}
+
+/** A quiet action in the dock: text only, no fill. */
 @Composable
 private fun SlabAction(
     label: String,
