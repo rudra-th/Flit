@@ -322,16 +322,18 @@ ground. Two more tests pin the header's scroll arithmetic — zero to one across
 the threshold, complete once the first row is past — and one pins the entrance
 stagger at 40 ms per row, capped after six.
 
-The material is honest glass, not a blur. There is no backdrop blur and no layer
-capture, because neither is cheap on this platform and a captured layer goes
-stale the moment the wallpaper changes. `FrostField` draws one ground and three
-large radial blooms behind everything, once per size; `GlassSurface` draws a
-translucent white fill in one of three thicknesses, a bright top edge against a
-darker bottom edge, and a soft shadow, in that order, so the shadow survives the
-rounded clip. High contrast replaces the fill with the near-opaque one and
-thickens the edge from 0.8 dp to 1 dp. Material You still changes the colours,
-but it now retints the glass instead of replacing it: the wallpaper's primary
-becomes the accent and its containers become the blooms.
+The material is honest glass, not a blur of content. There is no backdrop blur
+and no layer capture, because neither is cheap on this platform and a captured
+layer goes stale the moment the wallpaper changes. `FrostField` draws one ground
+and three large radial blooms behind everything, once per size; `GlassSurface`
+draws a translucent white fill in one of three thicknesses, a white wash from
+10% at the top to 3% at the bottom (2% to 0 at night), an optional tint for a
+selection, a 0.8 dp edge whose top is brighter than its bottom, and a soft shadow
+drawn before the clip, so the shadow survives the rounded corners. High contrast
+replaces the fill with the near-opaque one and thickens the edge from 0.8 dp to
+1 dp. Material You still changes the colours, but it now retints the glass
+instead of replacing it: the wallpaper's primary becomes the accent and its
+containers become the blooms.
 
 Nothing large inverts any more. The selected device, the send tray, the transfer
 card, the browser share panel and the settings sheet were all near-black slabs
@@ -341,15 +343,18 @@ wash or one elevation step rather than a value flip.
 Motion is spring-first, because a spring can be caught mid-flight and a duration
 cannot. Press feedback is a 0.975 scale that starts on pointer-down, selection is
 a ring that fills into an accent circle whose tick draws itself, the tab pill
-slides between its two halves on a spring, the transfer's completion is one check
-drawn along its path with a single halo, and entrances are staggered by index.
-Nothing loops except two things with a reason: the radar breathes at 0.4 Hz while
-the phone is actually discovering, and the consent sheet's two-dp accent line
-shrinks over the sixty seconds the receiver waits. They part company when the
-system asks for reduced motion — the radar stops, because it is atmosphere, and
-the countdown keeps moving, because it is information. Every other spring, tween,
-stagger and sheet entrance reads `rememberReduceMotion()`; with animator duration
-scale at zero the app changes state in one frame.
+slides between its two halves on a spring while the outgoing screen fades and the
+incoming one slides 8 dp from the direction of travel, the transfer's completion
+is one check drawn along its path with a single halo and one haptic, and
+entrances are staggered by index. Nothing loops except two things with a reason:
+the radar breathes at 0.4 Hz while the phone is actually discovering, and the
+consent sheet's two-dp accent line shrinks over the sixty seconds the receiver
+waits. They part company when the system asks for reduced motion — the radar
+stops, because it is atmosphere, and the countdown keeps moving, because it is
+information. Every other spring, tween, stagger and sheet entrance reads
+`rememberReduceMotion()`: the press scale, the selection ring, the tab pill, the
+tab tint, the progress fill and the tab crossfade all snap instead of travelling,
+and with animator duration scale at zero the app changes state in one frame.
 
 The tab bar floats. It is a 64 dp glass capsule inset 20 dp from the sides and 12
 dp above the navigation inset, with the content scrolling underneath it. Both
@@ -357,6 +362,19 @@ lists carry the bar's clearance in their bottom padding and the send dock sits
 above it, so the last ledger row, the last payload row and the send button are
 always reachable; that clearance is one named constant in the screen, so the
 places that need it cannot drift apart.
+
+A few things the spec asked for were deliberately not built, and are recorded
+here rather than quietly dropped. The field is not blurred on API 31+: the plan
+ruled out a full-screen blur because the gradients are already soft and the layer
+would cost more than it shows. The four editing dialogs keep the platform's own
+window entrance instead of scaling from 0.97, because an `AlertDialog` cannot own
+its entrance without becoming a custom `Dialog`; only the consent question, which
+is a decision rather than an edit, is a custom dialog with the spring. The
+settings sheet keeps its sections as rows and rules inside the one sheet rather
+than a stack of inset cards, which is how the plan scoped it. And the day headers
+band from the list's whole collapse rather than per header, because a sticky
+header does not report whether it is currently pinned; the band is therefore
+legible in every position rather than only when pinned.
 
 ### What the machine proved, and what is still a look
 

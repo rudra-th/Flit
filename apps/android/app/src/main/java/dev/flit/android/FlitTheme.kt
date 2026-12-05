@@ -39,29 +39,50 @@ private val Sans = FontFamily.SansSerif
 
 // The screens reach past Material's slots for a few tones. They stay resolved
 // per mode here so a sheet, a lane and a card stay one palette.
-private val LocalFlitColors = staticCompositionLocalOf {
-    FlitColors(
-        ink2 = Color(FlitValues.Ink2),
-        ink3 = Color(FlitValues.Ink3),
-        line = Color(FlitValues.Line),
-        card = Color.White,
-        raised = Color(0xFFEDEFF2),
-        paper = Color(FlitValues.Ground),
-        accentSoft = Color(FlitValues.Accent).copy(alpha = 0.10f),
-        dangerSoft = Color(FlitValues.DangerSoft),
-        caution = Color(FlitValues.Caution),
-    )
-}
+private val LocalFlitColors = staticCompositionLocalOf { lightExtraColors() }
 
-private val LocalGlassColors = staticCompositionLocalOf {
-    glassColors(
-        ground = Color(FlitValues.Ground),
-        bloomA = Color(FlitValues.BloomAccent),
-        bloomB = Color(FlitValues.BloomCool),
-        bloomC = Color(FlitValues.BloomWarm),
-        dark = false,
-    )
-}
+private val LocalGlassColors = staticCompositionLocalOf { lightGlassColors() }
+
+/** The tones the screens reach for beyond Material's slots, resolved by mode. */
+private fun lightExtraColors() = FlitColors(
+    ink2 = Color(FlitValues.Ink2),
+    ink3 = Color(FlitValues.Ink3),
+    line = Color(FlitValues.Line),
+    card = Color.White,
+    raised = Color(0xFFEDEFF2),
+    paper = Color(FlitValues.Ground),
+    accentSoft = Color(FlitValues.Accent).copy(alpha = 0.10f),
+    dangerSoft = Color(FlitValues.DangerSoft),
+    caution = Color(FlitValues.Caution),
+)
+
+private fun nightExtraColors() = FlitColors(
+    ink2 = Color(FlitValues.NightInk2),
+    ink3 = Color(FlitValues.NightInk3),
+    line = Color(FlitValues.NightLine),
+    card = Color(0xFF161A1E),
+    raised = Color(0xFF1D2227),
+    paper = Color(FlitValues.NightGround),
+    accentSoft = Color(FlitValues.NightAccent).copy(alpha = 0.16f),
+    dangerSoft = Color(FlitValues.NightDangerSoft),
+    caution = Color(FlitValues.NightCaution),
+)
+
+private fun lightGlassColors() = glassColors(
+    ground = Color(FlitValues.Ground),
+    bloomA = Color(FlitValues.BloomAccent),
+    bloomB = Color(FlitValues.BloomCool),
+    bloomC = Color(FlitValues.BloomWarm),
+    dark = false,
+)
+
+private fun nightGlassColors() = glassColors(
+    ground = Color(FlitValues.NightGround),
+    bloomA = Color(FlitValues.NightBloomAccent),
+    bloomB = Color(FlitValues.NightBloomCool),
+    bloomC = Color(FlitValues.NightBloomWarm),
+    dark = true,
+)
 
 /** Colours the screens need beyond Material's slots. */
 data class FlitColors(
@@ -117,6 +138,12 @@ private fun glassColors(
     } else {
         Color.White.copy(alpha = FlitValues.HighContrastFillAlpha)
     },
+    sheenTop = Color.White.copy(
+        alpha = if (dark) FlitValues.NightGlassSheenTopAlpha else FlitValues.GlassSheenTopAlpha,
+    ),
+    sheenBottom = Color.White.copy(
+        alpha = if (dark) FlitValues.NightGlassSheenBottomAlpha else FlitValues.GlassSheenBottomAlpha,
+    ),
     edgeTop = Color.White.copy(
         alpha = if (dark) FlitValues.NightEdgeTopAlpha else FlitValues.EdgeTopAlpha,
     ),
@@ -178,31 +205,7 @@ fun FlitTheme(
         )
     }
 
-    val extra = if (dark) {
-        FlitColors(
-            ink2 = Color(FlitValues.NightInk2),
-            ink3 = Color(FlitValues.NightInk3),
-            line = Color(FlitValues.NightLine),
-            card = Color(0xFF161A1E),
-            raised = Color(0xFF1D2227),
-            paper = Color(FlitValues.NightGround),
-            accentSoft = Color(FlitValues.NightAccent).copy(alpha = 0.16f),
-            dangerSoft = Color(FlitValues.NightDangerSoft),
-            caution = Color(FlitValues.NightCaution),
-        )
-    } else {
-        FlitColors(
-            ink2 = Color(FlitValues.Ink2),
-            ink3 = Color(FlitValues.Ink3),
-            line = Color(FlitValues.Line),
-            card = Color.White,
-            raised = Color(0xFFEDEFF2),
-            paper = Color(FlitValues.Ground),
-            accentSoft = Color(FlitValues.Accent).copy(alpha = 0.10f),
-            dangerSoft = Color(FlitValues.DangerSoft),
-            caution = Color(FlitValues.Caution),
-        )
-    }
+    val extra = if (dark) nightExtraColors() else lightExtraColors()
 
     val glass = if (dynamic) {
         glassColors(
@@ -213,21 +216,9 @@ fun FlitTheme(
             dark = dark,
         )
     } else if (dark) {
-        glassColors(
-            ground = Color(FlitValues.NightGround),
-            bloomA = Color(FlitValues.NightBloomAccent),
-            bloomB = Color(FlitValues.NightBloomCool),
-            bloomC = Color(FlitValues.NightBloomWarm),
-            dark = true,
-        )
+        nightGlassColors()
     } else {
-        glassColors(
-            ground = Color(FlitValues.Ground),
-            bloomA = Color(FlitValues.BloomAccent),
-            bloomB = Color(FlitValues.BloomCool),
-            bloomC = Color(FlitValues.BloomWarm),
-            dark = false,
-        )
+        lightGlassColors()
     }
 
     CompositionLocalProvider(

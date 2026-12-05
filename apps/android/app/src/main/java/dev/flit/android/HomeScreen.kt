@@ -9,7 +9,14 @@ import android.text.format.Formatter
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -18,6 +25,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -86,6 +94,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
@@ -95,6 +104,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -189,6 +199,12 @@ fun HomeScreen(
     var texting by remember { mutableStateOf(false) }
     /** The ledger row whose actions are on the table, if any. */
     var fileActions by remember { mutableStateOf<ReceivedFile?>(null) }
+    /**
+     * The transfer whose completion has already been celebrated. It lives above
+     * the tab content on purpose: leaving Send must not make the check draw and
+     * the haptic fire a second time when the tab comes back.
+     */
+    var celebrated by remember { mutableStateOf<ULong?>(null) }
     /** The picker was opened for a browser share, not a device send. */
     var sharingPicked by rememberSaveable { mutableStateOf(false) }
     val snacks = remember { SnackbarHostState() }
@@ -301,39 +317,64 @@ fun HomeScreen(
             )
 
             Column(modifier = Modifier.weight(1f)) {
-                when (active) {
-                    FlitTab.Received -> ReceiveTab(
-                        state = state,
-                        listState = receiveList,
-                        onActions = { fileActions = it },
-                        askNotices = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                            !noticesAllowed && !state.noticesAsked,
-                        onAllowNotices = {
-                            noticesPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        },
-                    )
-                    FlitTab.Send -> SendTab(
-                        state = state,
-                        listState = sendList,
-                        onToggle = onToggle,
-                        onPick = { picker.launch(arrayOf("*/*")) },
-                        onFolder = { folderPicker.launch(null) },
-                        onShare = {
-                            sharingPicked = true
-                            picker.launch(arrayOf("*/*"))
-                        },
-                        onStopShare = onStopShare,
-                        onCancelSend = onCancelSend,
-                        onRetrySend = onRetrySend,
-                        onDismissTransfer = onDismissTransfer,
-                        onAddress = { addressing = true },
-                        onText = { texting = true },
-                        onClearTarget = onClearTarget,
-                        onSend = onSend,
-                        onRemovePayload = onRemovePayload,
-                        onClearPayload = onClearPayload,
-                        onCancelFolder = onCancelFolder,
-                    )
+                // A tab change is a move, not a swap: the outgoing screen fades
+                // and the incoming one follows the direction of travel, while
+                // the pill above springs on its own. Reduced motion turns the
+                // same change into one frame.
+                val reduceMotion = rememberReduceMotion()
+                val shift = with(LocalDensity.current) { 8.dp.roundToPx() }
+                AnimatedContent(
+                    targetState = active,
+                    transitionSpec = {
+                        if (reduceMotion) {
+                            EnterTransition.None togetherWith ExitTransition.None
+                        } else {
+                            val forward = targetState.ordinal > initialState.ordinal
+                            val offset = if (forward) shift else -shift
+                            (fadeIn(tween(180)) +
+                                slideInHorizontally(tween(180)) { offset })
+                                .togetherWith(fadeOut(tween(120)))
+                        }
+                    },
+                    label = "tab-content",
+                    modifier = Modifier.fillMaxSize(),
+                ) { tab ->
+                    when (tab) {
+                        FlitTab.Received -> ReceiveTab(
+                            state = state,
+                            listState = receiveList,
+                            onActions = { fileActions = it },
+                            askNotices = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                !noticesAllowed && !state.noticesAsked,
+                            onAllowNotices = {
+                                noticesPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            },
+                        )
+                        FlitTab.Send -> SendTab(
+                            state = state,
+                            listState = sendList,
+                            celebrated = celebrated,
+                            onCelebrated = { celebrated = it },
+                            onToggle = onToggle,
+                            onPick = { picker.launch(arrayOf("*/*")) },
+                            onFolder = { folderPicker.launch(null) },
+                            onShare = {
+                                sharingPicked = true
+                                picker.launch(arrayOf("*/*"))
+                            },
+                            onStopShare = onStopShare,
+                            onCancelSend = onCancelSend,
+                            onRetrySend = onRetrySend,
+                            onDismissTransfer = onDismissTransfer,
+                            onAddress = { addressing = true },
+                            onText = { texting = true },
+                            onClearTarget = onClearTarget,
+                            onSend = onSend,
+                            onRemovePayload = onRemovePayload,
+                            onClearPayload = onClearPayload,
+                            onCancelFolder = onCancelFolder,
+                        )
+                    }
                 }
             }
 
@@ -916,6 +957,8 @@ private fun Avatar(alias: String?) {
 private fun SendTab(
     state: HomeState,
     listState: LazyListState,
+    celebrated: ULong?,
+    onCelebrated: (ULong) -> Unit,
     onToggle: (String) -> Unit,
     onPick: () -> Unit,
     onFolder: () -> Unit,
@@ -950,6 +993,8 @@ private fun SendTab(
             items(lanes.take(LANES_SHOWN), key = { "lane-${it.id}" }) { lane ->
                 TransferPanel(
                     transfer = lane,
+                    celebrated = celebrated == lane.id,
+                    onCelebrated = onCelebrated,
                     onCancel = { onCancelSend(lane.id) },
                     onRetry = { onRetrySend(lane.id) },
                     onDismiss = onDismissTransfer,
@@ -1036,7 +1081,7 @@ private fun SendTab(
             }
         }
 
-        SendSlab(
+        SendDock(
             payload = state.payload,
             deviceCount = state.peers.count { it.deviceId in state.selected },
             typed = state.manual?.addr,
@@ -1107,12 +1152,15 @@ private fun PeerRow(peer: PeerInfo, selected: Boolean, onToggle: () -> Unit) {
             ),
         thickness = GlassThickness.Panel,
         shape = RoundedCornerShape(22.dp),
+        // The wash belongs to the glass, like every other selection in the
+        // material, so it reaches the rounded edge instead of stopping at the
+        // content's padding.
+        tint = if (selected) accent.copy(alpha = 0.10f) else null,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 64.dp)
-                .background(if (selected) accent.copy(alpha = 0.10f) else Color.Transparent)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1146,8 +1194,8 @@ private fun PeerRow(peer: PeerInfo, selected: Boolean, onToggle: () -> Unit) {
 }
 
 /**
- * The transfer in flight, or the one that just ended, in the same ink slab the
- * send bar uses — the bar does not disappear, it becomes the transfer.
+ * The transfer in flight, or the one that just ended, in the same glass the
+ * send dock is made of — the dock does not disappear, it becomes the transfer.
  *
  * A send and an arrival are the same row: the direction changes the words, not
  * the shape. Only a send can be stopped from here; a receive was already
@@ -1156,6 +1204,8 @@ private fun PeerRow(peer: PeerInfo, selected: Boolean, onToggle: () -> Unit) {
 @Composable
 private fun TransferPanel(
     transfer: TransferUi,
+    celebrated: Boolean,
+    onCelebrated: (ULong) -> Unit,
     onCancel: () -> Unit,
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
@@ -1222,21 +1272,40 @@ private fun TransferPanel(
                     modifier = Modifier.weight(1f),
                 )
                 if (transfer.finished && transfer.problem == null) {
-                    CompletionMark(id = transfer.id)
+                    CompletionMark(
+                        id = transfer.id,
+                        celebrated = celebrated,
+                        onCelebrated = onCelebrated,
+                    )
                 }
             }
             Spacer(Modifier.height(4.dp))
-            Text(
-                text = detail,
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                color = if (transfer.problem != null && !transfer.finished) {
-                    danger
-                } else {
-                    colors.ink2
-                },
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.Top) {
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = if (transfer.problem != null && !transfer.finished) {
+                        danger
+                    } else {
+                        colors.ink2
+                    },
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                // The fraction is the engine's, not a decoration: it appears
+                // once there is a total to divide by, and holds the trailing
+                // edge in tabular figures so the digits do not jitter.
+                if (!transfer.done && transfer.total > 0L) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "${(transfer.fraction * 100f).roundToInt()}%",
+                        style = MaterialTheme.typography.bodySmall
+                            .copy(fontFeatureSettings = "tnum"),
+                        color = colors.ink3,
+                    )
+                }
+            }
 
             if (!transfer.done) {
                 Spacer(Modifier.height(16.dp))
@@ -1283,16 +1352,27 @@ private fun TransferPanel(
  * and it never loops.
  */
 @Composable
-private fun CompletionMark(id: ULong) {
+private fun CompletionMark(
+    id: ULong,
+    celebrated: Boolean,
+    onCelebrated: (ULong) -> Unit,
+) {
     val accent = MaterialTheme.colorScheme.primary
     val reduceMotion = rememberReduceMotion()
     val view = LocalView.current
-    var landed by remember(id) { mutableStateOf(false) }
+    // A finished lane that has already been celebrated comes back with the
+    // check drawn; only a new completion animates and speaks.
+    var landed by remember(id) { mutableStateOf(celebrated) }
 
-    LaunchedEffect(id) {
+    LaunchedEffect(id, celebrated) {
+        if (celebrated) {
+            landed = true
+            return@LaunchedEffect
+        }
         if (!reduceMotion) delay(120)
         landed = true
         FlitHaptics.confirm(view)
+        onCelebrated(id)
     }
 
     val draw by animateFloatAsState(
@@ -1639,7 +1719,7 @@ private fun DayDivider(label: String, band: Float = 0f) {
  * the decision exist.
  */
 @Composable
-private fun SendSlab(
+private fun SendDock(
     payload: List<PayloadItem>,
     deviceCount: Int,
     typed: String?,
@@ -1655,9 +1735,8 @@ private fun SendSlab(
     onCancelFolder: () -> Unit,
 ) {
     val colors = FlitPalette.colors
-    val view = LocalView.current
+    val context = LocalContext.current
     val accent = MaterialTheme.colorScheme.primary
-    val onGlass = MaterialTheme.colorScheme.onBackground
 
     val destination = when {
         typed != null -> "To $typed"
@@ -1670,6 +1749,11 @@ private fun SendSlab(
         1 -> "1 item"
         else -> "${payload.size} items"
     }
+    // A total is only honest when every row knows its size; a provider that
+    // will not say leaves the header at the count rather than a guess.
+    val total = payload.mapNotNull { it.bytes }
+        .takeIf { it.size == payload.size && it.isNotEmpty() }
+        ?.sum()
     val canSend = enabled && payload.isNotEmpty() && (typed != null || deviceCount > 0)
     val reason = when {
         !enabled -> null
@@ -1698,9 +1782,18 @@ private fun SendSlab(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "To send \u00b7 $count",
+                        text = buildString {
+                            append("To send \u00b7 ")
+                            append(count)
+                            if (total != null) {
+                                append(" \u00b7 ")
+                                append(Formatter.formatShortFileSize(context, total))
+                            }
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.ink3,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
@@ -1777,9 +1870,9 @@ private fun SendSlab(
                 }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    SlabAction(label = "Files", onClick = onPick, tint = accent)
-                    SlabAction(label = "Folder", onClick = onFolder, tint = accent)
-                    SlabAction(label = "Message", onClick = onText, tint = accent)
+                    DockAction(label = "Files", onClick = onPick, tint = accent)
+                    DockAction(label = "Folder", onClick = onFolder, tint = accent)
+                    DockAction(label = "Message", onClick = onText, tint = accent)
                     Spacer(Modifier.weight(1f))
                     if (reason != null) {
                         Text(
@@ -1793,40 +1886,18 @@ private fun SendSlab(
 
             Spacer(Modifier.height(12.dp))
 
-            // A capsule, not a slab: the one filled control on the screen.
-            val active = canSend && preparing == null
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .clip(CircleShape)
-                    .background(if (active) accent else colors.ink3.copy(alpha = 0.12f))
-                    .pressClick(
-                        enabled = active,
-                        onClickLabel = sendLabel,
-                        role = Role.Button,
-                        onClick = {
-                            FlitHaptics.confirm(view)
-                            onSend()
-                        },
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = sendLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (active) {
-                        MaterialTheme.colorScheme.onPrimary
-                    } else {
-                        colors.ink3
-                    },
-                )
-            }
+            // A capsule, not a card: the one filled control on the screen.
+            AccentCapsule(
+                label = sendLabel,
+                enabled = canSend && preparing == null,
+                onClickLabel = sendLabel,
+                onClick = onSend,
+            )
         }
     }
 }
 
-/** How many payload rows the slab names before it counts the rest. */
+/** How many payload rows the dock names before it counts the rest. */
 private const val PAYLOAD_ROWS = 3
 
 /** One thing in the tray: its name, its size, and a way out. */
@@ -1902,7 +1973,7 @@ private fun StaggerIn(index: Int, content: @Composable () -> Unit) {
 
 /** A quiet action in the dock: text only, no fill. */
 @Composable
-private fun SlabAction(
+private fun DockAction(
     label: String,
     onClick: () -> Unit,
     tint: Color,
@@ -2370,7 +2441,7 @@ private fun RowScope.DesignTile(
                 },
             ),
         thickness = GlassThickness.Panel,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(28.dp),
         tint = if (selected && enabled) accent.copy(alpha = 0.10f) else null,
     ) {
         Column(
@@ -2441,6 +2512,7 @@ private fun BottomBar(
     val colors = FlitPalette.colors
     val accent = MaterialTheme.colorScheme.primary
     val view = LocalView.current
+    val reduceMotion = rememberReduceMotion()
 
     GlassSurface(
         modifier = modifier.height(64.dp),
@@ -2451,7 +2523,11 @@ private fun BottomBar(
             val itemWidth = maxWidth / 2
             val pillX by animateDpAsState(
                 targetValue = if (active == FlitTab.Send) 0.dp else itemWidth,
-                animationSpec = spring(dampingRatio = 0.78f, stiffness = 550f),
+                animationSpec = if (reduceMotion) {
+                    snap()
+                } else {
+                    spring(dampingRatio = 0.78f, stiffness = 550f)
+                },
                 label = "tab-pill",
             )
 
@@ -2469,7 +2545,7 @@ private fun BottomBar(
                     val selected = item == active
                     val tint by animateColorAsState(
                         targetValue = if (selected) accent else colors.ink3,
-                        animationSpec = tween(160),
+                        animationSpec = if (reduceMotion) snap() else tween(160),
                         label = "tab-${item.name}",
                     )
 
@@ -2520,15 +2596,10 @@ private fun BottomBar(
 private fun dialogPlate(): Color {
     val glass = FlitGlassPalette.colors
     if (rememberHighContrast()) return glass.highContrastFill
-    val fill = glass.panelFill
-    val over = glass.ground
-    val a = fill.alpha
-    return Color(
-        red = fill.red * a + over.red * (1f - a),
-        green = fill.green * a + over.green * (1f - a),
-        blue = fill.blue * a + over.blue * (1f - a),
-        alpha = 1f,
-    )
+    // A dialog window cannot be translucent, so the glass is flattened against
+    // the ground it would have shown. `compositeOver` is the same formula the
+    // contrast test proves, without a second copy of it.
+    return glass.panelFill.compositeOver(glass.ground)
 }
 
 /** Editing the name is a label change, not an identity change: say so once. */
@@ -2938,24 +3009,29 @@ private fun OfferSheet(
                         ),
                 ) {
                     if (question != null) {
-                        // Who is asking, in one line, with the size of the ask
-                        // under it. The alias is the only thing the person can
-                        // recognise, so it gets the line to itself instead of
-                        // sharing it with a verb.
-                        Text(
-                            text = question.alias,
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "wants to send " +
-                                (if (question.items.size == 1) "1 item" else
-                                    "${question.items.size} items") +
-                                " \u00b7 " + size(question.bytes.toLong()),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.ink3,
-                        )
+                        // Who is asking: the monogram and the alias are the
+                        // only things a person can recognise, so they lead,
+                        // and the size of the ask sits under the name.
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Monogram(name = question.alias, size = 44)
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = question.alias,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "wants to send " +
+                                        (if (question.items.size == 1) "1 item" else
+                                            "${question.items.size} items") +
+                                        " \u00b7 " + size(question.bytes.toLong()),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.ink3,
+                                )
+                            }
+                        }
                     } else {
                         Text(
                             text = when {
@@ -3162,7 +3238,7 @@ private fun OfferSheet(
                     // only filled control on it. Decline is a plain word under
                     // it, not a rival.
                     if (question != null) {
-                        CapsuleAction(
+                        AccentCapsule(
                             label = "Accept",
                             enabled = fits && question.items.isNotEmpty(),
                             onClick = { onAccept(question.items.map { it.id }, remember) },
@@ -3177,7 +3253,7 @@ private fun OfferSheet(
                             Text("Decline", color = colors.ink2)
                         }
                     } else {
-                        CapsuleAction(
+                        AccentCapsule(
                             label = if (running) "Receiving\u2026" else "Done",
                             enabled = !running,
                             onClick = onDone,
@@ -3233,10 +3309,16 @@ private const val OFFER_WINDOW_MILLIS = 60_000
  * A disabled capsule keeps the shape and loses the colour, so the same control
  * can say "wait" without moving.
  */
+/**
+ * The material's yes: a 52 dp accent capsule, the one filled control on a
+ * screen or a sheet. A disabled capsule keeps the shape and loses the colour,
+ * so the same control can say "wait" without moving.
+ */
 @Composable
-private fun CapsuleAction(
+private fun AccentCapsule(
     label: String,
     enabled: Boolean,
+    onClickLabel: String? = null,
     onClick: () -> Unit,
 ) {
     val colors = FlitPalette.colors
@@ -3251,6 +3333,7 @@ private fun CapsuleAction(
             .background(if (enabled) accent else colors.ink3.copy(alpha = 0.12f))
             .pressClick(
                 enabled = enabled,
+                onClickLabel = onClickLabel,
                 role = Role.Button,
                 onClick = {
                     FlitHaptics.confirm(view)

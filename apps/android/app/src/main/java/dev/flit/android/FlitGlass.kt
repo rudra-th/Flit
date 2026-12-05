@@ -12,6 +12,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -80,6 +81,9 @@ data class GlassColors(
     val panelFill: Color,
     val sheetFill: Color,
     val highContrastFill: Color,
+    /** A white wash from the top of a panel to its bottom, so glass has a light. */
+    val sheenTop: Color,
+    val sheenBottom: Color,
     val edgeTop: Color,
     val edgeBottom: Color,
     val shadow: Color,
@@ -182,6 +186,9 @@ fun GlassSurface(
             )
             .clip(shape)
             .background(fill)
+            // The wash that makes a flat fill read as a lit sheet: brighter at
+            // the top edge, almost gone at the bottom, straight from the spec.
+            .background(Brush.verticalGradient(listOf(glass.sheenTop, glass.sheenBottom)))
             .then(if (tint == null) Modifier else Modifier.background(tint))
             .border(edge, Brush.verticalGradient(listOf(glass.edgeTop, glass.edgeBottom)), shape),
         content = content,
@@ -198,10 +205,13 @@ fun GlassSurface(
  */
 @Composable
 private fun Modifier.pressScale(interactionSource: MutableInteractionSource): Modifier {
+    val reduceMotion = rememberReduceMotion()
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
+        // With animation off the press still answers, it just answers in one
+        // frame instead of travelling there.
         targetValue = if (pressed) 0.975f else 1f,
-        animationSpec = FlitSpring.snappy,
+        animationSpec = if (reduceMotion) snap() else FlitSpring.snappy,
         label = "press",
     )
     return this.graphicsLayer {
@@ -303,7 +313,7 @@ fun SheenBar(
     val reduceMotion = rememberReduceMotion()
     val shown by animateFloatAsState(
         targetValue = fraction.coerceIn(0f, 1f),
-        animationSpec = FlitTween.progress,
+        animationSpec = if (reduceMotion) snap() else FlitTween.progress,
         label = "progress",
     )
     val transition = rememberInfiniteTransition(label = "sheen")
@@ -364,9 +374,10 @@ fun SheenBar(
 /** The tick on a chosen device: a ring that fills and draws itself. */
 @Composable
 fun SelectionMark(selected: Boolean, modifier: Modifier = Modifier) {
+    val reduceMotion = rememberReduceMotion()
     val progress by animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
-        animationSpec = FlitSpring.pill,
+        animationSpec = if (reduceMotion) snap() else FlitSpring.pill,
         label = "mark",
     )
     val accent = MaterialTheme.colorScheme.primary

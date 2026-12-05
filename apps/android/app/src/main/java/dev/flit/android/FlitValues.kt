@@ -13,7 +13,6 @@ object FlitValues {
     val BloomAccent = 0xFF0B6B4F.toInt()
     val BloomCool = 0xFF4C7DFF.toInt()
     val BloomWarm = 0xFFC9A227.toInt()
-    val GlassWhite = 0xFFFFFFFF.toInt()
     val Ink = 0xFF14161A.toInt()
     val Ink2 = 0xFF4A5158.toInt()
     val Ink3 = 0xFF646C76.toInt()
@@ -51,6 +50,10 @@ object FlitValues {
     const val NightChromeFillAlpha = 0.08f
     const val NightPanelFillAlpha = 0.06f
     const val NightSheetFillAlpha = 0.12f
+    const val GlassSheenTopAlpha = 0.10f
+    const val GlassSheenBottomAlpha = 0.03f
+    const val NightGlassSheenTopAlpha = 0.02f
+    const val NightGlassSheenBottomAlpha = 0f
     const val EdgeTopAlpha = 0.70f
     const val EdgeBottomAlpha = 0.05f
     const val NightEdgeTopAlpha = 0.10f
