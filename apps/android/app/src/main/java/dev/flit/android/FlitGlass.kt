@@ -148,6 +148,7 @@ fun GlassSurface(
     modifier: Modifier = Modifier,
     thickness: GlassThickness = GlassThickness.Panel,
     shape: Shape = RoundedCornerShape(28.dp),
+    tint: Color? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val glass = FlitGlassPalette.colors
@@ -179,6 +180,7 @@ fun GlassSurface(
             )
             .clip(shape)
             .background(fill)
+            .then(if (tint == null) Modifier else Modifier.background(tint))
             .border(edge, Brush.verticalGradient(listOf(glass.edgeTop, glass.edgeBottom)), shape),
         content = content,
     )

@@ -1,4 +1,4 @@
-﻿package dev.flit.android
+package dev.flit.android
 
 import android.Manifest
 import android.content.Intent
@@ -31,7 +31,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,13 +50,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.progressSemantics
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -68,7 +68,6 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -101,13 +100,14 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.flit.android.ffi.OfferEvent
@@ -390,21 +390,32 @@ fun HomeScreen(
         if (settings) {
             ModalBottomSheet(
                 onDismissRequest = { settings = false },
-                containerColor = MaterialTheme.colorScheme.surface,
+                // The sheet is its own sheet of glass; the platform's surface
+                // would put a second, opaque card under it.
+                containerColor = Color.Transparent,
+                scrimColor = Color.Black.copy(alpha = 0.32f),
+                shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp),
+                dragHandle = { SheetHandle() },
             ) {
-                SettingsSheet(
-                    state = state,
-                    onRename = {
-                        settings = false
-                        renaming = true
-                    },
-                    onSetAutoAccept = onSetAutoAccept,
-                    onSetDesign = onSetDesign,
-                    onForgetTrusted = onForgetTrusted,
-                    onChooseFolder = { receivePicker.launch(null) },
-                    onForgetFolder = onForgetReceiveTree,
-                    onSay = onSay,
-                )
+                GlassSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    thickness = GlassThickness.Sheet,
+                    shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp),
+                ) {
+                    SettingsSheet(
+                        state = state,
+                        onRename = {
+                            settings = false
+                            renaming = true
+                        },
+                        onSetAutoAccept = onSetAutoAccept,
+                        onSetDesign = onSetDesign,
+                        onForgetTrusted = onForgetTrusted,
+                        onChooseFolder = { receivePicker.launch(null) },
+                        onForgetFolder = onForgetReceiveTree,
+                        onSay = onSay,
+                    )
+                }
             }
         }
 
@@ -1913,6 +1924,28 @@ private fun SlabAction(
 // --------------------------------------------------------------- identity --
 
 /**
+ * The sheet's grabber. It rides above the glass rather than on it, so the top
+ * edge of the material stays a clean corner and the handle is only ever the
+ * thing a thumb goes looking for.
+ */
+@Composable
+private fun SheetHandle() {
+    val colors = FlitPalette.colors
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(28.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 36.dp, height = 4.dp)
+                .background(colors.ink3.copy(alpha = 0.4f), CircleShape),
+        )
+    }
+}
+
+/**
  * The identity sheet: who this phone is, where it answers, what it accepts,
  * and the network behind it. It is the only place settings exist, which is why
  * nothing else in the app has a settings button.
@@ -1942,7 +1975,7 @@ private fun SettingsSheet(
 
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 28.dp),
     ) {
         item(key = "identity") {
             Row(
@@ -2132,23 +2165,43 @@ private fun SettingsSheet(
         item(key = "design") {
             SectionHeading(title = "Design", trailing = null)
             val youAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-            DesignOption(
-                title = "Flit",
-                detail = "Paper and ink, the same on every phone.",
-                selected = state.design != Design.MATERIAL_YOU,
-                onClick = { onSetDesign(Design.DEFAULT) },
-            )
-            DesignOption(
-                title = "Material You",
-                detail = if (youAvailable) {
-                    "Colours taken from your wallpaper."
-                } else {
-                    "Needs Android 12 or later; this phone keeps Flit's colours."
-                },
-                selected = state.design == Design.MATERIAL_YOU && youAvailable,
-                enabled = youAvailable,
-                onClick = { onSetDesign(Design.MATERIAL_YOU) },
-            )
+            val glass = FlitGlassPalette.colors
+            val scheme = MaterialTheme.colorScheme
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp)
+                    .height(IntrinsicSize.Max),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                DesignTile(
+                    title = "Flit",
+                    detail = "Frosted glass, the same on every phone",
+                    selected = state.design != Design.MATERIAL_YOU,
+                    swatch = listOf(
+                        glass.bloomA.copy(alpha = 1f),
+                        glass.bloomB.copy(alpha = 1f),
+                        glass.bloomC.copy(alpha = 1f),
+                    ),
+                    onClick = { onSetDesign(Design.DEFAULT) },
+                )
+                DesignTile(
+                    title = "Material You",
+                    detail = if (youAvailable) {
+                        "Frosted glass in the wallpaper's colours"
+                    } else {
+                        "Needs Android 12 or later; this phone keeps Flit's colours."
+                    },
+                    selected = state.design == Design.MATERIAL_YOU && youAvailable,
+                    enabled = youAvailable,
+                    swatch = listOf(
+                        scheme.primary,
+                        scheme.secondary,
+                        scheme.tertiary,
+                    ),
+                    onClick = { onSetDesign(Design.MATERIAL_YOU) },
+                )
+            }
         }
 
         item(key = "consent") {
@@ -2159,7 +2212,7 @@ private fun SettingsSheet(
                     // The label is in the column; the row is the switch, so a
                     // tap anywhere on the sentence flips it and TalkBack reads
                     // the sentence as the switch's name.
-                    .toggleable(
+                    .pressToggle(
                         value = state.autoAccept,
                         role = Role.Switch,
                         onValueChange = onSetAutoAccept,
@@ -2286,50 +2339,71 @@ private fun SettingsSheet(
 }
 
 /**
- * One palette, with the radio doing the reading. The whole row is the target,
- * because a 20 dp dot is a small thing to ask a thumb to find.
+ * One palette as a tile: the colours it would paint with, its name, and the
+ * mark that says it is the chosen one. The whole tile is the radio, because a
+ * 26 dp ring is a small thing to ask a thumb to find.
  */
 @Composable
-private fun DesignOption(
+private fun RowScope.DesignTile(
     title: String,
     detail: String,
     selected: Boolean,
     enabled: Boolean = true,
+    swatch: List<Color>,
     onClick: () -> Unit,
 ) {
     val colors = FlitPalette.colors
-    Row(
+    val accent = MaterialTheme.colorScheme.primary
+    val view = LocalView.current
+
+    GlassSurface(
         modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .selectable(
+            .weight(1f)
+            .fillMaxHeight()
+            .pressSelect(
                 selected = selected,
                 enabled = enabled,
                 role = Role.RadioButton,
-                onClick = onClick,
-            )
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(
-            selected = selected,
-            onClick = null,
-            enabled = enabled,
-            // The row above is the control; a second, inert radio node would
-            // only be another stop on the way through.
-            modifier = Modifier.clearAndSetSemantics { },
-        )
-        Spacer(Modifier.width(8.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (enabled) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    colors.ink3
+                onClick = {
+                    FlitHaptics.tick(view)
+                    onClick()
                 },
-            )
+            ),
+        thickness = GlassThickness.Panel,
+        shape = RoundedCornerShape(24.dp),
+        tint = if (selected && enabled) accent.copy(alpha = 0.10f) else null,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 12.dp, top = 14.dp, bottom = 14.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                swatch.forEach { colour ->
+                    Box(
+                        modifier = Modifier
+                            .size(12.dp)
+                            .background(colour, CircleShape),
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (enabled) {
+                        MaterialTheme.colorScheme.onBackground
+                    } else {
+                        colors.ink3
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                SelectionMark(selected = selected && enabled)
+            }
+            Spacer(Modifier.height(4.dp))
             Text(
                 text = detail,
                 style = MaterialTheme.typography.bodySmall,
@@ -2435,6 +2509,28 @@ private fun BottomBar(
 
 // -------------------------------------------------------------- dialogs --
 
+/**
+ * A dialog's plate. A dialog cannot be translucent: the dimmed screen sits
+ * behind it, and text sliding under a half-seen card is unreadable. The panel's
+ * own fill is laid over the ground it covers, so the plate is solid; high
+ * contrast swaps in the near-opaque one. Every dialog shares it, so they are
+ * one shape as well as one material.
+ */
+@Composable
+private fun dialogPlate(): Color {
+    val glass = FlitGlassPalette.colors
+    if (rememberHighContrast()) return glass.highContrastFill
+    val fill = glass.panelFill
+    val over = glass.ground
+    val a = fill.alpha
+    return Color(
+        red = fill.red * a + over.red * (1f - a),
+        green = fill.green * a + over.green * (1f - a),
+        blue = fill.blue * a + over.blue * (1f - a),
+        alpha = 1f,
+    )
+}
+
 /** Editing the name is a label change, not an identity change: say so once. */
 @Composable
 private fun RenameDialog(
@@ -2447,8 +2543,11 @@ private fun RenameDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
-        containerColor = FlitPalette.colors.card,
+        shape = RoundedCornerShape(28.dp),
+        containerColor = dialogPlate(),
+        tonalElevation = 0.dp,
+        titleContentColor = MaterialTheme.colorScheme.onBackground,
+        textContentColor = MaterialTheme.colorScheme.onBackground,
         title = { Text("Name this phone") },
         text = {
             Column {
@@ -2502,8 +2601,11 @@ private fun FileActionsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
-        containerColor = colors.card,
+        shape = RoundedCornerShape(28.dp),
+        containerColor = dialogPlate(),
+        tonalElevation = 0.dp,
+        titleContentColor = MaterialTheme.colorScheme.onBackground,
+        textContentColor = MaterialTheme.colorScheme.onBackground,
         title = {
             Text(
                 text = file.name,
@@ -2562,8 +2664,11 @@ private fun MessageDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
-        containerColor = FlitPalette.colors.card,
+        shape = RoundedCornerShape(28.dp),
+        containerColor = dialogPlate(),
+        tonalElevation = 0.dp,
+        titleContentColor = MaterialTheme.colorScheme.onBackground,
+        textContentColor = MaterialTheme.colorScheme.onBackground,
         title = { Text("Write a message") },
         text = {
             Column {
@@ -2612,8 +2717,11 @@ private fun AddressDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
-        containerColor = FlitPalette.colors.card,
+        shape = RoundedCornerShape(28.dp),
+        containerColor = dialogPlate(),
+        tonalElevation = 0.dp,
+        titleContentColor = MaterialTheme.colorScheme.onBackground,
+        textContentColor = MaterialTheme.colorScheme.onBackground,
         title = { Text("Send to an address") },
         text = {
             Column {
@@ -2738,6 +2846,7 @@ private fun OfferSheet(
 ) {
     val colors = FlitPalette.colors
     val context = LocalContext.current
+    val view = LocalView.current
     val size = { bytes: Long -> Formatter.formatShortFileSize(context, bytes) }
 
     // The question's own state. Keyed by the offer, so a second question never
@@ -2777,275 +2886,389 @@ private fun OfferSheet(
     }
     val fits = question == null || question.bytes.toLong() <= available
 
-    AlertDialog(
-        onDismissRequest = {
-            if (!arriving) onDecline() else if (!running) onDone()
-        },
-        shape = RoundedCornerShape(24.dp),
-        containerColor = colors.card,
-        title = {
-            if (question != null) {
-                // Who is asking, in one line, with the size of the ask under
-                // it. The alias is the only thing the person can recognise, so
-                // it gets the line to itself instead of sharing it with a verb.
-                Column {
-                    Text(
-                        text = question.alias,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "wants to send " +
-                            (if (question.items.size == 1) "1 item" else
-                                "${question.items.size} items") +
-                            " \u00b7 " + size(question.bytes.toLong()),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.ink3,
-                    )
-                }
-            } else {
-                Column {
-                    Text(
-                        text = when {
-                            running -> "Receiving"
-                            finished -> "Received"
-                            else -> "Stopped"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.ink3,
-                    )
-                    Text(
-                        text = when {
-                            running -> "Receiving from $alias"
-                            finished -> "$count from $alias"
-                            else -> "Receiving from $alias stopped"
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        },
-        text = {
-            if (question != null) {
-                Column {
-                    question.items.take(4).forEach { item ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
+    // The sheet draws its own entrance, so a question never appears between two
+    // frames. With animation off it is simply there.
+    val reduceMotion = rememberReduceMotion()
+    var entered by remember(offer?.id, accepted?.id) { mutableStateOf(false) }
+    LaunchedEffect(offer?.id, accepted?.id) { entered = true }
+    val entrance by animateFloatAsState(
+        targetValue = if (entered || reduceMotion) 1f else 0f,
+        animationSpec = FlitSpring.sheet,
+        label = "consent-in",
+    )
+
+    Dialog(
+        // A question about accepting files is not something a stray back press
+        // or a tap outside should answer; the two answers are the two controls.
+        onDismissRequest = {},
+        properties = DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false,
+        ),
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(horizontal = 20.dp)
+                .graphicsLayer {
+                    alpha = entrance
+                    scaleX = 0.96f + 0.04f * entrance
+                    scaleY = 0.96f + 0.04f * entrance
+                    translationY = (1f - entrance) * 24.dp.toPx()
+                },
+        ) {
+            GlassSurface(
+                modifier = Modifier.fillMaxWidth(),
+                thickness = GlassThickness.Sheet,
+                shape = RoundedCornerShape(32.dp),
+            ) {
+                if (question != null) OfferCountdown(key = question.id)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        // A long item list, a landscape window or a very large
+                        // text scale can ask for more height than the dialog
+                        // has; the answers stay reachable either way.
+                        .verticalScroll(rememberScrollState())
+                        .padding(
+                            start = 22.dp,
+                            end = 22.dp,
+                            top = if (question != null) 18.dp else 22.dp,
+                            bottom = 16.dp,
+                        ),
+                ) {
+                    if (question != null) {
+                        // Who is asking, in one line, with the size of the ask
+                        // under it. The alias is the only thing the person can
+                        // recognise, so it gets the line to itself instead of
+                        // sharing it with a verb.
+                        Text(
+                            text = question.alias,
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "wants to send " +
+                                (if (question.items.size == 1) "1 item" else
+                                    "${question.items.size} items") +
+                                " \u00b7 " + size(question.bytes.toLong()),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.ink3,
+                        )
+                    } else {
+                        Text(
+                            text = when {
+                                running -> "Receiving"
+                                finished -> "Received"
+                                else -> "Stopped"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.ink3,
+                        )
+                        Text(
+                            text = when {
+                                running -> "Receiving from $alias"
+                                finished -> "$count from $alias"
+                                else -> "Receiving from $alias stopped"
+                            },
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Spacer(Modifier.height(18.dp))
+
+                    if (question != null) {
+                        Column {
+                            question.items.take(4).forEach { item ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = item.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        // A single file's size is already in
+                                        // the title; only a list needs it per
+                                        // row.
+                                        if (question.items.size > 1 || item.kind == "text") {
+                                            Text(
+                                                text = if (item.kind == "text") {
+                                                    "Text"
+                                                } else {
+                                                    size(item.size.toLong())
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colors.ink3,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (question.items.size > 4) {
                                 Text(
-                                    text = item.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    text = "and ${question.items.size - 4} more",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.ink3,
                                 )
-                                // A single file's size is already in the
-                                // title; only a list needs it per row.
-                                if (question.items.size > 1 || item.kind == "text") {
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            if (question.fingerprint.isNotEmpty()) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        text = if (item.kind == "text") {
-                                            "Text"
-                                        } else {
-                                            size(item.size.toLong())
-                                        },
+                                        text = "from",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = colors.ink3,
                                     )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = shortFingerprint(question.fingerprint),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.ink2,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = "This sender did not prove an identity, so this " +
+                                        "phone cannot remember it.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.ink3,
+                                )
+                            }
+                            if (question.fingerprint.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        // The checkbox and its sentence are one
+                                        // control; two nodes would make TalkBack
+                                        // read an unnamed box and then the words
+                                        // it belongs to.
+                                        .pressToggle(
+                                            value = remember,
+                                            role = Role.Checkbox,
+                                            onValueChange = {
+                                                FlitHaptics.tick(view)
+                                                remember = it
+                                            },
+                                        )
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Checkbox(
+                                        checked = remember,
+                                        onCheckedChange = null,
+                                        modifier = Modifier.clearAndSetSemantics { },
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = "Always accept from this device",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.weight(1f),
+                                    )
                                 }
                             }
+                            if (!fits) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "Not enough space on this phone for " +
+                                        size(question.bytes.toLong()) + ".",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
                         }
-                    }
-                    if (question.items.size > 4) {
+                    } else {
                         Text(
-                            text = "and ${question.items.size - 4} more",
+                            text = when {
+                                running && transfer == null -> "The sender is starting."
+                                running -> if (items == 1) {
+                                    "$first \u00b7 ${size(transfer?.sent ?: 0L)} of " +
+                                        size(transfer?.total ?: 0L)
+                                } else {
+                                    "$first and ${items - 1} more \u00b7 " +
+                                        "${size(transfer?.sent ?: 0L)} of " +
+                                        size(transfer?.total ?: 0L)
+                                }
+                                finished -> "Saved to $folderName."
+                                stalledNow ->
+                                    "The sender did not start. It may have gone offline."
+                                else -> transfer?.problem
+                                    ?: "The sender stopped before everything arrived."
+                            },
                             style = MaterialTheme.typography.bodySmall,
-                            color = colors.ink3,
+                            color = colors.ink2,
                         )
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    if (question.fingerprint.isNotEmpty()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+
+                        Spacer(Modifier.height(18.dp))
+                        if (transfer == null && running) {
+                            // Nothing has been measured yet, so the bar says
+                            // "in progress" rather than inventing a fraction.
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            )
+                        } else {
+                            SheenBar(
+                                fraction = fraction,
+                                active = running && transfer?.phase == "streaming",
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
                             Text(
-                                text = "from",
+                                text = when {
+                                    !running -> if (finished) "Complete" else "Stopped"
+                                    transfer == null || transfer.phase == "waiting" ->
+                                        "Waiting for the sender"
+                                    transfer.phase == "preparing" -> "Preparing"
+                                    transfer.phase == "finishing" -> "Finishing"
+                                    else -> "Receiving"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.ink3,
                             )
-                            Spacer(Modifier.width(6.dp))
                             Text(
-                                text = shortFingerprint(question.fingerprint),
+                                text = buildString {
+                                    val rate = transfer?.rate ?: 0L
+                                    if (running && rate > 0L) {
+                                        append(size(rate))
+                                        append("/s \u00b7 ")
+                                    }
+                                    append(percent)
+                                    append("%")
+                                },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = colors.ink2,
-                                fontFamily = FontFamily.Monospace,
-                            )
-                        }
-                    } else {
-                        Text(
-                            text = "This sender did not prove an identity, so this phone " +
-                                "cannot remember it.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.ink3,
-                        )
-                    }
-                    if (question.fingerprint.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                // The checkbox and its sentence are one control;
-                                // two nodes would make TalkBack read an unnamed
-                                // box and then the words it belongs to.
-                                .toggleable(
-                                    value = remember,
-                                    role = Role.Checkbox,
-                                    onValueChange = { remember = it },
-                                )
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Checkbox(
-                                checked = remember,
-                                onCheckedChange = null,
-                                modifier = Modifier.clearAndSetSemantics { },
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "Always accept from this device",
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f),
+                                color = colors.ink3,
                             )
                         }
                     }
-                    if (!fits) {
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "Not enough space on this phone for " +
-                                size(question.bytes.toLong()) + ".",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            } else {
-                Column {
-                    Text(
-                        text = when {
-                            running && transfer == null -> "The sender is starting."
-                            running -> if (items == 1) {
-                                "$first \u00b7 ${size(transfer?.sent ?: 0L)} of " +
-                                    size(transfer?.total ?: 0L)
-                            } else {
-                                "$first and ${items - 1} more \u00b7 " +
-                                    "${size(transfer?.sent ?: 0L)} of " +
-                                    size(transfer?.total ?: 0L)
-                            }
-                            finished -> "Saved to $folderName."
-                            stalledNow ->
-                                "The sender did not start. It may have gone offline."
-                            else -> transfer?.problem
-                                ?: "The sender stopped before everything arrived."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.ink2,
-                    )
 
-                    Spacer(Modifier.height(18.dp))
-                    if (transfer == null && running) {
-                        LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth(),
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = colors.raised,
+                    Spacer(Modifier.height(20.dp))
+
+                    // Accept is the one thing the sheet is for, so it is the
+                    // only filled control on it. Decline is a plain word under
+                    // it, not a rival.
+                    if (question != null) {
+                        CapsuleAction(
+                            label = "Accept",
+                            enabled = fits && question.items.isNotEmpty(),
+                            onClick = { onAccept(question.items.map { it.id }, remember) },
                         )
+                        TextButton(
+                            onClick = {
+                                FlitHaptics.reject(view)
+                                onDecline()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Decline", color = colors.ink2)
+                        }
                     } else {
-                        LinearProgressIndicator(
-                            progress = { fraction },
-                            modifier = Modifier.fillMaxWidth(),
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = colors.raised,
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = when {
-                                !running -> if (finished) "Complete" else "Stopped"
-                                transfer == null || transfer.phase == "waiting" ->
-                                    "Waiting for the sender"
-                                transfer.phase == "preparing" -> "Preparing"
-                                transfer.phase == "finishing" -> "Finishing"
-                                else -> "Receiving"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.ink3,
-                        )
-                        Text(
-                            text = buildString {
-                                val rate = transfer?.rate ?: 0L
-                                if (running && rate > 0L) {
-                                    append(size(rate))
-                                    append("/s \u00b7 ")
-                                }
-                                append(percent)
-                                append("%")
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.ink3,
+                        CapsuleAction(
+                            label = if (running) "Receiving\u2026" else "Done",
+                            enabled = !running,
+                            onClick = onDone,
                         )
                     }
                 }
             }
-        },
-        confirmButton = {
-            if (question != null) {
-                // Accept is the one thing the sheet is for, so it is the only
-                // filled control on it. Decline is a plain word, not a rival.
-                Button(
-                    enabled = fits && question.items.isNotEmpty(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                    onClick = { onAccept(question.items.map { it.id }, remember) },
-                ) {
-                    Text("Accept", style = MaterialTheme.typography.labelMedium)
-                }
-            } else {
-                Button(
-                    enabled = !running,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                    onClick = onDone,
-                ) {
-                    Text(
-                        text = if (running) "Receiving\u2026" else "Done",
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
-            }
-        },
-        dismissButton = if (question != null) {
-            {
-                TextButton(onClick = onDecline) {
-                    Text("Decline", color = colors.ink2)
-                }
-            }
-        } else {
-            null
-        },
+        }
+    }
+}
+
+/**
+ * The receiver waits sixty seconds for an answer; the line across the top says
+ * how much of that is left. It is information rather than decoration, so it
+ * keeps moving even when animation is switched off — a countdown that freezes
+ * would tell the person the opposite of what is happening.
+ */
+@Composable
+private fun OfferCountdown(key: ULong) {
+    val accent = MaterialTheme.colorScheme.primary
+    var started by remember(key) { mutableStateOf(false) }
+    LaunchedEffect(key) { started = true }
+    val left by animateFloatAsState(
+        targetValue = if (started) 0f else 1f,
+        animationSpec = tween(durationMillis = OFFER_WINDOW_MILLIS, easing = LinearEasing),
+        label = "offer-left",
     )
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(2.dp)
+            .background(accent.copy(alpha = 0.14f)),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.dp)
+                .background(accent)
+                .graphicsLayer {
+                    transformOrigin = TransformOrigin(0f, 0.5f)
+                    scaleX = left
+                },
+        )
+    }
+}
+
+/** How long the receiver holds a question open, from `OFFER_TIMEOUT`. */
+private const val OFFER_WINDOW_MILLIS = 60_000
+
+/**
+ * The material's yes: a 52 dp accent capsule, the one filled control on a sheet.
+ * A disabled capsule keeps the shape and loses the colour, so the same control
+ * can say "wait" without moving.
+ */
+@Composable
+private fun CapsuleAction(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = FlitPalette.colors
+    val accent = MaterialTheme.colorScheme.primary
+    val view = LocalView.current
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .clip(CircleShape)
+            .background(if (enabled) accent else colors.ink3.copy(alpha = 0.12f))
+            .pressClick(
+                enabled = enabled,
+                role = Role.Button,
+                onClick = {
+                    FlitHaptics.confirm(view)
+                    onClick()
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (enabled) {
+                MaterialTheme.colorScheme.onPrimary
+            } else {
+                colors.ink3
+            },
+        )
+    }
 }
 
 // ------------------------------------------------------------ small parts --
