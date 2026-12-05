@@ -92,6 +92,16 @@ the phone were receiving from a screen, which is the opposite direction.
    Gallery, several files from Files, or a line of text from a browser lands in
    the tray as a staged item, deduplicated, with the device list ready. Nothing
    is sent until the person chooses a device and presses Send.
+9. **The phone's material.** `v0.4.0` is a visual release: the same screens,
+   flows and words, in frosted porcelain. One cool ground carries three large
+   low-alpha colour blooms; panels are translucent white with a bright top edge,
+   a wash from ten percent at the top to three at the bottom, and a soft shadow;
+   the tab bar floats as a glass capsule with the content scrolling underneath.
+   Material You retints the glass instead of replacing it, so the wallpaper's
+   primary becomes the accent on top of the blooms. Day and night are the same
+   design rather than an inversion, and at night the accent glows through the
+   glass. Springs carry the motion, the completion check draws itself once, and
+   reduced motion changes state in a single frame. The desktop is untouched.
 
 ## Not planned
 

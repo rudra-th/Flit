@@ -29,7 +29,7 @@ own network. No account, no cloud, no configuration.
 > design that borrows the wallpaper's colours. A borrowed computer needs
 > nothing installed: the sender serves a read-only page on port 47822, and
 > nothing is uploaded. The
-> [0.3.1 preview](https://github.com/rudra-th/Flit/releases/tag/v0.3.1) is the
+> [0.4.0 preview](https://github.com/rudra-th/Flit/releases/tag/v0.4.0) is the
 > first release that should arrive as an update: the Windows installer is
 > still unsigned, the APK is signed with Flit's own release key, and both say
 > so.
@@ -149,13 +149,13 @@ CI runs the same check, plus the frontend build, on every push.
 
 ### Install on Windows
 
-The [0.3.1 preview](https://github.com/rudra-th/Flit/releases/tag/v0.3.1)
+The [0.4.0 preview](https://github.com/rudra-th/Flit/releases/tag/v0.4.0)
 contains the two ways to run the window:
 
-- `Flit-0.3.1-windows-x64-setup.exe` — a per-user NSIS installer. No administrator
+- `Flit-0.4.0-windows-x64-setup.exe` — a per-user NSIS installer. No administrator
   prompt, no `Program Files`; it installs under `%LOCALAPPDATA%\Flit` and adds a
   Start menu entry.
-- `Flit-0.3.1-windows-x64.zip` — the executable and this README, for machines
+- `Flit-0.4.0-windows-x64.zip` — the executable and this README, for machines
   where an installer is not allowed. Unzip it anywhere and run
   `flit-desktop.exe`.
 
@@ -192,14 +192,14 @@ artifact, `flit-windows-x64`, for a commit that has no tag yet.
 
 ### Install on Android
 
-The same release carries `Flit-0.3.1-android.apk`, signed with Flit's release key
+The same release carries `Flit-0.4.0-android.apk`, signed with Flit's release key
 for `arm64-v8a` and `x86_64`. It is a sideload build: no store, and the app does
 not replace itself — Settings → **Check for updates** opens the release page in
 your browser, and installing stays a deliberate step. With USB debugging on:
 
 ```sh
 adb uninstall dev.flit.android   # only if a 0.1.1 debug build is installed
-adb install Flit-0.3.1-android.apk
+adb install Flit-0.4.0-android.apk
 ```
 
 The uninstall is a one-time cost. The 0.1.1 build was signed with CI's throwaway

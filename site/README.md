@@ -134,7 +134,7 @@ reason:
 7. **The contact tile is a link to GitHub issues.** No address exists to print;
    `github.com/rudra-th/Flit/issues` is real and reaches a human.
 8. **The end of the funnel sells a preview and says what is wrong with it.** A
-   store listing does not exist yet, so the page offers the 0.3.1 GitHub release
+   store listing does not exist yet, so the page offers the 0.4.0 GitHub release
    with its three assets and one sentence about the unsigned installer and the
    signed APK. A disabled download button or a
    waitlist would be furniture; the page states the position and links the
@@ -173,7 +173,7 @@ reason:
   three the app now answers: the consent question ("Does it just take whatever
   arrives?"), the browser share ("What if the other computer can't install
   anything?"), and the transfer itself ("Can I see it moving on both devices?").
-- End: *Download the 0.3.1 preview.* — "Flit is a preview and feature-complete
+- End: *Download the 0.4.0 preview.* — "Flit is a preview and feature-complete
   for v1… The Windows installer is unsigned, so Windows will warn before it runs;
   the Android APK is signed with Flit's own release key and sideloads."
 
