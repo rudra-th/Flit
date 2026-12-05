@@ -35,7 +35,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -62,6 +64,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,7 +78,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -107,6 +112,15 @@ import kotlinx.coroutines.delay
 private enum class FlitTab(val label: String) {
     Send("Send"),
     Received("Received"),
+}
+
+/**
+ * Space the floating tab bar needs at the bottom of a scrolling list. The bar
+ * is 64 dp, sits 12 dp above the navigation inset and is inset 20 dp from the
+ * sides; a list that ends at the screen edge would hide its last row under it.
+ */
+private object FlitInsets {
+    val BarClearance = 104.dp
 }
 
 /**
@@ -256,13 +270,18 @@ fun HomeScreen(
     }
 
     val active = FlitTab.valueOf(tab)
+    val receiveList = rememberLazyListState()
+    val sendList = rememberLazyListState()
+    val activeList = if (active == FlitTab.Received) receiveList else sendList
 
-    Surface(color = MaterialTheme.colorScheme.background) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        FrostField()
         Column(modifier = Modifier.fillMaxSize()) {
             TopBar(
                 alias = state.device?.alias.orEmpty(),
                 refreshing = state.refreshing && active == FlitTab.Send,
                 showRefresh = active == FlitTab.Send,
+                listState = activeList,
                 onRefresh = onRefresh,
                 onOpenIdentity = { settings = true },
             )
@@ -271,6 +290,7 @@ fun HomeScreen(
                 when (active) {
                     FlitTab.Received -> ReceiveTab(
                         state = state,
+                        listState = receiveList,
                         onActions = { fileActions = it },
                         askNotices = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                             !noticesAllowed && !state.noticesAsked,
@@ -403,61 +423,92 @@ private fun TopBar(
     alias: String,
     refreshing: Boolean,
     showRefresh: Boolean,
+    listState: LazyListState?,
     onRefresh: () -> Unit,
     onOpenIdentity: () -> Unit,
 ) {
     val colors = FlitPalette.colors
+    val glass = FlitGlassPalette.colors
 
-    Row(
+    // The list decides how much of the chrome has arrived. Reading it through
+    // derivedStateOf keeps this bar from recomposing on every scrolled pixel.
+    val collapse by remember(listState) {
+        derivedStateOf {
+            listState?.let {
+                GlassMath.collapseProgress(
+                    it.firstVisibleItemIndex,
+                    it.firstVisibleItemScrollOffset,
+                    48,
+                )
+            } ?: 0f
+        }
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
+            .background(glass.chromeFill.copy(alpha = glass.chromeFill.alpha * collapse))
             .statusBarsPadding()
             .height(60.dp)
             .padding(start = 20.dp, end = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = "Flit",
-            style = MaterialTheme.typography.headlineSmall,
-        )
-        Spacer(Modifier.weight(1f))
-
-        if (showRefresh) {
-            IconTap(
-                label = if (refreshing) "Looking for devices" else "Look again",
-                onClick = onRefresh,
-                enabled = !refreshing,
-            ) {
-                if (refreshing) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(15.dp),
-                        strokeWidth = 1.8.dp,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                } else {
-                    RefreshGlyph(tint = colors.ink2)
-                }
-            }
-        }
-
-        Spacer(Modifier.width(4.dp))
-
         Row(
-            modifier = Modifier
-                .height(44.dp)
-                .clip(CircleShape)
-                .clickable(onClickLabel = "This device", onClick = onOpenIdentity)
-                .padding(start = 3.dp, end = 10.dp),
+            modifier = Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Monogram(name = alias.ifBlank { "Flit" }, size = 30)
-            Spacer(Modifier.width(8.dp))
             Text(
-                text = alias.ifBlank { "This device" },
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                text = "Flit",
+                style = MaterialTheme.typography.displaySmall,
+                modifier = Modifier.graphicsLayer {
+                    val scale = 1f - 0.43f * collapse
+                    scaleX = scale
+                    scaleY = scale
+                    transformOrigin = TransformOrigin(0f, 0.5f)
+                },
             )
+            Spacer(Modifier.weight(1f))
+
+            if (showRefresh) {
+                IconTap(
+                    label = if (refreshing) "Looking for devices" else "Look again",
+                    onClick = onRefresh,
+                    enabled = !refreshing,
+                ) {
+                    if (refreshing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(15.dp),
+                            strokeWidth = 1.8.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    } else {
+                        RefreshGlyph(tint = colors.ink2)
+                    }
+                }
+            }
+
+            Spacer(Modifier.width(4.dp))
+
+            Row(
+                modifier = Modifier
+                    .height(44.dp)
+                    .clip(CircleShape)
+                    .pressClick(
+                        onClickLabel = "This device",
+                        role = Role.Button,
+                        onClick = onOpenIdentity,
+                    )
+                    .padding(start = 3.dp, end = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Monogram(name = alias.ifBlank { "Flit" }, size = 30)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = alias.ifBlank { "This device" },
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -500,7 +551,7 @@ private fun IconTap(
     Box(
         modifier = Modifier
             .size(48.dp)
-            .clickable(
+            .pressClick(
                 enabled = enabled,
                 onClickLabel = label,
                 role = Role.Button,
@@ -526,9 +577,11 @@ private fun IconTap(
  * ink circle with the name's initials — the one place the app draws itself
  * as a thing, because this is the screen other devices send to.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ReceiveTab(
     state: HomeState,
+    listState: LazyListState,
     onActions: (ReceivedFile) -> Unit,
     /** Android has not been asked yet, and this version of it can be. */
     askNotices: Boolean,
@@ -536,43 +589,109 @@ private fun ReceiveTab(
 ) {
     val colors = FlitPalette.colors
 
+    // The day header picks up its chrome band once the list has begun to
+    // scroll, which is exactly when it can pin. Quantised so the band arrives
+    // in visible steps rather than recomposing on every scrolled pixel.
+    val pinned by remember(listState) {
+        derivedStateOf {
+            val progress = GlassMath.collapseProgress(
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset,
+                48,
+            )
+            (progress * 20f).roundToInt() / 20f
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
+        state = listState,
+        contentPadding = PaddingValues(
+            start = 20.dp,
+            end = 20.dp,
+            bottom = FlitInsets.BarClearance,
+        ),
     ) {
         item(key = "hero") {
-            Column(
+            GlassSurface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .padding(top = 16.dp),
+                thickness = GlassThickness.Panel,
+                shape = RoundedCornerShape(28.dp),
             ) {
-                Avatar(alias = state.device?.alias)
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    text = state.device?.alias ?: "Starting\u2026",
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "phone \u00b7 " + shortFingerprint(state.device?.fingerprint.orEmpty()),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.ink2,
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Avatar(alias = state.device?.alias)
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = "This device",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.ink3,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = state.device?.alias ?: "Starting\u2026",
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "phone \u00b7 " + shortFingerprint(state.device?.fingerprint.orEmpty()),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.ink3,
+                    )
+                }
             }
         }
 
         item(key = "note") {
-            Text(
-                text = "Anyone on this Wi\u2011Fi can see this phone. Nothing leaves " +
-                    "the network.",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.ink3,
-                textAlign = TextAlign.Center,
+            val listening = state.device?.discovery == "running"
+            val accent = MaterialTheme.colorScheme.primary
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 10.dp, start = 24.dp, end = 24.dp),
-            )
+                    .padding(top = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(
+                            if (listening) accent.copy(alpha = 0.10f) else colors.ink3.copy(alpha = 0.06f),
+                        )
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .background(if (listening) accent else colors.ink3, CircleShape),
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        text = if (listening) {
+                            "Discoverable as ${state.device?.alias.orEmpty()}"
+                        } else {
+                            "Discovery is off"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (listening) MaterialTheme.colorScheme.onBackground else colors.ink2,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Anyone on this Wi\u2011Fi can see this phone. Nothing leaves " +
+                        "the network.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.ink3,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp),
+                )
+            }
         }
 
         item(key = "received") {
@@ -668,8 +787,8 @@ private fun ReceiveTab(
         } else {
             ledgerRows(state.received).forEach { row ->
                 when (row) {
-                    is LedgerRow.Day -> item(key = "day${row.label}") {
-                        DayDivider(row.label)
+                    is LedgerRow.Day -> stickyHeader(key = "day${row.label}") {
+                        DayDivider(row.label, band = pinned)
                     }
                     is LedgerRow.File -> item(
                         key = "file${row.file.name}${row.file.modified}",
@@ -714,11 +833,10 @@ private fun ledgerRows(files: List<ReceivedFile>): List<LedgerRow> {
     return rows
 }
 
-/** The ink circle with the name's initials. */
+/** The name's initials in a quiet accent wash, ringed like a lens. */
 @Composable
 private fun Avatar(alias: String?) {
-    val ink = MaterialTheme.colorScheme.onBackground
-    val paper = MaterialTheme.colorScheme.background
+    val accent = MaterialTheme.colorScheme.primary
     val initials = alias.orEmpty()
         .split(Regex("\\s+"))
         .filter { it.isNotEmpty() }
@@ -731,13 +849,15 @@ private fun Avatar(alias: String?) {
             .size(96.dp)
             // The name is the next line down; the circle is its picture.
             .clearAndSetSemantics { }
-            .background(ink, CircleShape),
+            .border(1.dp, accent.copy(alpha = 0.22f), CircleShape)
+            .padding(5.dp)
+            .background(accent.copy(alpha = 0.10f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = initials,
             style = MaterialTheme.typography.displaySmall,
-            color = paper,
+            color = accent,
         )
     }
 }
@@ -1369,33 +1489,41 @@ private fun ReceivedRow(
 ) {
     val colors = FlitPalette.colors
     val context = LocalContext.current
+    val accent = MaterialTheme.colorScheme.primary
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .combinedClickable(
+            .heightIn(min = 56.dp)
+            .pressCombinedClick(
                 onClickLabel = "Open ${file.name}",
                 onClick = { if (!file.folder) openReceived(context, resolveReceived(context, file.name)) },
                 onLongClickLabel = "More actions",
                 onLongClick = { onActions(file) },
             )
-            .padding(vertical = 4.dp),
+            .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = if (file.folder) {
-                "DIR"
-            } else {
-                file.name.substringAfterLast('.', "").uppercase().ifEmpty { "FILE" }
-            },
-            fontFamily = FontFamily.Monospace,
-            fontSize = 10.5.sp,
-            letterSpacing = 0.6.sp,
-            color = colors.ink3,
-            modifier = Modifier.width(52.dp),
-        )
-        Spacer(Modifier.width(6.dp))
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .background(accent.copy(alpha = 0.10f), RoundedCornerShape(13.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = if (file.folder) {
+                    "DIR"
+                } else {
+                    file.name.substringAfterLast('.', "").uppercase().ifEmpty { "FILE" }
+                },
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                letterSpacing = 0.4.sp,
+                color = accent,
+                maxLines = 1,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = file.name,
@@ -1424,22 +1552,31 @@ private fun ReceivedRow(
         Text(
             text = Formatter.formatShortFileSize(context, file.bytes.toLong()) +
                 " \u00b7 " + whenChanged(file.modified.toLong()),
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
             color = colors.ink3,
         )
     }
 }
 
 @Composable
-private fun DayDivider(label: String) {
+private fun DayDivider(label: String, band: Float = 0f) {
     val colors = FlitPalette.colors
+    val glass = FlitGlassPalette.colors
 
-    Text(
-        text = label,
-        style = MaterialTheme.typography.labelSmall,
-        color = colors.ink3,
-        modifier = Modifier.padding(top = 14.dp, bottom = 4.dp, start = 2.dp),
-    )
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(glass.chromeFill.copy(alpha = glass.chromeFill.alpha * band))
+            .heightIn(min = 28.dp)
+            .padding(start = 2.dp, top = 8.dp, bottom = 4.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.ink3,
+        )
+    }
 }
 
 /**
