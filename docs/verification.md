@@ -258,10 +258,34 @@ answered "Flit 0.3.1 is the newest version." The manifest's signature was made
 by the same key compiled into the app (`464e2c183c764bd8`) and covered the
 4,454,577-byte setup executable, whose SHA-256 matched `SHA256SUMS.txt`.
 
-The first launch after that install raised two Windows Firewall prompts, one
-for the bundled `engine` sidecar and one for `multicast`; the app is unusable
-until both are allowed. That is a property of shipping the engine as a sidecar
-and not of this version, but it is the first thing a person sees.
+The two Windows Firewall prompts raised during this run were not the installed
+app. They named `engine-46ccc707b6348816.exe` and
+`multicast-8647c6f387980453.exe`, which are the integration-test binaries built
+from `crates/flit-core/tests/engine.rs` and
+`crates/flit-discovery/tests/multicast.rs` into `target\debug\deps`. `cargo
+test` runs them and each opens a listener, so each asks. The installed desktop
+never spawns them: `Engine::start` runs inside the Tauri process
+(`apps/desktop/src-tauri/src/state.rs`), and the bundle contains no sidecar, so
+the only prompt the app itself can raise names `flit-desktop.exe`. The README's
+"Windows asks once, the first time Flit listens" therefore matches the shipped
+process model.
+
+### 16 KB pages on Android
+
+Android 15 can be built with 16 KB memory pages, and a native library linked
+for 4 KB pages will not load there. Every `.so` in the published 0.3.1 APK was
+read for its `PT_LOAD` alignment. `libflit_mobile.so` is `0x4000` on both
+ABIs, `libandroidx.graphics.path.so` is `0x4000`, and JNA's arm64
+`libjnidispatch.so` is `0x10000`. The one file out of step was JNA 5.14.0's
+x86_64 `libjnidispatch.so` at `0x1000`, which would have failed when JNA
+loaded its dispatcher on an x86_64 image with 16 KB pages. JNA 5.16.0 began
+fixing Android on 16 KB pages and 5.17.0 finished it, so the dependency is now
+5.19.1, whose 64-bit copies are all `0x4000`. `:app:assembleDebug` builds with
+it, every native file in the resulting APK reads `0x4000` or larger, and
+`zipalign -c -P 16 -v 4` ends in "Verification successful";
+`jniLibs.useLegacyPackaging` is already `false`, so the libraries stay
+uncompressed in the archive. The next published APK needs the same alignment
+read.
 
 The phone took 0.3.1 over 0.3.0 with `adb install -r` and no uninstall. The
 package moved to `versionCode 5` / `versionName 0.3.1`, `firstInstallTime` did

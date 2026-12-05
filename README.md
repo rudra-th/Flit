@@ -248,6 +248,12 @@ A folder keeps its own name at the receiver: `send photos/` produces
 `recv/photos/…`, including subdirectories. Each file is hashed before anything
 is announced, and the sender prints one result per file plus a summary.
 
+A folder travels as the files inside it. An empty directory is not recreated,
+and a symlink or special file is skipped rather than followed, so a link cannot
+pull in something outside the folder; the CLI reports how many it skipped. A
+folder with nothing sendable in it is refused instead of opening an empty
+session.
+
 `send --text` offers a string instead of a path. It travels inside the manifest,
 so there is no body to stream: the receiver hashes the UTF-8 bytes at commit,
 installs them under `--name` (default `clipboard.txt`), and the result is an

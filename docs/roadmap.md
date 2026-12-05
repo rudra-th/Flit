@@ -19,7 +19,10 @@ opened the app still sees a question, answers it, and gets the file.
 **Folder sending is v1.** A folder keeps its own name and its subdirectories at
 the receiver, and travels as one manifest with one progress lane and one cancel.
 The question names the tree instead of counting ninety files one by one, and
-each file is still hashed and verified before it gets its real name.
+each file is still hashed and verified before it gets its real name. The tree
+is the regular files inside it: an empty directory is not recreated, and a link
+is skipped rather than followed, so the receiver gets what was in the folder
+and nothing a link pointed at.
 
 **"Stay discoverable" means while the app is open.** No foreground service, no
 persistent notification, no promise the battery has to keep. The receiver lives

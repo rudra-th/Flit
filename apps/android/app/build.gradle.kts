@@ -100,7 +100,12 @@ dependencies {
 
     // The generated Kotlin bindings borrow JNA's cleaner to free Rust objects;
     // everything else in JNA is only used by the FFI caller machinery.
-    implementation("net.java.dev.jna:jna:5.14.0@aar")
+    //
+    // 5.19.1 links libjnidispatch.so for 16 KB pages on every ABI. 5.14.0's
+    // x86_64 copy is 4 KB-aligned, which an Android 15 image with 16 KB pages
+    // cannot load. Flit's own library and every other native file in the APK
+    // are already 16 KB-aligned, so this was the last one out of step.
+    implementation("net.java.dev.jna:jna:5.19.1@aar")
 
     // Walking a SAF tree and mirroring it on disk is DocumentFile's whole job;
     // hand-rolling DocumentsContract queries for nested folders is more code
