@@ -316,6 +316,24 @@ jobs:
           path: apps/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
+      # The two halves that must come from one revision: the generated Kotlin
+      # and the libraries it was generated against. They are ignored by git and
+      # cannot be produced on every host (the NDK and the Android Rust targets
+      # are a big download), so a local build fetches them together from a green
+      # run instead of pairing a fresh binding with an old library. Staged flat
+      # so the artifact unpacks as `ffi/` and `jniLibs/`.
+      - name: Stage the FFI pair
+        run: |
+          mkdir -p "$RUNNER_TEMP/flit-ffi"
+          cp -r apps/android/app/src/main/java/dev/flit/android/ffi "$RUNNER_TEMP/flit-ffi/ffi"
+          cp -r apps/android/app/src/main/jniLibs "$RUNNER_TEMP/flit-ffi/jniLibs"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flit-android-ffi
+          path: ${{ runner.temp }}/flit-ffi
+          if-no-files-found: error
+
       # A tag ships the release build, signed with the one key that must not
       # change: that signature is what lets the next version install over this
       # one. The key is base64 in a secret, and the job fails loudly rather than

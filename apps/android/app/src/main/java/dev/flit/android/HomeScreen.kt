@@ -7,15 +7,18 @@ import android.os.Build
 import android.os.StatFs
 import android.text.format.Formatter
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -38,6 +41,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -69,7 +73,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarDuration
@@ -77,6 +80,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -132,10 +136,11 @@ import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
-/** The two things this app does: send something, and see what arrived. */
+/** The three panels: send something, see what arrived, and change the device. */
 private enum class FlitTab(val label: String) {
     Send("Send"),
     Received("Received"),
+    Settings("Settings"),
 }
 
 /**
@@ -148,18 +153,19 @@ private object FlitInsets {
 }
 
 /**
- * The whole app, one activity, two destinations.
+ * The whole app, one activity, three panels.
  *
  * Send is the working surface: devices one tap away from the file picker.
- * Received is what has landed here. The identity chip in the header opens the
- * sheet where the name, the address, receiving and the build live. Nothing
- * here requires a settings visit to work.
+ * Received is what has landed here. Settings is who this phone is, where it
+ * answers, what it accepts and what build it is. History, from the header,
+ * gathers both directions in one place.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     state: HomeState,
     onRefresh: () -> Unit,
+    onRestartEngine: () -> Unit,
     onRename: (String) -> Unit,
     onNoticeShown: () -> Unit,
     onToggle: (String) -> Unit,
@@ -193,8 +199,8 @@ fun HomeScreen(
     val context = LocalContext.current
     var tab by rememberSaveable { mutableStateOf(FlitTab.Send.name) }
     var renaming by remember { mutableStateOf(false) }
-    /** The identity sheet: name, address, receiving, network, build. */
-    var settings by remember { mutableStateOf(false) }
+    /** The history panel: everything that crossed, both directions. */
+    var historyOpen by rememberSaveable { mutableStateOf(false) }
     var addressing by remember { mutableStateOf(false) }
     var texting by remember { mutableStateOf(false) }
     /** The ledger row whose actions are on the table, if any. */
@@ -302,18 +308,22 @@ fun HomeScreen(
     val active = FlitTab.valueOf(tab)
     val receiveList = rememberLazyListState()
     val sendList = rememberLazyListState()
-    val activeList = if (active == FlitTab.Received) receiveList else sendList
+    val settingsList = rememberLazyListState()
+    val activeList = when (active) {
+        FlitTab.Received -> receiveList
+        FlitTab.Send -> sendList
+        FlitTab.Settings -> settingsList
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         FrostField()
         Column(modifier = Modifier.fillMaxSize()) {
             TopBar(
-                alias = state.device?.alias.orEmpty(),
                 refreshing = state.refreshing && active == FlitTab.Send,
                 showRefresh = active == FlitTab.Send,
                 listState = activeList,
                 onRefresh = onRefresh,
-                onOpenIdentity = { settings = true },
+                onOpenHistory = { historyOpen = true },
             )
 
             Column(modifier = Modifier.weight(1f)) {
@@ -356,6 +366,7 @@ fun HomeScreen(
                             celebrated = celebrated,
                             onCelebrated = { celebrated = it },
                             onToggle = onToggle,
+                            onRetryEngine = onRestartEngine,
                             onPick = { picker.launch(arrayOf("*/*")) },
                             onFolder = { folderPicker.launch(null) },
                             onShare = {
@@ -373,6 +384,17 @@ fun HomeScreen(
                             onRemovePayload = onRemovePayload,
                             onClearPayload = onClearPayload,
                             onCancelFolder = onCancelFolder,
+                        )
+                        FlitTab.Settings -> SettingsTab(
+                            state = state,
+                            listState = settingsList,
+                            onRename = { renaming = true },
+                            onSetAutoAccept = onSetAutoAccept,
+                            onSetDesign = onSetDesign,
+                            onForgetTrusted = onForgetTrusted,
+                            onChooseFolder = { receivePicker.launch(null) },
+                            onForgetFolder = onForgetReceiveTree,
+                            onSay = onSay,
                         )
                     }
                 }
@@ -428,36 +450,30 @@ fun HomeScreen(
             )
         }
 
-        if (settings) {
-            ModalBottomSheet(
-                onDismissRequest = { settings = false },
-                // The sheet is its own sheet of glass; the platform's surface
-                // would put a second, opaque card under it.
-                containerColor = Color.Transparent,
-                scrimColor = Color.Black.copy(alpha = 0.32f),
-                shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp),
-                dragHandle = { SheetHandle() },
-            ) {
-                GlassSurface(
-                    modifier = Modifier.fillMaxWidth(),
-                    thickness = GlassThickness.Sheet,
-                    shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp),
-                ) {
-                    SettingsSheet(
-                        state = state,
-                        onRename = {
-                            settings = false
-                            renaming = true
-                        },
-                        onSetAutoAccept = onSetAutoAccept,
-                        onSetDesign = onSetDesign,
-                        onForgetTrusted = onForgetTrusted,
-                        onChooseFolder = { receivePicker.launch(null) },
-                        onForgetFolder = onForgetReceiveTree,
-                        onSay = onSay,
-                    )
-                }
-            }
+        // History is a step, not a sheet: it takes the whole screen, tab bar
+        // included, and comes in from the side like the next screen would.
+        val panelReduceMotion = rememberReduceMotion()
+        AnimatedVisibility(
+            visible = historyOpen,
+            enter = if (panelReduceMotion) {
+                fadeIn(tween(120))
+            } else {
+                fadeIn(tween(200)) + slideInHorizontally(tween(260)) { it / 6 }
+            },
+            exit = if (panelReduceMotion) {
+                fadeOut(tween(120))
+            } else {
+                fadeOut(tween(140)) + slideOutHorizontally(tween(200)) { it / 6 }
+            },
+        ) {
+            HistoryPanel(
+                state = state,
+                onDismiss = { historyOpen = false },
+                onFileActions = { file ->
+                    historyOpen = false
+                    fileActions = file
+                },
+            )
         }
 
         fileActions?.let { file ->
@@ -492,18 +508,17 @@ fun HomeScreen(
 }
 
 /**
- * Wordmark, the identity chip, and the look-again control where it is
- * meaningful. The chip is the only way into identity, receiving and the
- * network, so the header stays about where you are.
+ * Wordmark, the way into history, and look-again where it is meaningful. Every
+ * panel shares it, so the header is about what the app holds rather than where
+ * the person is standing.
  */
 @Composable
 private fun TopBar(
-    alias: String,
     refreshing: Boolean,
     showRefresh: Boolean,
     listState: LazyListState?,
     onRefresh: () -> Unit,
-    onOpenIdentity: () -> Unit,
+    onOpenHistory: () -> Unit,
 ) {
     val colors = FlitPalette.colors
     val glass = FlitGlassPalette.colors
@@ -566,26 +581,8 @@ private fun TopBar(
 
             Spacer(Modifier.width(4.dp))
 
-            Row(
-                modifier = Modifier
-                    .height(44.dp)
-                    .clip(CircleShape)
-                    .pressClick(
-                        onClickLabel = "This device",
-                        role = Role.Button,
-                        onClick = onOpenIdentity,
-                    )
-                    .padding(start = 3.dp, end = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Monogram(name = alias.ifBlank { "Flit" }, size = 30)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = alias.ifBlank { "This device" },
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            IconTap(label = "History", onClick = onOpenHistory) {
+                HistoryGlyph(tint = colors.ink2)
             }
         }
     }
@@ -651,9 +648,9 @@ private fun IconTap(
 // ---------------------------------------------------------------- Receive --
 
 /**
- * This phone, first: who it is and what it has received. The avatar is the
- * ink circle with the name's initials — the one place the app draws itself
- * as a thing, because this is the screen other devices send to.
+ * This phone's live receive face: whether it is discoverable, and what has
+ * landed. The identity itself lives in Settings, so this panel is about the
+ * moment rather than the device.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -690,49 +687,13 @@ private fun ReceiveTab(
             bottom = FlitInsets.BarClearance,
         ),
     ) {
-        item(key = "hero") {
-            GlassSurface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 16.dp),
-                thickness = GlassThickness.Panel,
-                shape = RoundedCornerShape(28.dp),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Avatar(alias = state.device?.alias)
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        text = "This device",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.ink3,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = state.device?.alias ?: "Starting\u2026",
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "phone \u00b7 " + shortFingerprint(state.device?.fingerprint.orEmpty()),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.ink3,
-                    )
-                }
-            }
-        }
-
         item(key = "note") {
             val listening = state.device?.discovery == "running"
             val accent = MaterialTheme.colorScheme.primary
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 12.dp),
+                    .padding(top = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Row(
@@ -772,6 +733,50 @@ private fun ReceiveTab(
             }
         }
 
+        // Asked here, once, and not on first launch: a permission dialog before
+        // the person has received anything is a dialog about nothing. It comes
+        // before the ledger because it is about the next arrival, not about a
+        // file that is already on disk. After a no the row is gone for good —
+        // the system will not ask again either.
+        if (askNotices) {
+            item(key = "notices") {
+                GlassSurface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 20.dp),
+                    thickness = GlassThickness.Panel,
+                    shape = RoundedCornerShape(24.dp),
+                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.06f),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Get told when a file arrives",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "One notification for an offer, and one when " +
+                                    "a file has landed.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.ink3,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        TextButton(onClick = onAllowNotices) {
+                            Text("Allow", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            }
+        }
+
         item(key = "received") {
             SectionHeading(
                 title = "Received",
@@ -781,37 +786,6 @@ private fun ReceiveTab(
                     else -> "${state.received.size} files"
                 },
             )
-        }
-
-        // Asked here, once, and not on first launch: a permission dialog before
-        // the person has received anything is a dialog about nothing. After a
-        // no the row is gone for good — the system will not ask again either.
-        if (askNotices) {
-            item(key = "notices") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp, bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Get told when a file arrives",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = "One notification for an offer, and one when a " +
-                                "file has landed.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.ink3,
-                        )
-                    }
-                    TextButton(onClick = onAllowNotices) {
-                        Text("Allow", style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-            }
         }
 
         // A copy is written out as each file lands, so the answer to "where did
@@ -960,6 +934,7 @@ private fun SendTab(
     celebrated: ULong?,
     onCelebrated: (ULong) -> Unit,
     onToggle: (String) -> Unit,
+    onRetryEngine: () -> Unit,
     onPick: () -> Unit,
     onFolder: () -> Unit,
     onShare: () -> Unit,
@@ -976,6 +951,14 @@ private fun SendTab(
     onCancelFolder: () -> Unit,
 ) {
     val lanes = state.transfers.filterNot { it.id == state.accepted?.id }
+
+    // Lanes sit above the list's anchor, so a new one can arrive already half
+    // above the viewport. Starting a transfer is the one moment the list should
+    // follow the app rather than the thumb.
+    val newest = state.transfers.firstOrNull()?.id
+    LaunchedEffect(newest) {
+        if (newest != null) listState.animateScrollToItem(0)
+    }
 
     Column(
         modifier = Modifier
@@ -1020,7 +1003,10 @@ private fun SendTab(
 
             if (state.error != null) {
                 item(key = "error") {
-                    ErrorPanel(message = state.error, onRetry = onPick)
+                    // Retry restarts the receiver. It used to open the file
+                    // picker, which is the one thing a person whose app will
+                    // not start does not want.
+                    ErrorPanel(message = state.error, onRetry = onRetryEngine)
                 }
             }
 
@@ -1245,7 +1231,10 @@ private fun TransferPanel(
 
     val detail = when {
         transfer.problem != null && transfer.finished -> "$counts made it."
+        // The engine's error is a fragment ("nobody answered the offer on the
+        // other device"); as a standalone line it reads as a sentence.
         transfer.problem != null -> transfer.problem.orEmpty()
+            .replaceFirstChar { it.uppercaseChar() }
         transfer.cancelled ->
             if (receiving) "Stopped. What arrived is in Received." else "Stopped. Nothing else was sent."
         transfer.finished ->
@@ -1757,7 +1746,9 @@ private fun SendDock(
     val canSend = enabled && payload.isNotEmpty() && (typed != null || deviceCount > 0)
     val reason = when {
         !enabled -> null
-        payload.isEmpty() -> "Choose something to send."
+        // The dock's own sentence already says this when there is nothing
+        // chosen; repeating it beside three buttons made both hard to read.
+        payload.isEmpty() -> null
         typed == null && deviceCount == 0 -> "Choose a device first."
         else -> null
     }
@@ -1820,9 +1811,18 @@ private fun SendDock(
             }
 
             if (payload.isEmpty()) {
+                // The sentence has to agree with the line above it: telling
+                // someone to tick a device they have already ticked reads like
+                // the app is not listening.
+                val chosen = typed != null || deviceCount > 0
                 Text(
-                    text = "Nothing chosen yet. Pick files or write a message, then " +
-                        "tick a device above.",
+                    text = if (chosen) {
+                        "Nothing chosen yet. Pick files or write a message, and they " +
+                            "go to the device ticked above."
+                    } else {
+                        "Nothing chosen yet. Pick files or write a message, then " +
+                            "tick a device above."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.ink3,
                     modifier = Modifier.padding(top = 8.dp, end = 8.dp),
@@ -1874,13 +1874,16 @@ private fun SendDock(
                     DockAction(label = "Folder", onClick = onFolder, tint = accent)
                     DockAction(label = "Message", onClick = onText, tint = accent)
                     Spacer(Modifier.weight(1f))
-                    if (reason != null) {
-                        Text(
-                            text = reason,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.ink3,
-                        )
-                    }
+                }
+                // Its own line: sharing a row with three buttons made every
+                // word of it wrap.
+                if (reason != null) {
+                    Text(
+                        text = reason,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.ink3,
+                        modifier = Modifier.padding(start = 8.dp, top = 2.dp),
+                    )
                 }
             }
 
@@ -1992,38 +1995,18 @@ private fun DockAction(
     }
 }
 
-// --------------------------------------------------------------- identity --
+// --------------------------------------------------------------- settings --
+
 
 /**
- * The sheet's grabber. It rides above the glass rather than on it, so the top
- * edge of the material stays a clean corner and the handle is only ever the
- * thing a thumb goes looking for.
+ * Who this phone is, and what it does with what arrives. Every group is a sheet
+ * of glass with its name above it: the page is long, so the eye needs landmarks
+ * more than it needs another list.
  */
 @Composable
-private fun SheetHandle() {
-    val colors = FlitPalette.colors
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(28.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(width = 36.dp, height = 4.dp)
-                .background(colors.ink3.copy(alpha = 0.4f), CircleShape),
-        )
-    }
-}
-
-/**
- * The identity sheet: who this phone is, where it answers, what it accepts,
- * and the network behind it. It is the only place settings exist, which is why
- * nothing else in the app has a settings button.
- */
-@Composable
-private fun SettingsSheet(
+private fun SettingsTab(
     state: HomeState,
+    listState: LazyListState,
     onRename: () -> Unit,
     onSetAutoAccept: (Boolean) -> Unit,
     onSetDesign: (String) -> Unit,
@@ -2043,292 +2026,273 @@ private fun SettingsSheet(
                 .versionName
         }.getOrNull()
     }
+    val copy: (String, String) -> Unit = { text, said ->
+        clipboard.setText(AnnotatedString(text))
+        Toast.makeText(context, said, Toast.LENGTH_SHORT).show()
+    }
 
     LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 28.dp),
+        modifier = Modifier.fillMaxSize(),
+        state = listState,
+        contentPadding = PaddingValues(
+            start = 20.dp,
+            end = 20.dp,
+            bottom = FlitInsets.BarClearance,
+        ),
     ) {
         item(key = "identity") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp),
+                    .padding(top = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Monogram(name = device?.alias.orEmpty(), size = 56)
-                Spacer(Modifier.width(14.dp))
-                Text(
-                    text = device?.alias ?: "This device",
-                    style = MaterialTheme.typography.displaySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = onRename) {
-                    Text("Change")
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "Other devices see this name. Anyone can type any name, so " +
-                    "the fingerprint \u2014 not the name \u2014 is what Flit pins on the first send.",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.ink3,
-            )
-        }
-
-        item(key = "fingerprint") {
-            Spacer(Modifier.height(20.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Fingerprint",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.ink3,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(device?.fingerprint.orEmpty()))
-                        Toast.makeText(context, "Fingerprint copied", Toast.LENGTH_SHORT).show()
-                    },
-                ) {
-                    Text("Copy")
-                }
-            }
-            Text(
-                text = groupedFingerprint(device?.fingerprint.orEmpty()),
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.5.sp,
-                lineHeight = 18.sp,
-                letterSpacing = 0.2.sp,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "Other devices pin this, not the name.",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.ink3,
-            )
-        }
-
-        item(key = "address") {
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+                Monogram(name = device?.alias.orEmpty(), size = 62)
+                Spacer(Modifier.width(16.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Address",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.ink3,
-                    )
-                    Text(
-                        text = device?.addr.orEmpty(),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.5.sp,
-                    )
-                }
-                TextButton(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(device?.addr.orEmpty()))
-                        Toast.makeText(context, "Address copied", Toast.LENGTH_SHORT).show()
-                    },
-                ) {
-                    Text("Copy")
-                }
-            }
-        }
-
-        item(key = "save-to") {
-            SectionHeading(title = "Save to", trailing = null)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = state.receiveTreeName ?: "Flit's folders",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = device?.alias ?: "This device",
+                        style = MaterialTheme.typography.displaySmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = if (state.receiveTreeName == null) {
-                            "Files land in the Files app: Download/Flit, Pictures/Flit, " +
-                                "Movies/Flit."
-                        } else {
-                            "Copies land in this folder. Flit keeps its own copy for " +
-                                "opening and deleting."
-                        },
+                        text = "This phone",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.ink3,
                     )
                 }
-                TextButton(onClick = onChooseFolder) {
-                    Text("Choose")
+                TextButton(onClick = onRename) {
+                    Text("Change")
                 }
             }
-            if (state.receiveTreeName != null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onForgetFolder) {
-                        Text("Forget folder")
-                    }
-                    Text(
-                        text = "Copies already made stay where they are.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.ink3,
-                    )
-                }
+            Text(
+                text = "Other devices see this name. Anyone can type any name, so " +
+                    "the fingerprint \u2014 not the name \u2014 is what Flit pins on " +
+                    "the first send.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.ink3,
+                modifier = Modifier.padding(top = 10.dp, start = 2.dp, end = 2.dp),
+            )
+        }
+
+        item(key = "this-phone") {
+            SettingsCard(title = "Identity") {
+                SettingLine(
+                    title = "Fingerprint",
+                    detail = groupedFingerprint(device?.fingerprint.orEmpty()),
+                    mono = true,
+                    actionLabel = "Copy",
+                    onAction = { copy(device?.fingerprint.orEmpty(), "Fingerprint copied") },
+                )
+                CardRule()
+                Text(
+                    text = "Other devices pin this, not the name. Compare it out " +
+                        "loud the first time you send.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.ink3,
+                    modifier = Modifier.padding(top = 10.dp, bottom = 12.dp),
+                )
             }
         }
 
         item(key = "network") {
-            SectionHeading(title = "Network", trailing = null)
-            val verdict = when (device?.discovery) {
-                "running" -> "Ready on this Wi-Fi"
-                "unavailable" -> "Multicast is blocked"
-                null -> "Starting\u2026"
-                else -> "Discovery is off"
-            }
-            Text(
-                text = verdict,
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.ink2,
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = device?.addr.orEmpty(),
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.5.sp,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(device?.addr.orEmpty()))
-                        Toast.makeText(context, "Address copied", Toast.LENGTH_SHORT).show()
-                    },
+            SettingsCard(title = "Network") {
+                val dot = when (device?.discovery) {
+                    "running" -> MaterialTheme.colorScheme.primary
+                    "unavailable" -> colors.caution
+                    else -> colors.ink3
+                }
+                val verdict = when (device?.discovery) {
+                    "running" -> "Ready on this Wi\u2011Fi"
+                    "unavailable" -> "Multicast is blocked"
+                    null -> "Starting\u2026"
+                    else -> "Discovery is off"
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Copy")
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .background(dot, CircleShape),
+                    )
+                    Spacer(Modifier.width(9.dp))
+                    Text(
+                        text = verdict,
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                }
+                CardRule()
+                SettingLine(
+                    title = "Address",
+                    detail = device?.addr.orEmpty(),
+                    mono = true,
+                    actionLabel = "Copy",
+                    onAction = { copy(device?.addr.orEmpty(), "Address copied") },
+                )
+                Text(
+                    text = if (device?.discovery == "unavailable") {
+                        "Discovery is how other devices find this one; receiving is " +
+                            "not affected. The other device can send to the address above."
+                    } else {
+                        "Discovery is how other devices find this one. Nothing about " +
+                            "it leaves the network."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.ink3,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
+                )
+            }
+        }
+
+        item(key = "save-to") {
+            SettingsCard(title = "Save to") {
+                SettingLine(
+                    title = state.receiveTreeName ?: "Flit's folders",
+                    detail = if (state.receiveTreeName == null) {
+                        "Files land in the Files app: Download/Flit, Pictures/Flit, " +
+                            "Movies/Flit."
+                    } else {
+                        "Copies land in this folder. Flit keeps its own copy for " +
+                            "opening and deleting."
+                    },
+                    actionLabel = "Choose",
+                    onAction = onChooseFolder,
+                )
+                if (state.receiveTreeName != null) {
+                    CardRule()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(onClick = onForgetFolder) {
+                            Text("Forget folder")
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Copies already made stay where they are.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.ink3,
+                        )
+                    }
                 }
             }
-            Text(
-                text = if (device?.discovery == "unavailable") {
-                    "Discovery is how other devices find this one; receiving is not affected. " +
-                        "The other device can send to the address above."
-                } else {
-                    "Discovery is how other devices find this one. Nothing about it leaves the network."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.ink3,
-                modifier = Modifier.padding(top = 2.dp),
-            )
         }
 
         item(key = "design") {
-            SectionHeading(title = "Design", trailing = null)
-            val youAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-            val glass = FlitGlassPalette.colors
-            val scheme = MaterialTheme.colorScheme
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 2.dp)
-                    .height(IntrinsicSize.Max),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                DesignTile(
-                    title = "Flit",
-                    detail = "Frosted glass, the same on every phone",
-                    selected = state.design != Design.MATERIAL_YOU,
-                    swatch = listOf(
-                        glass.bloomA.copy(alpha = 1f),
-                        glass.bloomB.copy(alpha = 1f),
-                        glass.bloomC.copy(alpha = 1f),
-                    ),
-                    onClick = { onSetDesign(Design.DEFAULT) },
-                )
-                DesignTile(
-                    title = "Material You",
-                    detail = if (youAvailable) {
-                        "Frosted glass in the wallpaper's colours"
-                    } else {
-                        "Needs Android 12 or later; this phone keeps Flit's colours."
-                    },
-                    selected = state.design == Design.MATERIAL_YOU && youAvailable,
-                    enabled = youAvailable,
-                    swatch = listOf(
-                        scheme.primary,
-                        scheme.secondary,
-                        scheme.tertiary,
-                    ),
-                    onClick = { onSetDesign(Design.MATERIAL_YOU) },
-                )
-            }
-        }
-
-        item(key = "consent") {
-            SectionHeading(title = "Receiving", trailing = null)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    // The label is in the column; the row is the switch, so a
-                    // tap anywhere on the sentence flips it and TalkBack reads
-                    // the sentence as the switch's name.
-                    .pressToggle(
-                        value = state.autoAccept,
-                        role = Role.Switch,
-                        onValueChange = onSetAutoAccept,
+            SettingsCard(title = "Design") {
+                val youAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                val glass = FlitGlassPalette.colors
+                val scheme = MaterialTheme.colorScheme
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp, bottom = 10.dp)
+                        .height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    DesignTile(
+                        title = "Flit",
+                        detail = "Frosted glass, the same on every phone",
+                        selected = state.design != Design.MATERIAL_YOU,
+                        swatch = listOf(
+                            glass.bloomA.copy(alpha = 1f),
+                            glass.bloomB.copy(alpha = 1f),
+                            glass.bloomC.copy(alpha = 1f),
+                        ),
+                        onClick = { onSetDesign(Design.DEFAULT) },
                     )
-                    .padding(end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Accept files without asking",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "Off asks before every send, apart from the devices " +
-                            "you trusted below.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.ink3,
+                    DesignTile(
+                        title = "Material You",
+                        detail = if (youAvailable) {
+                            "Frosted glass in the wallpaper's colours"
+                        } else {
+                            "Needs Android 12 or later; this phone keeps Flit's colours."
+                        },
+                        selected = state.design == Design.MATERIAL_YOU && youAvailable,
+                        enabled = youAvailable,
+                        swatch = listOf(
+                            scheme.primary,
+                            scheme.secondary,
+                            scheme.tertiary,
+                        ),
+                        onClick = { onSetDesign(Design.MATERIAL_YOU) },
                     )
                 }
-                Switch(
-                    checked = state.autoAccept,
-                    onCheckedChange = null,
-                    modifier = Modifier.clearAndSetSemantics { },
-                )
             }
         }
 
-        item(key = "trusted") {
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = "Trusted devices",
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.ink3,
-            )
-            Spacer(Modifier.height(2.dp))
-            if (state.trusted.isEmpty()) {
+        item(key = "receiving") {
+            SettingsCard(title = "Receiving") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp, bottom = 8.dp)
+                        // The label is in the column; the row is the switch, so a
+                        // tap anywhere on the sentence flips it and TalkBack reads
+                        // the sentence as the switch's name.
+                        .pressToggle(
+                            value = state.autoAccept,
+                            role = Role.Switch,
+                            onValueChange = onSetAutoAccept,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Accept files without asking",
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "Off asks before every send, apart from the devices " +
+                                "you trusted below.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.ink3,
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Switch(
+                        checked = state.autoAccept,
+                        onCheckedChange = null,
+                        // The stock switch is white on a white sheet in this
+                        // theme; these colours keep the track a drawn thing in
+                        // both light and night.
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = MaterialTheme.colorScheme.primary,
+                            checkedBorderColor = Color.Transparent,
+                            uncheckedThumbColor = MaterialTheme.colorScheme.onBackground
+                                .copy(alpha = 0.62f),
+                            uncheckedTrackColor = colors.ink3.copy(alpha = 0.20f),
+                            uncheckedBorderColor = Color.Transparent,
+                        ),
+                        modifier = Modifier.clearAndSetSemantics { },
+                    )
+                }
+                CardRule()
                 Text(
-                    text = "None yet. Tick \u201cAlways accept\u201d on a transfer to add one.",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "Trusted devices",
+                    style = MaterialTheme.typography.labelSmall,
                     color = colors.ink3,
-                    modifier = Modifier.padding(top = 2.dp),
+                    modifier = Modifier.padding(top = 12.dp),
                 )
-            } else {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                if (state.trusted.isEmpty()) {
+                    Text(
+                        text = "None yet. Tick \u201cAlways accept\u201d on a transfer " +
+                            "to add one.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.ink3,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
+                    )
+                } else {
                     state.trusted.forEach { fingerprint ->
                         // A live peer name is the current one; the saved
                         // name keeps the row legible when that device is
@@ -2341,7 +2305,7 @@ private fun SettingsSheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 52.dp),
+                                .heightIn(min = 54.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
@@ -2363,47 +2327,315 @@ private fun SettingsSheet(
                             }
                         }
                     }
-                }
-            }
-        }
-
-        item(key = "updates") {
-            Spacer(Modifier.height(20.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Check for updates",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        text = "Opens the release page in your browser. Installing " +
-                            "stays a deliberate sideload.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.ink3,
-                    )
-                }
-                TextButton(onClick = { openReleases(context, onSay) }) {
-                    Text("Open")
+                    Spacer(Modifier.height(4.dp))
                 }
             }
         }
 
         item(key = "about") {
-            Spacer(Modifier.height(24.dp))
+            SettingsCard(title = "About") {
+                SettingLine(
+                    title = "Check for updates",
+                    detail = "Opens the release page in your browser. Installing stays " +
+                        "a deliberate sideload.",
+                    actionLabel = "Open",
+                    onAction = { openReleases(context, onSay) },
+                )
+                CardRule()
+                Text(
+                    text = "Flit $version \u00b7 preview. Files stay on the devices; " +
+                        "transfers are encrypted on this Wi\u2011Fi.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.ink3,
+                    modifier = Modifier.padding(top = 10.dp, bottom = 12.dp),
+                )
+            }
+        }
+
+        item(key = "tail") {
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+/**
+ * A named group of settings: the quiet word above, then one sheet of glass
+ * holding the rows. Rows are ordinary children, so a group can be a field, a
+ * switch or a list without knowing it is inside a card.
+ */
+@Composable
+private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    SectionHeading(title = title, trailing = null)
+    GlassSurface(
+        modifier = Modifier.fillMaxWidth(),
+        thickness = GlassThickness.Panel,
+        shape = RoundedCornerShape(26.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            content = content,
+        )
+    }
+}
+
+/** The hairline between two rows of the same card. */
+@Composable
+private fun CardRule() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp)
+            .height(1.dp)
+            .background(FlitPalette.colors.line.copy(alpha = 0.7f)),
+    )
+}
+
+/**
+ * One line inside a settings card: a name, a sentence under it, and at most one
+ * button at the right. The button is the control, not the row, so scrolling
+ * past a setting never changes it.
+ */
+@Composable
+private fun SettingLine(
+    title: String,
+    detail: String,
+    mono: Boolean = false,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    val colors = FlitPalette.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .padding(top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "About",
-                style = MaterialTheme.typography.labelSmall,
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = detail,
+                style = if (mono) {
+                    MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.5.sp,
+                        lineHeight = 17.sp,
+                        letterSpacing = 0.2.sp,
+                    )
+                } else {
+                    MaterialTheme.typography.bodySmall
+                },
                 color = colors.ink3,
+            )
+        }
+        if (actionLabel != null && onAction != null) {
+            Spacer(Modifier.width(10.dp))
+            TextButton(onClick = onAction) {
+                Text(actionLabel, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- History --
+
+/**
+ * Everything that crossed: the sends this session started above, the files on
+ * disk below. A receive appears once, as the file it left, so the two lists
+ * never describe the same byte twice.
+ *
+ * A panel rather than a sheet: the list can be long, and a tall sheet leaves
+ * half a header showing above it. This arrives like the next screen and leaves
+ * the same way, with the tab bar underneath.
+ */
+@Composable
+private fun HistoryPanel(
+    state: HomeState,
+    onDismiss: () -> Unit,
+    onFileActions: (ReceivedFile) -> Unit,
+) {
+    val colors = FlitPalette.colors
+    val sends = state.transfers.filter { it.direction == "send" }
+    BackHandler(onBack = onDismiss)
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        FrostField()
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            // The same 60 dp band as the app's header, so the wordmark's place
+            // is taken by the title rather than by a second kind of chrome.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .height(60.dp)
+                    .padding(start = 8.dp, end = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconTap(label = "Back to Flit", onClick = onDismiss) {
+                    BackGlyph(tint = colors.ink2)
+                }
+                Spacer(Modifier.width(2.dp))
+                Text(
+                    text = "History",
+                    style = MaterialTheme.typography.displaySmall,
+                )
+            }
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 20.dp,
+                    end = 20.dp,
+                    bottom = 32.dp,
+                ),
+            ) {
+                item(key = "history-note") {
+                    Text(
+                        text = "Sends from this session, and everything that has " +
+                            "landed on this phone.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.ink3,
+                    )
+                }
+
+                if (sends.isEmpty() && state.received.isEmpty()) {
+                    item(key = "history-empty") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 56.dp, bottom = 32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            val accent = MaterialTheme.colorScheme.primary
+                            EmptyGlyph(
+                                near = accent.copy(alpha = 0.5f),
+                                far = colors.ink3.copy(alpha = 0.18f),
+                            )
+                            Spacer(Modifier.height(18.dp))
+                            Text(
+                                text = "Nothing has crossed yet",
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "Send something to another device, or wait for " +
+                                    "one to send to this phone.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.ink2,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 24.dp),
+                            )
+                        }
+                    }
+                }
+
+                if (sends.isNotEmpty()) {
+                    item(key = "history-sent-head") {
+                        SectionHeading(
+                            title = "Sent from this phone",
+                            trailing = if (sends.size == 1) "1 send" else "${sends.size} sends",
+                        )
+                    }
+                    items(sends, key = { "send${it.id}" }) { transfer ->
+                        HistorySendRow(transfer = transfer)
+                    }
+                }
+
+                if (state.received.isNotEmpty()) {
+                    item(key = "history-received-head") {
+                        SectionHeading(
+                            title = "Received",
+                            trailing = if (state.received.size == 1) {
+                                "1 file"
+                            } else {
+                                "${state.received.size} files"
+                            },
+                        )
+                    }
+                    ledgerRows(state.received).forEach { row ->
+                        when (row) {
+                            is LedgerRow.Day -> item(key = "hday${row.label}") {
+                                DayDivider(row.label)
+                            }
+                            is LedgerRow.File -> item(
+                                key = "hfile${row.file.name}${row.file.modified}",
+                            ) {
+                                ReceivedRow(
+                                    file = row.file,
+                                    copy = state.copies[row.file.name],
+                                    onActions = onFileActions,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** One send in history: what left, how much of it, and where it ended. */
+@Composable
+private fun HistorySendRow(transfer: TransferUi) {
+    val colors = FlitPalette.colors
+    val context = LocalContext.current
+    val accent = MaterialTheme.colorScheme.primary
+    val danger = MaterialTheme.colorScheme.error
+    val status = when {
+        transfer.cancelled -> "Stopped"
+        transfer.problem != null -> "Failed"
+        transfer.finished -> "Sent"
+        else -> "In progress"
+    }
+    val size = when {
+        transfer.total > 0L -> Formatter.formatShortFileSize(context, transfer.total)
+        transfer.sent > 0L -> Formatter.formatShortFileSize(context, transfer.sent)
+        else -> null
+    }
+    val detail = listOfNotNull(size, status).joinToString(" \u00b7 ")
+    val settled = transfer.done
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .background(accent.copy(alpha = 0.10f), RoundedCornerShape(13.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            SendGlyph(tint = accent)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = transfer.label,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = "Flit $version \u00b7 preview. Files stay on the devices; " +
-                    "transfers are encrypted on this Wi-Fi.",
+                text = detail,
                 style = MaterialTheme.typography.bodySmall,
-                color = colors.ink3,
+                color = if (settled && (transfer.cancelled || transfer.problem != null)) {
+                    danger
+                } else {
+                    colors.ink3
+                },
             )
         }
     }
@@ -2511,7 +2743,6 @@ private fun BottomBar(
 ) {
     val colors = FlitPalette.colors
     val accent = MaterialTheme.colorScheme.primary
-    val view = LocalView.current
     val reduceMotion = rememberReduceMotion()
 
     GlassSurface(
@@ -2520,9 +2751,9 @@ private fun BottomBar(
         shape = CircleShape,
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(6.dp)) {
-            val itemWidth = maxWidth / 2
+            val itemWidth = maxWidth / FlitTab.entries.size
             val pillX by animateDpAsState(
-                targetValue = if (active == FlitTab.Send) 0.dp else itemWidth,
+                targetValue = itemWidth * active.ordinal,
                 animationSpec = if (reduceMotion) {
                     snap()
                 } else {
@@ -2553,15 +2784,12 @@ private fun BottomBar(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            // Two tabs, one selected: without the selected state
-                            // TalkBack cannot say which tab is the current one.
+                            // Three tabs, one selected: without the selected state
+                            // TalkBack cannot say which panel is the current one.
                             .pressSelect(
                                 selected = selected,
                                 role = Role.Tab,
-                                onClick = {
-                                    FlitHaptics.tick(view)
-                                    onSelect(item)
-                                },
+                                onClick = { onSelect(item) },
                             ),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
@@ -2569,6 +2797,7 @@ private fun BottomBar(
                         when (item) {
                             FlitTab.Send -> SendGlyph(tint = tint)
                             FlitTab.Received -> RadarGlyph(tint = tint)
+                            FlitTab.Settings -> SlidersGlyph(tint = tint)
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
@@ -3325,12 +3554,26 @@ private fun AccentCapsule(
     val accent = MaterialTheme.colorScheme.primary
     val view = LocalView.current
 
+    // A disabled capsule is an outline on glass, not a grey bar: it keeps the
+    // shape of the thing it will become, and the fill arrives when it does.
+    val fill by animateColorAsState(
+        targetValue = if (enabled) accent else colors.ink3.copy(alpha = 0.06f),
+        animationSpec = tween(180),
+        label = "capsuleFill",
+    )
+    val outline by animateColorAsState(
+        targetValue = if (enabled) Color.Transparent else colors.ink3.copy(alpha = 0.20f),
+        animationSpec = tween(180),
+        label = "capsuleOutline",
+    )
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(52.dp)
             .clip(CircleShape)
-            .background(if (enabled) accent else colors.ink3.copy(alpha = 0.12f))
+            .background(fill)
+            .border(1.dp, outline, CircleShape)
             .pressClick(
                 enabled = enabled,
                 onClickLabel = onClickLabel,
@@ -3348,7 +3591,8 @@ private fun AccentCapsule(
             color = if (enabled) {
                 MaterialTheme.colorScheme.onPrimary
             } else {
-                colors.ink3
+                // Muted, not invisible: a disabled Send still says what it is.
+                colors.ink2
             },
         )
     }
@@ -3569,6 +3813,60 @@ private fun RefreshGlyph(tint: Color) {
             color = tint,
             start = tip,
             end = Offset(tip.x, tip.y + size.height * 0.20f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+/** An arrow pointing back into the app. */
+@Composable
+private fun BackGlyph(tint: Color) {
+    Canvas(Modifier.size(20.dp)) {
+        val stroke = 1.8.dp.toPx()
+        drawLine(
+            color = tint,
+            start = Offset(size.width * 0.62f, size.height * 0.20f),
+            end = Offset(size.width * 0.32f, size.height * 0.50f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = tint,
+            start = Offset(size.width * 0.32f, size.height * 0.50f),
+            end = Offset(size.width * 0.62f, size.height * 0.80f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+/**
+ * A clock face: history, without a gear or a list.
+ */
+@Composable
+private fun HistoryGlyph(tint: Color) {
+    Canvas(Modifier.size(20.dp)) {
+        val stroke = 1.6.dp.toPx()
+        val inset = stroke
+        drawCircle(
+            color = tint,
+            radius = (size.width - inset * 2) / 2f,
+            center = Offset(size.width / 2f, size.height / 2f),
+            style = Stroke(width = stroke),
+        )
+        // Ten past two: a clock that is obviously a picture of a clock.
+        drawLine(
+            color = tint,
+            start = Offset(size.width * 0.5f, size.height * 0.5f),
+            end = Offset(size.width * 0.5f, size.height * 0.26f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = tint,
+            start = Offset(size.width * 0.5f, size.height * 0.5f),
+            end = Offset(size.width * 0.70f, size.height * 0.60f),
             strokeWidth = stroke,
             cap = StrokeCap.Round,
         )

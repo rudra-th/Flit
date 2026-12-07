@@ -45,6 +45,26 @@ class GlassMathTest {
     }
 
     @Test
+    fun every_light_text_tone_clears_four_and_a_half_on_the_bare_field() {
+        // Not every word sits on glass: section names, explanations and the
+        // header are painted straight onto the ground and its blooms. The
+        // deeper porcelain is only an improvement if this stays true.
+        val fields = mutableListOf(FlitValues.Ground)
+        for ((bloom, alpha) in listOf(
+            FlitValues.BloomAccent to FlitValues.BloomAccentAlpha,
+            FlitValues.BloomCool to FlitValues.BloomCoolAlpha,
+            FlitValues.BloomWarm to FlitValues.BloomWarmAlpha,
+        )) {
+            fields += GlassMath.blend(bloom, FlitValues.Ground, alpha)
+        }
+        for (field in fields) {
+            assertTrue("ink on $field", GlassMath.contrastRatio(FlitValues.Ink, field) >= 4.5)
+            assertTrue("ink2 on $field", GlassMath.contrastRatio(FlitValues.Ink2, field) >= 4.5)
+            assertTrue("ink3 on $field", GlassMath.contrastRatio(FlitValues.Ink3, field) >= 4.5)
+        }
+    }
+
+    @Test
     fun every_dark_text_tone_clears_four_and_a_half_on_every_bloom() {
         val blooms = listOf(
             FlitValues.NightBloomAccent to FlitValues.NightBloomAccentAlpha,

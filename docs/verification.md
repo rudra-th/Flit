@@ -336,14 +336,14 @@ instead of replacing it: the wallpaper's primary becomes the accent and its
 containers become the blooms.
 
 Nothing large inverts any more. The selected device, the send tray, the transfer
-card, the browser share panel and the settings sheet were all near-black slabs
+card, the browser share panel and the settings panel were all near-black slabs
 with white text in light mode; they are glass now, and emphasis is an accent
 wash or one elevation step rather than a value flip.
 
 Motion is spring-first, because a spring can be caught mid-flight and a duration
 cannot. Press feedback is a 0.975 scale that starts on pointer-down, selection is
 a ring that fills into an accent circle whose tick draws itself, the tab pill
-slides between its two halves on a spring while the outgoing screen fades and the
+slides between its entries on a spring while the outgoing screen fades and the
 incoming one slides 8 dp from the direction of travel, the transfer's completion
 is one check drawn along its path with a single halo and one haptic, and
 entrances are staggered by index. Nothing loops except two things with a reason:
@@ -363,45 +363,102 @@ above it, so the last ledger row, the last payload row and the send button are
 always reachable; that clearance is one named constant in the screen, so the
 places that need it cannot drift apart.
 
+Navigation is three peers, not two and a sheet: Send, Received and Settings,
+each with its own screen, and the pill's width is the capsule's divided by the
+number of entries so a fourth would fit without a retune. Settings is the page
+it always was, with its sections as cards on the same glass as everything else —
+Identity, Fingerprint, Network, Save to, Design, Receiving, About — instead of a
+sheet hanging off Received. The identity chip left the header with it: the name
+now lives at the top of Settings, which is the only place it can be changed.
+History took the header's other corner: a clock pushes a full-height panel in
+from the side, above the tab bar, listing the sends this session started over
+the files on disk grouped by day, so a receive is never described twice — once
+as the transfer and once as the file it left. Back closes it, and choosing an
+action on a file closes it first so the dialog does not land on a screen that is
+leaving.
+
+Looking at it on the phone changed three things that the tests could not. The
+first light palette was legible and washed out; the ground dropped to
+`0xFFE4EAEE`, the warm bloom grew, and the tertiary ink darkened until it cleared
+4.5:1 over the accent bloom — it measured 4.49 before, which is why there is now
+an eighth test that checks every text tone against the bare field and not only
+against the glass. The disabled Send was a flat grey bar that read as a broken
+button; it is now an outline on glass that fills with the accent, over 180 ms, the
+moment the payload and the destination are both there. And the send dock's empty
+sentence used to tell a person to tick a device they had already ticked.
+
 A few things the spec asked for were deliberately not built, and are recorded
 here rather than quietly dropped. The field is not blurred on API 31+: the plan
 ruled out a full-screen blur because the gradients are already soft and the layer
 would cost more than it shows. The four editing dialogs keep the platform's own
 window entrance instead of scaling from 0.97, because an `AlertDialog` cannot own
 its entrance without becoming a custom `Dialog`; only the consent question, which
-is a decision rather than an edit, is a custom dialog with the spring. The
-settings sheet keeps its sections as rows and rules inside the one sheet rather
-than a stack of inset cards, which is how the plan scoped it. And the day headers
-band from the list's whole collapse rather than per header, because a sticky
-header does not report whether it is currently pinned; the band is therefore
-legible in every position rather than only when pinned.
+is a decision rather than an edit, is a custom dialog with the spring. And the
+day headers band from the list's whole collapse rather than per header, because a
+sticky header does not report whether it is currently pinned; the band is
+therefore legible in every position rather than only when pinned.
 
 ### What the machine proved, and what is still a look
 
-Proven by machine: the contrast and collapse arithmetic in seven JVM tests, a
-clean Kotlin compile and lint run after every task of the redesign, and a clean
-debug assembly with the unit tests passing on the final tree. The
-reduced-motion, high-contrast and role branches are present and compile.
+Proven by machine: the contrast and collapse arithmetic in eight JVM tests, a
+clean Kotlin compile and lint run after every task of the redesign, a clean
+debug build with the unit tests passing, and a signed release assembly whose
+native library was checked function by function against the generated bindings
+before it was packed.
+
+Looked at on the phone, installed over the 0.3.1 release with the same key: Send
+at rest and with a payload, Received with the discoverable pill and the notify
+card, Settings from its hero to its About card, and History with the received
+ledger grouped under Yesterday — in light, and again in the night palette. A
+computer on the same Wi-Fi was discovered by name, a message was added to the
+tray and a send was started from the redesigned dock.
 
 Not proven, and not claimed here:
 
-- The look of it on a real phone. No device was attached during this pass, so
-  nothing was installed and no screenshot exists.
 - TalkBack reading the redesigned screens: the two design tiles as radio
   buttons, the auto-accept row as a switch, the device cards as checkboxes, the
-  tabs reporting which one is current, and the consent sheet, which now refuses
-  back and outside taps and can only be left by Accept or Decline.
-- 200% zoom on the send dock, the settings sheet, the consent sheet and the
+  three tabs reporting which one is current, the History clock, and the consent
+  sheet, which refuses back and outside taps and can only be left by Accept or
+  Decline.
+- 200% zoom on the send dock, the settings cards, the consent sheet and the
   transfer card.
 - High contrast text, with the near-opaque panels and their 1 dp edge.
 - Animator duration scale at zero, watching that nothing moves, nothing
   disappears and the radar holds still.
 - A real arrival driving the consent sheet from question to arrival in one
-  frame, and a real transfer ending in the completion check and its single
-  haptic.
+  frame, a send carried through to the completion check and its single haptic,
+  and the History send row after a transfer rather than before one.
 
 Those belong to the user's test session; they are not something the builder can
 declare.
+
+## When the phone says the receiver did not start
+
+The phone failed on a build with `Error looking up function
+'uniffi_flit_mobile_…'` under *The receiver did not start*. That sentence is
+JNA's, not Flit's: the generated Kotlin asked the native library for a function
+the packed library did not export, which happens when the bindings and the
+`libflit_mobile.so` come from different revisions. Both files are generated and
+ignored by git, so nothing in the repository ties them together; a fresh binding
+over an old library compiles and then dies on the first call into the engine.
+
+Three changes close that. Every build now runs `verifyNativeSurface` before
+`preBuild`: it reads the native function names out of the generated Kotlin,
+requires a `libflit_mobile.so` for each shipped ABI, and fails with the missing
+names and a pointer to `apps/android/README.md` rather than packing an APK that
+cannot start. Proven both ways — with an ABI's library moved aside it stops with
+the missing path, and with one byte changed in
+`uniffi_flit_mobile_fn_constructor_mobileengine_start` it stops with "missing 1
+of the 104 functions the bindings call, starting with …". CI also uploads the
+pair together as `flit-android-ffi`, so a host that cannot build the NDK half can
+take both from one green run.
+
+The Retry button under the message was wired to the file picker, which is the one
+thing a person whose app will not start does not want; it now restarts the
+receiver, and the start flag is cleared before the failure is published so a
+second tap actually retries. And the message itself is translated: a link or
+symbol failure is reported as a build whose engine does not match the app, with
+the one instruction that fixes it, instead of JNA's function dump.
 
 ## When the signing key changes
 

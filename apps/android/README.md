@@ -27,7 +27,9 @@ Rust toolchain with the two Android targets. The Gradle wrapper is committed, so
 rustup target add aarch64-linux-android x86_64-linux-android
 cargo install cargo-ndk
 
-# bindings, from a host build (debug: the release one is stripped)
+# bindings, from a host build (debug: the release one is stripped). The host
+# library is target/debug/libflit_mobile.so on Linux and macOS, and
+# target\debug\flit_mobile.dll on Windows — same generator, same output.
 cargo build -p flit-mobile --features cli
 cargo run -p flit-mobile --features cli --bin uniffi-bindgen -- \
   generate --library target/debug/libflit_mobile.so \
@@ -48,6 +50,27 @@ cd apps/android
 The APK lands in `app/build/outputs/apk/debug/app-debug.apk`. CI builds the same
 thing on every push as the `android (apk)` artifact, so a green run is the
 easiest place to get one.
+
+### The pair must come from one revision
+
+The bindings and the libraries are separate generated files, and only the pair
+from the same revision agrees. A fresh binding over an old library builds
+without complaint and then dies on the phone with `Error looking up function
+'uniffi_flit_mobile_…'` under *The receiver did not start* — the Kotlin asks for
+a symbol the packed library does not export.
+
+Every build therefore runs `verifyNativeSurface` first (wired into `preBuild`).
+It reads the native function names out of the generated Kotlin and checks that
+each one is present in `libflit_mobile.so` for both ABIs, failing with the
+missing names instead of packing a broken APK. If it fails, rebuild both halves
+with the commands above — or take both from one green CI run, where the
+`flit-android-ffi` artifact holds `ffi/` and `jniLibs/` from the same commit:
+
+```sh
+gh run download --name flit-android-ffi --dir /tmp/flit-ffi
+cp -r /tmp/flit-ffi/ffi apps/android/app/src/main/java/dev/flit/android/
+cp -r /tmp/flit-ffi/jniLibs apps/android/app/src/main/
+```
 
 A tag builds the release APK instead, signed with the project's key:
 

@@ -21,6 +21,80 @@ val hasReleaseKey = listOf(
     releaseKeyPassword2,
 ).all { !it.isNullOrBlank() }
 
+// The two ABIs CI compiles. JNA's aar carries mips and armeabi stubs; shipping
+// them would claim an install the engine cannot serve.
+val shippedAbis = listOf("arm64-v8a", "x86_64")
+
+// The Kotlin bindings and the libraries are both generated, both git-ignored,
+// and only consistent with each other when they were produced by the same
+// build. A stale pair compiles happily and then dies on the phone with
+// "Error looking up function …", which says nothing about the real fault. This
+// task compares them before anything is packed, so that build fails here
+// instead.
+val verifyNativeSurface = tasks.register("verifyNativeSurface") {
+    group = "verification"
+    description = "Checks libflit_mobile.so against the functions the bindings call."
+
+    val bindingsFile = layout.projectDirectory.file(
+        "src/main/java/dev/flit/android/ffi/flit_mobile.kt",
+    )
+    val librariesDir = layout.projectDirectory.dir("src/main/jniLibs")
+
+    inputs.file(bindingsFile).optional()
+    inputs.dir(librariesDir).optional()
+    outputs.upToDateWhen { false }
+
+    doLast {
+        val bindings = bindingsFile.asFile
+        if (!bindings.exists()) {
+            throw GradleException(
+                "The UniFFI Kotlin bindings are missing (${bindings.path}).\n" +
+                    "Generate them from the same revision as the libraries — see " +
+                    "apps/android/README.md; the app does not compile without them.",
+            )
+        }
+        val wanted = Regex("""fun\s+([A-Za-z0-9_]*flit_mobile[A-Za-z0-9_]*)\s*\(""")
+            .findAll(bindings.readText())
+            .map { it.groupValues[1] }
+            .toSortedSet()
+        if (wanted.isEmpty()) {
+            throw GradleException(
+                "The bindings at ${bindings.path} declare no native functions; " +
+                    "regenerate them from a debug host build.",
+            )
+        }
+        shippedAbis.forEach { abi ->
+            val library = librariesDir.file("$abi/libflit_mobile.so").asFile
+            if (!library.exists()) {
+                throw GradleException(
+                    "libflit_mobile.so is missing for $abi (${library.path}).\n" +
+                        "An APK packed without it installs and then fails to start " +
+                        "its receiver. Build it with cargo ndk as apps/android/README.md " +
+                        "describes, or fetch a pair from a green CI run.",
+                )
+            }
+            // Symbol names live in the dynamic string table as plain bytes, so
+            // the library can be read without an ELF parser. A name that is not
+            // there cannot be exported, which is exactly the failure this task
+            // exists to catch.
+            val table = String(library.readBytes(), Charsets.ISO_8859_1)
+            val missing = wanted.filterNot { table.contains(it) }
+            if (missing.isNotEmpty()) {
+                throw GradleException(
+                    "libflit_mobile.so for $abi was built from another revision: it is " +
+                        "missing ${missing.size} of the ${wanted.size} functions the " +
+                        "bindings call, starting with ${missing.first()}.\n" +
+                        "Rebuild the library and the bindings from one revision — see " +
+                        "apps/android/README.md. On a phone this pair fails with " +
+                        "\"Error looking up function\".",
+                )
+            }
+        }
+    }
+}
+
+tasks.named("preBuild").configure { dependsOn(verifyNativeSurface) }
+
 android {
     namespace = "dev.flit.android"
     compileSdk = 36
@@ -35,7 +109,7 @@ android {
         // The two ABIs CI compiles. JNA's aar carries mips and armeabi stubs;
         // shipping them would claim an install the engine cannot serve.
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters += shippedAbis
         }
     }
 

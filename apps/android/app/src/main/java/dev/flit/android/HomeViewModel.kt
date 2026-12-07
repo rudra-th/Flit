@@ -284,6 +284,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
 
+            // The flag is cleared before either branch runs: a failure that
+            // left it set would make the Retry button a no-op, which is worse
+            // than the failure itself.
+            starting = false
+
             started.onSuccess { open ->
                 engine = open
                 _state.update {
@@ -1594,10 +1599,25 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
      * `message=<text>`, which is a debug rendering, not a sentence.
      */
     private fun describe(err: Throwable): String {
-        val raw = err.message
+        val raw = err.message.orEmpty()
+        // A library that is missing a symbol is not a network fault and not
+        // something Retry can fix: the APK carries an engine built by another
+        // revision. JNA's own sentence ("Error looking up function
+        // 'uniffi_flit_mobile_…'") is true, and useless to the person holding
+        // the phone, so it is replaced rather than shown.
+        val mismatched = err is UnsatisfiedLinkError ||
+            err is NoClassDefFoundError ||
+            raw.contains("looking up function", ignoreCase = true) ||
+            raw.contains("dlopen failed", ignoreCase = true) ||
+            raw.contains("cannot locate symbol", ignoreCase = true)
+        if (mismatched) {
+            return "This copy of Flit was packed with an engine from another " +
+                "build, so the receiver cannot start. Install Flit again from the " +
+                "released file — nothing on this phone is lost."
+        }
         return raw
-            ?.removePrefix("message=")
-            ?.takeIf { it.isNotBlank() }
+            .removePrefix("message=")
+            .takeIf { it.isNotBlank() }
             ?: "The receiver stopped answering."
     }
 

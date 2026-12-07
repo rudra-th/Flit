@@ -8,6 +8,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -224,11 +225,15 @@ fun FlitTheme(
     CompositionLocalProvider(
         LocalFlitColors provides extra,
         LocalGlassColors provides glass,
+        // MaterialTheme alone leaves the default content colour black, which
+        // is invisible on the night ground: every text without an explicit
+        // colour is painted with this.
+        LocalContentColor provides scheme.onBackground,
     ) {
         MaterialTheme(
             colorScheme = scheme,
             typography = Typography(
-                // The large title on Received, and the name in the identity sheet.
+                // The name at the top of Settings, and a panel's own title.
                 displaySmall = TextStyle(
                     fontFamily = Sans,
                     fontWeight = FontWeight.SemiBold,

@@ -40,6 +40,7 @@ class MainActivity : ComponentActivity() {
                 HomeScreen(
                     state = state,
                     onRefresh = home::refreshAll,
+                    onRestartEngine = home::start,
                     onRename = home::rename,
                     onNoticeShown = home::clearNotice,
                     onToggle = home::toggle,

@@ -8,19 +8,20 @@ package dev.flit.android
  * proven to be legible, and the glass makes legibility the interesting part.
  */
 object FlitValues {
-    // Light
-    val Ground = 0xFFF2F3F5.toInt()
+    // Light. The ground is porcelain rather than paper: deep enough that a
+    // white sheet reads as a sheet, not as more of the same wall.
+    val Ground = 0xFFE4EAEE.toInt()
     val BloomAccent = 0xFF0B6B4F.toInt()
     val BloomCool = 0xFF4C7DFF.toInt()
-    val BloomWarm = 0xFFC9A227.toInt()
+    val BloomWarm = 0xFFCE9455.toInt()
     val Ink = 0xFF14161A.toInt()
-    val Ink2 = 0xFF4A5158.toInt()
-    val Ink3 = 0xFF646C76.toInt()
+    val Ink2 = 0xFF3C444C.toInt()
+    val Ink3 = 0xFF4F5964.toInt()
     val Accent = 0xFF0B6B4F.toInt()
     val Danger = 0xFFB3261E.toInt()
     val DangerSoft = 0xFFFCEBE8.toInt()
     val Caution = 0xFF8A5A00.toInt()
-    val Line = 0xFFE3E5E8.toInt()
+    val Line = 0xFFD6DCE1.toInt()
 
     // Dark
     val NightGround = 0xFF0C0E11.toInt()
@@ -38,27 +39,27 @@ object FlitValues {
 
     // Alphas. A bloom is a colour diluted into the ground; a glass fill is a
     // white sheet over whatever the field already drew.
-    const val BloomAccentAlpha = 0.09f
-    const val BloomCoolAlpha = 0.05f
-    const val BloomWarmAlpha = 0.05f
-    const val NightBloomAccentAlpha = 0.12f
-    const val NightBloomCoolAlpha = 0.08f
-    const val NightBloomWarmAlpha = 0.06f
-    const val ChromeFillAlpha = 0.55f
-    const val PanelFillAlpha = 0.68f
-    const val SheetFillAlpha = 0.88f
+    const val BloomAccentAlpha = 0.16f
+    const val BloomCoolAlpha = 0.12f
+    const val BloomWarmAlpha = 0.09f
+    const val NightBloomAccentAlpha = 0.14f
+    const val NightBloomCoolAlpha = 0.10f
+    const val NightBloomWarmAlpha = 0.07f
+    const val ChromeFillAlpha = 0.62f
+    const val PanelFillAlpha = 0.80f
+    const val SheetFillAlpha = 0.90f
     const val NightChromeFillAlpha = 0.08f
     const val NightPanelFillAlpha = 0.06f
     const val NightSheetFillAlpha = 0.12f
-    const val GlassSheenTopAlpha = 0.10f
-    const val GlassSheenBottomAlpha = 0.03f
-    const val NightGlassSheenTopAlpha = 0.02f
+    const val GlassSheenTopAlpha = 0.12f
+    const val GlassSheenBottomAlpha = 0.02f
+    const val NightGlassSheenTopAlpha = 0.03f
     const val NightGlassSheenBottomAlpha = 0f
-    const val EdgeTopAlpha = 0.70f
-    const val EdgeBottomAlpha = 0.05f
+    const val EdgeTopAlpha = 0.90f
+    const val EdgeBottomAlpha = 0.10f
     const val NightEdgeTopAlpha = 0.10f
     const val NightEdgeBottomAlpha = 0.03f
-    const val ShadowAlpha = 0.09f
+    const val ShadowAlpha = 0.12f
     const val NightShadowAlpha = 0.45f
     const val HighContrastFillAlpha = 0.94f
 }
