@@ -432,6 +432,32 @@ Not proven, and not claimed here:
 Those belong to the user's test session; they are not something the builder can
 declare.
 
+### The 0.4.0 release
+
+Tag `v0.4.0` on `aaaa781` published on 7 December 2026: the Windows installer
+(4,456,174 bytes), the portable zip (6,495,168 bytes), the APK (15,319,641
+bytes), `latest.json` and `SHA256SUMS.txt`. Every job was green, including the
+new `verifyNativeSurface` guard on the tagged commit.
+
+The APK carries `versionCode 6` and `versionName 0.4.0` for `arm64-v8a` and
+`x86_64`, its SHA-256 is
+`093829b955ad23f4f605febb138d4fccaf09a3419777f699cdbb0a0d09feb1fc`, matching
+`SHA256SUMS.txt`, and its signing certificate is still
+`84A232F2551F207D1FF2245E4AA72BAA97D06959ACB103EDB27D28A977044B36` — the 0.3.1
+key, so it installs over the previous release and keeps the phone's identity and
+trust. Both libraries inside it export the constructor and `answer_offer`, so the
+pair that caused the receiver failure is not the pair that shipped.
+
+`latest.json` names 0.4.0 and carries a Tauri signature for the setup
+executable. The landing page was not republished: Surge has no credentials in
+this repository, so `getflit.surge.sh` still names 0.3.1 until someone runs
+`cd site && npm run build && npx surge dist getflit.surge.sh` — the site source
+in the tag already points at v0.4.0.
+
+The release went out at the user's instruction with the accessibility and
+real-arrival checks above still open; they are recorded as open rather than
+assumed to have passed.
+
 ## When the phone says the receiver did not start
 
 The phone failed on a build with `Error looking up function
