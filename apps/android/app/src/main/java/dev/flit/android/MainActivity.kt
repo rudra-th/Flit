@@ -3,13 +3,18 @@ package dev.flit.android
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.flit.android.ui.FlitHaptics
 import dev.flit.android.ui.FlitTheme
 
 /**
@@ -37,7 +42,28 @@ class MainActivity : ComponentActivity() {
             // same composition, not restart it.
             val state by home.state.collectAsStateWithLifecycle()
 
-            FlitTheme(design = state.design) {
+            // Haptics are a preference the helpers cannot reach themselves:
+            // the object is written here each composition, before any gesture
+            // in the frame below can tick.
+            SideEffect {
+                FlitHaptics.enabled = state.haptics
+            }
+
+            // A transfer is the one moment the screen must not fall asleep:
+            // its progress is the only place the countdown lives.
+            KeepAwake(
+                active = state.keepAwake &&
+                    (
+                        state.offer != null || state.accepted != null ||
+                            state.transfers.any { lane -> !lane.done }
+                        ),
+            )
+
+            FlitTheme(
+                design = state.design,
+                mode = state.theme,
+                reduceMotion = state.reduceMotion,
+            ) {
                 HomeScreen(
                     state = state,
                     onRefresh = home::refreshAll,
@@ -77,6 +103,27 @@ class MainActivity : ComponentActivity() {
         // The launch that carried the share is the one that is composed above.
         takeShare(intent)
         takeTarget(intent)
+    }
+
+    /**
+     * Hold the screen on while a transfer is moving, and let it go after.
+     *
+     * The flag belongs to the window, so it survives a recomposition but must
+     * not survive the activity; the dispose arm is what makes leaving the
+     * screen safe.
+     */
+    @Composable
+    private fun KeepAwake(active: Boolean) {
+        DisposableEffect(active) {
+            if (active) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            onDispose {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
     }
 
     /**

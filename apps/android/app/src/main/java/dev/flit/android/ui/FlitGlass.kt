@@ -398,7 +398,12 @@ fun SelectionMark(selected: Boolean, modifier: Modifier = Modifier) {
 
 /** Four moments deserve a tick, and nothing else does. */
 object FlitHaptics {
+    /** The person's own answer, set from the theme each composition. */
+    @Volatile
+    var enabled: Boolean = true
+
     fun tick(view: View) {
+        if (!enabled) return
         view.performHapticFeedback(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 HapticFeedbackConstants.TEXT_HANDLE_MOVE
@@ -409,6 +414,7 @@ object FlitHaptics {
     }
 
     fun confirm(view: View) {
+        if (!enabled) return
         view.performHapticFeedback(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 HapticFeedbackConstants.CONFIRM
@@ -419,6 +425,7 @@ object FlitHaptics {
     }
 
     fun reject(view: View) {
+        if (!enabled) return
         view.performHapticFeedback(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 HapticFeedbackConstants.REJECT
@@ -435,11 +442,12 @@ object FlitHaptics {
 @Composable
 fun rememberReduceMotion(): Boolean {
     val context = LocalContext.current
-    var reduce by remember { mutableStateOf(reduceMotionNow(context)) }
+    val requested = LocalReduceMotion.current
+    var system by remember { mutableStateOf(reduceMotionNow(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        reduce = reduceMotionNow(context)
+        system = reduceMotionNow(context)
     }
-    return reduce
+    return system || requested
 }
 
 private fun reduceMotionNow(context: Context): Boolean =

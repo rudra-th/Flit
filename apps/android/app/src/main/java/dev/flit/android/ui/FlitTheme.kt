@@ -18,6 +18,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import dev.flit.android.ThemeMode
 
 /**
  * How the app is painted. Stored by name, never by index, so a setting written
@@ -43,6 +44,9 @@ private val Sans = FontFamily.SansSerif
 private val LocalFlitColors = staticCompositionLocalOf { lightExtraColors() }
 
 private val LocalGlassColors = staticCompositionLocalOf { lightGlassColors() }
+
+/** The person's own reduced-motion answer, ORed with the animator scale. */
+internal val LocalReduceMotion = staticCompositionLocalOf { false }
 
 /** The tones the screens reach for beyond Material's slots, resolved by mode. */
 private fun lightExtraColors() = FlitColors(
@@ -161,9 +165,18 @@ private fun glassColors(
 @Composable
 fun FlitTheme(
     design: String = Design.DEFAULT,
+    mode: String = ThemeMode.SYSTEM,
+    reduceMotion: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val dark = isSystemInDarkTheme()
+    val systemDark = isSystemInDarkTheme()
+    // Follow the phone unless the person said otherwise; a mode this build
+    // does not know is the phone's answer, not a reason to guess.
+    val dark = when (mode) {
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+        else -> systemDark
+    }
     val context = LocalContext.current
 
     // Dynamic colour is an Android 12 promise, not a Compose one: asking for it
@@ -225,6 +238,7 @@ fun FlitTheme(
     CompositionLocalProvider(
         LocalFlitColors provides extra,
         LocalGlassColors provides glass,
+        LocalReduceMotion provides reduceMotion,
         // MaterialTheme alone leaves the default content colour black, which
         // is invisible on the night ground: every text without an explicit
         // colour is painted with this.

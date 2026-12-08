@@ -3,6 +3,7 @@ package dev.flit.android
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.provider.OpenableColumns
@@ -108,6 +109,66 @@ data class HomeState(
     val noticesAsked: Boolean = false,
     /** Flit's own palette, or the wallpaper's on Android 12 and later. */
     val design: String = Design.DEFAULT,
+    /** Follow the phone's mode, or overrule it. */
+    val theme: String = ThemeMode.SYSTEM,
+    /** Whether the person asked for less movement than the system already has. */
+    val reduceMotion: Boolean = false,
+    /** Whether a transfer may tap back. */
+    val haptics: Boolean = true,
+    /** Whether Send asks once more before the engine is told to start. */
+    val confirmSend: Boolean = false,
+    /** Whether the device last sent to comes back ticked next time. */
+    val rememberDevice: Boolean = false,
+    /** Whether the screen stays awake while a transfer runs. */
+    val keepAwake: Boolean = false,
+    /** Whether a finished transfer posts a notice. */
+    val notifyTransfers: Boolean = true,
+    /** Whether launch asks the release page for a newer build. */
+    val checkUpdates: Boolean = true,
+    /** The fingerprint of the device last sent to, when remembering is on. */
+    val lastDevice: String? = null,
+    /** The Wi-Fi interface the engine is listening on, when there is one. */
+    val interfaceName: String? = null,
+    /** Whether the multicast lock is held, which is what hearing peers needs. */
+    val multicastHeld: Boolean = false,
+    /**
+     * The last failure, kept after [error] clears so the Network screen can
+     * still say what went wrong while everything is working again.
+     */
+    val lastError: String? = null,
+    /** The send waiting behind the confirmation sheet, if one is up. */
+    val pendingSend: PendingSend? = null,
+)
+
+/** What the confirmation sheet says about the send it is holding. */
+data class PendingSend(
+    val items: Int,
+    val files: Int,
+    val bytes: Long,
+    val targets: List<String>,
+)
+
+/** The state fields that are really a settings row, copied in one place. */
+private fun HomeState.withSettings(settings: Settings): HomeState = copy(
+    design = settings.design,
+    theme = settings.theme,
+    reduceMotion = settings.reduceMotion,
+    haptics = settings.haptics,
+    confirmSend = settings.confirmSend,
+    rememberDevice = settings.rememberDevice,
+    keepAwake = settings.keepAwake,
+    notifyTransfers = settings.notifyTransfers,
+    checkUpdates = settings.checkUpdates,
+    lastDevice = settings.lastDevice,
+)
+
+/** One read of the engine, plus the two network facts the panel asks for. */
+private data class EngineRead(
+    val device: DeviceInfo,
+    val peers: List<PeerInfo>,
+    val share: ShareInfo?,
+    val interfaceName: String?,
+    val multicastHeld: Boolean,
 )
 
 /** A destination the person typed: an address and the key it must prove. */
@@ -210,6 +271,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     /** Runs out the undo window; cancelled by undo, commits the disk delete. */
     private var deleteJob: Job? = null
     private var starting = false
+    /** Whether the remembered device has already come back ticked this run. */
+    private var rememberedApplied = false
     /** Hands out payload row ids; a row is removed by id, never by index. */
     private val payloadIds = AtomicLong()
     /**
@@ -274,7 +337,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             // The palette is about the screen, not the engine: it is applied
             // even if the engine fails to start, so the app never opens in a
             // look the person did not choose.
-            _state.update { it.copy(design = settings.design) }
+            _state.update { it.withSettings(settings) }
             val started = withContext(Dispatchers.IO) {
                 runCatching {
                     // Multicast is filtered by the Wi-Fi stack unless a lock is
@@ -293,14 +356,13 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             started.onSuccess { open ->
                 engine = open
                 _state.update {
-                    it.copy(
+                    it.withSettings(settings).copy(
                         error = null,
                         autoAccept = autoAccept,
                         trusted = trusted,
                         trustedNames = trustedNames,
                         receiveTreeName = settings.receiveTreeName,
                         noticesAsked = settings.noticesAsked,
-                        design = settings.design,
                     )
                 }
                 // The channels exist before the first offer can need one.
@@ -310,7 +372,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 poll()
                 refreshReceived()
             }.onFailure { err ->
-                _state.update { it.copy(error = describe(err)) }
+                val message = describe(err)
+                _state.update { it.copy(error = message, lastError = message) }
             }
         }
     }
@@ -325,25 +388,63 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             // The share rides along: a share that timed out, or whose browser
             // closed the page, must stop being an address on this screen in the
-            // same breath as the peer list.
+            // same breath as the peer list. The two network facts come along
+            // too: the panel that shows them refreshes with the same read.
             val read = withContext(Dispatchers.IO) {
-                runCatching { Triple(open.device(), open.peers(), open.share()) }
+                runCatching {
+                    val manager = getApplication<Application>()
+                        .getSystemService(ConnectivityManager::class.java)
+                    val network = manager?.activeNetwork
+                    val link = if (manager != null && network != null) {
+                        runCatching { manager.getLinkProperties(network) }.getOrNull()
+                    } else {
+                        null
+                    }
+                    EngineRead(
+                        device = open.device(),
+                        peers = open.peers(),
+                        share = open.share(),
+                        interfaceName = link?.interfaceName,
+                        multicastHeld = multicast?.isHeld == true,
+                    )
+                }
             }
-            read.onSuccess { (device, peers, share) ->
+            read.onSuccess { seen ->
                 _state.update {
                     it.copy(
-                        device = device,
-                        peers = peers,
+                        device = seen.device,
+                        peers = seen.peers,
                         // A share opened while this read was in flight is
                         // newer than what the read saw; only the poller that
                         // started after it may report on it.
-                        share = if (epoch == shareEpoch) share else it.share,
+                        share = if (epoch == shareEpoch) seen.share else it.share,
+                        interfaceName = seen.interfaceName,
+                        multicastHeld = seen.multicastHeld,
                         error = null,
                         refreshing = false,
                     )
                 }
+                // The last device comes back ticked once, when it appears.
+                // An untick during this run stays unticked: the screen is the
+                // person's, and a poll must not undo their answer.
+                val now = _state.value
+                val remembered = now.lastDevice
+                if (!rememberedApplied && now.rememberDevice && now.selected.isEmpty() &&
+                    remembered != null
+                ) {
+                    val match = seen.peers.firstOrNull {
+                        it.fingerprint.equals(remembered, ignoreCase = true)
+                    }
+                    if (match != null) {
+                        rememberedApplied = true
+                        _state.update { it.copy(selected = listOf(match.deviceId)) }
+                    }
+                }
             }.onFailure { err ->
-                _state.update { it.copy(error = describe(err), refreshing = false) }
+                val message = describe(err)
+                _state.update {
+                    it.copy(error = message, lastError = message, refreshing = false)
+                }
             }
         }
     }
@@ -418,7 +519,12 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 // screen in front the lane already said it.
                 if (event.kind == "finished" && event.direction == "send" && !visible) {
                     val files = event.files.toInt()
-                    Notices.sent(app, files, failed = files - event.filesDone.toInt())
+                    Notices.sent(
+                        app,
+                        files,
+                        failed = files - event.filesDone.toInt(),
+                        enabled = _state.value.notifyTransfers,
+                    )
                 }
 
                 // The tray is empty and every send has settled: nothing reads
@@ -595,22 +701,39 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
      * dead end when the picker is cancelled.
      */
     fun toggle(deviceId: String) {
-        _state.update { current ->
-            current.copy(
-                selected = if (deviceId in current.selected) {
-                    current.selected - deviceId
+        val current = _state.value
+        val ticking = deviceId !in current.selected
+        _state.update {
+            it.copy(
+                selected = if (deviceId in it.selected) {
+                    it.selected - deviceId
                 } else {
-                    current.selected + deviceId
+                    it.selected + deviceId
                 },
                 manual = null,
+                pendingSend = null,
             )
+        }
+        // Ticking a device is the answer "remember the last device" writes
+        // down; unticking is an answer too, and it must not be overruled by
+        // the next poll.
+        rememberedApplied = true
+        if (ticking && current.rememberDevice) {
+            current.peers.firstOrNull { it.deviceId == deviceId }?.let { peer ->
+                rememberLastDevice(peer.fingerprint)
+            }
         }
     }
 
     /** Use a typed address instead of discovered devices. */
     fun useAddress(addr: String, fingerprint: String) {
+        rememberedApplied = true
         _state.update {
-            it.copy(selected = emptyList(), manual = ManualTarget(addr, fingerprint))
+            it.copy(
+                selected = emptyList(),
+                manual = ManualTarget(addr, fingerprint),
+                pendingSend = null,
+            )
         }
     }
 
@@ -693,9 +816,92 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Follow the phone's mode, or overrule it. */
+    fun setTheme(mode: String) {
+        val next = when (mode) {
+            ThemeMode.LIGHT, ThemeMode.DARK -> mode
+            else -> ThemeMode.SYSTEM
+        }
+        if (_state.value.theme == next) return
+        _state.update { it.copy(theme = next) }
+        saveSettings { it.copy(theme = next) }
+    }
+
+    /** Turn the springs and fades down below what the system already has. */
+    fun setReduceMotion(enabled: Boolean) {
+        if (_state.value.reduceMotion == enabled) return
+        _state.update { it.copy(reduceMotion = enabled) }
+        saveSettings { it.copy(reduceMotion = enabled) }
+    }
+
+    /** Whether a transfer may tap back. */
+    fun setHaptics(enabled: Boolean) {
+        if (_state.value.haptics == enabled) return
+        _state.update { it.copy(haptics = enabled) }
+        saveSettings { it.copy(haptics = enabled) }
+    }
+
+    /** Whether Send asks once more before the engine is told to start. */
+    fun setConfirmSend(enabled: Boolean) {
+        if (_state.value.confirmSend == enabled) return
+        _state.update { it.copy(confirmSend = enabled, pendingSend = null) }
+        saveSettings { it.copy(confirmSend = enabled) }
+    }
+
+    /** Whether the device last sent to comes back ticked next time. */
+    fun setRememberDevice(enabled: Boolean) {
+        if (_state.value.rememberDevice == enabled) return
+        rememberedApplied = !enabled
+        _state.update { it.copy(rememberDevice = enabled) }
+        saveSettings { it.copy(rememberDevice = enabled) }
+    }
+
+    /** Whether the screen stays awake while a transfer runs. */
+    fun setKeepAwake(enabled: Boolean) {
+        if (_state.value.keepAwake == enabled) return
+        _state.update { it.copy(keepAwake = enabled) }
+        saveSettings { it.copy(keepAwake = enabled) }
+    }
+
+    /** Whether a finished transfer posts a notice. */
+    fun setNotifyTransfers(enabled: Boolean) {
+        if (_state.value.notifyTransfers == enabled) return
+        _state.update { it.copy(notifyTransfers = enabled) }
+        saveSettings { it.copy(notifyTransfers = enabled) }
+    }
+
+    /** Whether launch asks the release page for a newer build. */
+    fun setCheckUpdates(enabled: Boolean) {
+        if (_state.value.checkUpdates == enabled) return
+        _state.update { it.copy(checkUpdates = enabled) }
+        saveSettings { it.copy(checkUpdates = enabled) }
+    }
+
+    /**
+     * Write down the device last sent to, or forget it.
+     *
+     * The fingerprint is the identity; the name is only a label and can change
+     * between two sends.
+     */
+    fun rememberLastDevice(fingerprint: String?) {
+        val next = fingerprint?.trim()?.ifEmpty { null }
+        if (_state.value.lastDevice == next) return
+        _state.update { it.copy(lastDevice = next) }
+        saveSettings { it.copy(lastDevice = next) }
+    }
+
+    /** The one shape every preference write takes: state first, then the file. */
+    private fun saveSettings(edit: (Settings) -> Settings) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { store.saveSettings(store.settings().let(edit)) }
+            }
+        }
+    }
+
     /** Forget the destination, whichever kind it was. */
     fun clearTarget() {
-        _state.update { it.copy(selected = emptyList(), manual = null) }
+        _state.update { it.copy(selected = emptyList(), manual = null, pendingSend = null) }
     }
 
     /**
@@ -870,7 +1076,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     fun removePayload(id: Long) {
         val gone = _state.value.payload.firstOrNull { it.id == id } ?: return
         _state.update { current ->
-            current.copy(payload = current.payload.filterNot { it.id == id })
+            current.copy(
+                payload = current.payload.filterNot { it.id == id },
+                pendingSend = null,
+            )
         }
         // The staged folder is the only payload with bytes on disk; deleting a
         // 2 GB tree belongs on a worker, not in the frame that drew the tap.
@@ -893,7 +1102,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         staging?.cancel()
         staging = null
         stagingDir = null
-        _state.update { it.copy(payload = emptyList(), preparing = null) }
+        _state.update { it.copy(payload = emptyList(), preparing = null, pendingSend = null) }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 File(getApplication<Application>().cacheDir, "outbox").deleteRecursively()
@@ -904,13 +1113,13 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Send everything in the tray to every ticked device.
      *
-     * Each destination is its own session and its own [runCatching], so one
-     * device that packed up does not take the others down with it. File bytes
-     * are copied into the cache once, before the fan-out; text travels in the
-     * manifest and needs no copy.
+     * The payload and the destination are judged here, before anything is
+     * copied, so a tap with nothing to send says so instead of starting work.
+     * When the person asked to be sure, this only raises the sheet and the
+     * engine hears nothing until [confirmSend].
      */
     fun send() {
-        val open = engine ?: return
+        if (engine == null) return
         val current = _state.value
         val payload = current.payload
         if (payload.isEmpty()) {
@@ -939,6 +1148,60 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             }
             return
         }
+
+        // A sheet that is already up owns the send; a second tap under it must
+        // not start a parallel batch the person never confirmed.
+        if (current.pendingSend != null) return
+        if (current.confirmSend) {
+            _state.update {
+                it.copy(
+                    pendingSend = PendingSend(
+                        items = payload.size,
+                        files = payload.sumOf { item -> item.files },
+                        bytes = payload.sumOf { item -> item.bytes ?: 0L },
+                        targets = targets.map { id ->
+                            current.peers.firstOrNull { peer -> peer.deviceId == id }?.alias
+                                ?: id
+                        } + listOfNotNull(manual?.addr),
+                    ),
+                )
+            }
+            return
+        }
+        performSend()
+    }
+
+    /** The sheet was answered yes: the send may start now. */
+    fun confirmSend() {
+        if (_state.value.pendingSend == null) return
+        _state.update { it.copy(pendingSend = null) }
+        performSend()
+    }
+
+    /** The sheet was put away without an answer. Nothing starts. */
+    fun cancelPendingSend() {
+        if (_state.value.pendingSend == null) return
+        _state.update { it.copy(pendingSend = null) }
+    }
+
+    /**
+     * The body of a send, once the gate has opened.
+     *
+     * Each destination is its own session and its own [runCatching], so one
+     * device that packed up does not take the others down with it. File bytes
+     * are copied into the cache once, before the fan-out; text travels in the
+     * manifest and needs no copy.
+     */
+    private fun performSend() {
+        val open = engine ?: return
+        val current = _state.value
+        val payload = current.payload
+        if (payload.isEmpty()) return
+        val manual = current.manual
+        val targets = current.selected.filter { id ->
+            current.peers.any { it.deviceId == id }
+        }
+        if (manual == null && targets.isEmpty()) return
 
         // A new send starts a clean set of lanes; finished ones have been read.
         _state.update { it.copy(transfers = it.transfers.filterNot { lane -> lane.done }) }
@@ -1366,7 +1629,12 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     } else {
                         null
                     }
-                    Notices.saved(app, fresh.size, folder)
+                    Notices.saved(
+                        app,
+                        fresh.size,
+                        folder,
+                        enabled = _state.value.notifyTransfers,
+                    )
                 }
             }
             // A row the person removed stays removed even when the folder is
@@ -1569,6 +1837,43 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(notice = "This phone is now $saved.") }
             }.onFailure { err ->
                 _state.update { it.copy(notice = describe(err)) }
+            }
+            start()
+        }
+    }
+
+    /**
+     * Throw this phone's identity away and become a stranger.
+     *
+     * A key is the whole of who this phone is, so a new key is the only honest
+     * way to undo a fingerprint that should never have been trusted. The
+     * engine is stopped first, because deleting a key under a running receiver
+     * leaves it announcing an identity that no longer exists on disk.
+     */
+    fun resetIdentity() {
+        val open = engine ?: return
+        engine = null
+        starting = false
+        poller?.cancel()
+        TransferService.finished(getApplication())
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { open.stop() }
+                runCatching { open.destroy() }
+                runCatching { store.savePolicy(Policy()) }
+                runCatching {
+                    File(getApplication<Application>().filesDir, "identity.key").delete()
+                }
+            }
+            _state.update {
+                it.copy(
+                    trusted = emptyList(),
+                    trustedNames = emptyMap(),
+                    autoAccept = false,
+                    pendingSend = null,
+                    notice = "This phone has a new identity. " +
+                        "Every other device will meet a stranger.",
+                )
             }
             start()
         }

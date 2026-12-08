@@ -110,7 +110,8 @@ internal object Notices {
     }
 
     /** Files landed. The folder is the only thing worth adding to the count. */
-    fun saved(context: Context, files: Int, folder: String?) {
+    fun saved(context: Context, files: Int, folder: String?, enabled: Boolean) {
+        if (!enabled) return
         if (!allowed(context)) return
         channels(context)
         val where = folder?.trim().orEmpty()
@@ -141,7 +142,8 @@ internal object Notices {
      * bar that simply vanished. A partial batch says what did and did not
      * leave instead of calling the whole thing sent.
      */
-    fun sent(context: Context, files: Int, failed: Int) {
+    fun sent(context: Context, files: Int, failed: Int, enabled: Boolean) {
+        if (!enabled) return
         if (!allowed(context)) return
         channels(context)
         val toast = base(context, SENT)
