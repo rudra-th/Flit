@@ -1,6 +1,9 @@
 package dev.flit.android.ui
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Shader
 import android.os.Build
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
@@ -49,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -77,37 +81,54 @@ data class GlassColors(
     val chromeFill: Color,
     val panelFill: Color,
     val sheetFill: Color,
+    val lensFill: Color,
     val highContrastFill: Color,
     /** A white wash from the top of a panel to its bottom, so glass has a light. */
     val sheenTop: Color,
     val sheenBottom: Color,
     val edgeTop: Color,
     val edgeBottom: Color,
-    val shadow: Color,
+    val shadowContact: Color,
+    val shadowAmbient: Color,
 )
+
+/**
+ * A nested radius is the parent's minus the gap: 32 outer with 8 padding
+ * gives 24 inner, and 24 with 6 gives 18. No nested pair shares a radius.
+ */
+internal fun innerRadius(outer: Dp, gap: Dp): Dp = (outer - gap).coerceAtLeast(0.dp)
 
 // ------------------------------------------------------------------- field --
 
 /**
- * The ground and the three colour blooms behind every panel. Static: it reads
- * no state, so it draws once per size and never costs a frame. The gradients
- * are already soft, which is what lets the glass read as frosted without a
- * backdrop blur the platform cannot give us cheaply.
+ * The ground, its grain and the three colour blooms behind every panel.
+ * Static: it reads no state, so it draws once per size and never costs a
+ * frame. The grain is a 64-pixel tile generated once from a fixed seed; it
+ * removes gradient banding and gives the surface a photographic texture.
  */
 @Composable
 fun FrostField(modifier: Modifier = Modifier) {
     val glass = FlitGlassPalette.colors
+    val highContrast = rememberHighContrast()
+    val grain = remember(highContrast) {
+        if (highContrast) null else grainBitmap()
+    }
+    val grainBrush = remember(grain) { grain?.let { GrainBrush(it) } }
+    val bloomScale = if (highContrast) FlitValues.HighContrastBloomScale else 1f
+
     Box(
         modifier
             .fillMaxSize()
             .drawBehind {
                 drawRect(glass.ground)
+                grainBrush?.let { drawRect(brush = it) }
                 fun bloom(colour: Color, x: Float, y: Float, radius: Float) {
+                    val softened = colour.copy(alpha = colour.alpha * bloomScale)
                     val centre = Offset(size.width * x, size.height * y)
                     val r = size.width * radius
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(colour, Color.Transparent),
+                            colors = listOf(softened, Color.Transparent),
                             center = centre,
                             radius = r,
                         ),
@@ -122,13 +143,36 @@ fun FrostField(modifier: Modifier = Modifier) {
     )
 }
 
+/** A 64-pixel white-noise tile, its alpha uniform below the grain constant. */
+private fun grainBitmap(): Bitmap {
+    val side = FlitValues.GrainSize
+    val random = java.util.Random(FlitValues.GrainSeed)
+    val pixels = IntArray(side * side)
+    val peak = FlitValues.GrainAlpha * 255f
+    for (i in pixels.indices) {
+        val alpha = (random.nextFloat() * peak).toInt()
+        pixels[i] = (alpha shl 24) or 0x00FFFFFF
+    }
+    return Bitmap.createBitmap(pixels, side, side, Bitmap.Config.ARGB_8888)
+}
+
+/**
+ * A bitmap shader repeated in both directions. Nearest filtering is the
+ * default for a new paint, which is what keeps the grain crisp instead of a
+ * smear.
+ */
+private class GrainBrush(private val bitmap: Bitmap) : ShaderBrush() {
+    override fun createShader(size: Size): Shader =
+        BitmapShader(bitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+}
+
 // ------------------------------------------------------------------- glass --
 
 /**
- * One sheet of the material. The shadow is drawn before the clip so a rounded
- * panel keeps it; drawing the clip first is what makes Compose shadows vanish.
- * A tint is drawn between the fill and the edge, so a selection wash is a
- * property of the glass rather than paint over it.
+ * One sheet of the material. Two shadows are drawn before the clip, a tight
+ * contact and a wide ambient, so the panel sits on the field instead of
+ * floating over it. A tint is drawn between the fill and the edge, so a
+ * selection wash is a property of the glass rather than paint over it.
  */
 @Composable
 fun GlassSurface(
@@ -149,31 +193,70 @@ fun GlassSurface(
             GlassThickness.Sheet -> glass.sheetFill
         }
     }
-    val elevation = when (thickness) {
-        GlassThickness.Chrome -> 24.dp
-        GlassThickness.Panel -> 30.dp
-        GlassThickness.Sheet -> 40.dp
-    }
     val edge = if (highContrast) 1.dp else 0.8.dp
 
-    Column(
-        modifier = modifier
-            .shadow(
-                elevation = elevation,
-                shape = shape,
-                clip = false,
-                ambientColor = glass.shadow,
-                spotColor = glass.shadow,
-            )
-            .clip(shape)
-            .background(fill)
-            // The wash that makes a flat fill read as a lit sheet: brighter at
-            // the top edge, almost gone at the bottom, straight from the spec.
-            .background(Brush.verticalGradient(listOf(glass.sheenTop, glass.sheenBottom)))
-            .then(if (tint == null) Modifier else Modifier.background(tint))
-            .border(edge, Brush.verticalGradient(listOf(glass.edgeTop, glass.edgeBottom)), shape),
-        content = content,
-    )
+    Box(modifier) {
+        // Compose maps elevation to blur rather than taking a radius, so the
+        // pair is two layers: 6 dp for the contact, 28 dp for the ambient.
+        Box(
+            Modifier
+                .matchParentSize()
+                .shadow(
+                    elevation = 6.dp,
+                    shape = shape,
+                    clip = false,
+                    ambientColor = glass.shadowContact,
+                    spotColor = glass.shadowContact,
+                ),
+        )
+        Box(
+            Modifier
+                .matchParentSize()
+                .shadow(
+                    elevation = 28.dp,
+                    shape = shape,
+                    clip = false,
+                    ambientColor = glass.shadowAmbient,
+                    spotColor = glass.shadowAmbient,
+                ),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(fill)
+                // The wash that makes a flat fill read as a lit sheet: the top
+                // 40% carries a white sheen, the rest is clear.
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0f to glass.sheenTop,
+                            0.4f to glass.sheenBottom,
+                            1f to glass.sheenBottom,
+                        ),
+                    ),
+                )
+                .then(if (tint == null) Modifier else Modifier.background(tint))
+                .drawBehind {
+                    // A 4% inner shadow along the bottom edge: the sheet has
+                    // thickness, and the edge it rests on is the dark one.
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.82f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = FlitValues.InnerShadowAlpha),
+                            ),
+                        ),
+                    )
+                }
+                .border(
+                    edge,
+                    Brush.verticalGradient(listOf(glass.edgeTop, glass.edgeBottom)),
+                    shape,
+                ),
+            content = content,
+        )
+    }
 }
 
 // ------------------------------------------------------------------ press --

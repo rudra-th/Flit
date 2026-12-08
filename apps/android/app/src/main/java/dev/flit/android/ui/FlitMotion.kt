@@ -11,10 +11,10 @@ import androidx.compose.animation.core.tween
  * interrupted mid-flight; a tween cannot.
  */
 object FlitSpring {
-    val snappy = spring<Float>(dampingRatio = 1f, stiffness = 500f)
+    val snappy = spring<Float>(dampingRatio = 1f, stiffness = 520f)
     val settle = spring<Float>(dampingRatio = 1f, stiffness = 320f)
-    val sheet = spring<Float>(dampingRatio = 0.85f, stiffness = 380f)
-    val pill = spring<Float>(dampingRatio = 0.78f, stiffness = 550f)
+    val sheet = spring<Float>(dampingRatio = 0.85f, stiffness = 360f)
+    val pill = spring<Float>(dampingRatio = 0.78f, stiffness = 560f)
     /** The dock's lifted lens: quick, lightly bouncy, always catchable. */
     val lens = spring<Float>(dampingRatio = 0.9f, stiffness = 900f)
 }

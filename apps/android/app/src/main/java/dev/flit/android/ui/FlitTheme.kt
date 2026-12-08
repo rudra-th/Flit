@@ -138,8 +138,11 @@ private fun glassColors(
     sheetFill = Color.White.copy(
         alpha = if (dark) FlitValues.NightSheetFillAlpha else FlitValues.SheetFillAlpha,
     ),
+    lensFill = Color.White.copy(
+        alpha = if (dark) FlitValues.NightLensFillAlpha else FlitValues.LensFillAlpha,
+    ),
     highContrastFill = if (dark) {
-        Color(FlitValues.NightGround).copy(alpha = 0.96f)
+        Color(FlitValues.NightGround).copy(alpha = FlitValues.HighContrastFillAlpha)
     } else {
         Color.White.copy(alpha = FlitValues.HighContrastFillAlpha)
     },
@@ -147,7 +150,11 @@ private fun glassColors(
         alpha = if (dark) FlitValues.NightGlassSheenTopAlpha else FlitValues.GlassSheenTopAlpha,
     ),
     sheenBottom = Color.White.copy(
-        alpha = if (dark) FlitValues.NightGlassSheenBottomAlpha else FlitValues.GlassSheenBottomAlpha,
+        alpha = if (dark) {
+            FlitValues.NightGlassSheenBottomAlpha
+        } else {
+            FlitValues.GlassSheenBottomAlpha
+        },
     ),
     edgeTop = Color.White.copy(
         alpha = if (dark) FlitValues.NightEdgeTopAlpha else FlitValues.EdgeTopAlpha,
@@ -157,8 +164,11 @@ private fun glassColors(
     } else {
         Color.Black.copy(alpha = FlitValues.EdgeBottomAlpha)
     },
-    shadow = Color.Black.copy(
-        alpha = if (dark) FlitValues.NightShadowAlpha else FlitValues.ShadowAlpha,
+    shadowContact = Color.Black.copy(
+        alpha = if (dark) FlitValues.NightShadowContactAlpha else FlitValues.ShadowContactAlpha,
+    ),
+    shadowAmbient = Color.Black.copy(
+        alpha = if (dark) FlitValues.NightShadowAmbientAlpha else FlitValues.ShadowAmbientAlpha,
     ),
 )
 
@@ -247,67 +257,76 @@ fun FlitTheme(
         MaterialTheme(
             colorScheme = scheme,
             typography = Typography(
-                // The name at the top of Settings, and a panel's own title.
+                // Display: the name at the top of Settings, a panel's title.
                 displaySmall = TextStyle(
                     fontFamily = Sans,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 30.sp,
-                    lineHeight = 36.sp,
-                    letterSpacing = (-0.6).sp,
+                    fontSize = 34.sp,
+                    lineHeight = 40.sp,
+                    letterSpacing = (-0.8).sp,
                 ),
-                // The state word of a transfer, and a sheet's own title.
-                headlineSmall = TextStyle(
-                    fontFamily = Sans,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 17.sp,
-                    lineHeight = 24.sp,
-                    letterSpacing = (-0.2).sp,
-                ),
-                // A card's headline: a device name, a section of a sheet.
+                // Title: a panel's own headline, a sheet's title.
                 titleLarge = TextStyle(
                     fontFamily = Sans,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 22.sp,
-                    lineHeight = 28.sp,
-                    letterSpacing = (-0.4).sp,
+                    fontSize = 24.sp,
+                    lineHeight = 30.sp,
+                    letterSpacing = (-0.5).sp,
                 ),
-                // Factual headlines: sans, body size, medium weight.
+                // Headline: the state word of a transfer, a card's name.
+                headlineSmall = TextStyle(
+                    fontFamily = Sans,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 18.sp,
+                    lineHeight = 24.sp,
+                    letterSpacing = (-0.2).sp,
+                ),
+                // A row's title over body size, so a list stays dense while its
+                // names still carry weight.
                 titleMedium = TextStyle(
                     fontFamily = Sans,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 15.sp,
-                    lineHeight = 22.sp,
-                    letterSpacing = (-0.1).sp,
+                    fontSize = 15.5.sp,
+                    lineHeight = 23.sp,
                 ),
-                titleSmall = TextStyle(
-                    fontFamily = Sans,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 12.5.sp,
-                    lineHeight = 18.sp,
-                    letterSpacing = 0.2.sp,
-                ),
+                // Body: the sentence a person actually reads.
                 bodyLarge = TextStyle(
                     fontFamily = Sans,
-                    fontSize = 15.sp,
-                    lineHeight = 22.sp,
+                    fontSize = 15.5.sp,
+                    lineHeight = 23.sp,
                 ),
                 bodyMedium = TextStyle(
                     fontFamily = Sans,
-                    fontSize = 15.sp,
-                    lineHeight = 22.sp,
+                    fontSize = 15.5.sp,
+                    lineHeight = 23.sp,
                 ),
-                // Detail: sizes, counts, the sentence under a name.
+                // Footnote: sizes, counts, the sentence under a name.
                 bodySmall = TextStyle(
                     fontFamily = Sans,
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
                     letterSpacing = 0.1.sp,
                 ),
-                // Group headers and buttons.
+                // Section headers and small row titles.
+                titleSmall = TextStyle(
+                    fontFamily = Sans,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    letterSpacing = 0.3.sp,
+                ),
+                // Buttons and group headers.
+                labelLarge = TextStyle(
+                    fontFamily = Sans,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    letterSpacing = 0.3.sp,
+                ),
                 labelMedium = TextStyle(
                     fontFamily = Sans,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 12.5.sp,
+                    fontSize = 12.sp,
                     lineHeight = 16.sp,
                     letterSpacing = 0.3.sp,
                 ),
@@ -315,9 +334,9 @@ fun FlitTheme(
                 labelSmall = TextStyle(
                     fontFamily = Sans,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 11.sp,
+                    fontSize = 10.5.sp,
                     lineHeight = 14.sp,
-                    letterSpacing = 0.4.sp,
+                    letterSpacing = 0.5.sp,
                 ),
             ),
             content = content,
