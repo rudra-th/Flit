@@ -55,7 +55,32 @@ internal data class Settings(
      * on a phone that cannot honour it.
      */
     val design: String = Design.DEFAULT,
+    /** Which mode to draw in: the phone's answer, or one chosen here. */
+    val theme: String = ThemeMode.SYSTEM,
+    /** Whether the springs and fades a finger can feel are turned down. */
+    val reduceMotion: Boolean = false,
+    /** Whether a transfer may tap back. */
+    val haptics: Boolean = true,
+    /** Whether Send asks once more before the engine is told to start. */
+    val confirmSend: Boolean = false,
+    /** Whether the device last sent to comes back ticked next time. */
+    val rememberDevice: Boolean = false,
+    /** Whether the screen stays awake while a transfer runs. */
+    val keepAwake: Boolean = false,
+    /** Whether a finished transfer posts a notice. */
+    val notifyTransfers: Boolean = true,
+    /** Whether launch asks the release page for a newer build. */
+    val checkUpdates: Boolean = true,
+    /** The fingerprint of the device last sent to, when remembering is on. */
+    val lastDevice: String? = null,
 )
+
+/** The three answers to "which mode": follow the phone, or overrule it. */
+internal object ThemeMode {
+    const val SYSTEM = "system"
+    const val LIGHT = "light"
+    const val DARK = "dark"
+}
 
 /**
  * The two files, as text.
@@ -142,12 +167,16 @@ internal object PolicyJson {
 
 /** The settings in this text, or the defaults when it cannot be read. */
 internal object SettingsJson {
-    private const val VERSION = 1
+    /** The shape this build writes; v1 is still read, anything newer is not. */
+    const val VERSION = 2
 
     fun read(raw: String?): Settings {
         if (raw.isNullOrBlank()) return Settings()
         val json = runCatching { JSONObject(raw) }.getOrNull() ?: return Settings()
-        if (json.optInt("version", 0) < VERSION) return Settings()
+        // A file from a newer build may mean something this one cannot honour.
+        // Defaults are safer than half-reading an answer we do not understand.
+        val version = json.optInt("version", 0)
+        if (version < 1 || version > VERSION) return Settings()
         val tree = json.optString("receiveTree").trim().ifEmpty { null }
         val name = json.optString("receiveTreeName").trim().ifEmpty { null }
         val asked = json.optBoolean("noticesAsked", false)
@@ -156,6 +185,13 @@ internal object SettingsJson {
         val design = json.optString("design").trim().let { stored ->
             if (stored == Design.MATERIAL_YOU) Design.MATERIAL_YOU else Design.DEFAULT
         }
+        val theme = json.optString("theme").trim().let { stored ->
+            when (stored) {
+                ThemeMode.LIGHT, ThemeMode.DARK -> stored
+                else -> ThemeMode.SYSTEM
+            }
+        }
+        val lastDevice = json.optString("lastDevice").trim().ifEmpty { null }
         // A name without a tree would be a sentence pointing nowhere. The
         // notification answer and the palette are not about the folder, so they
         // survive either way.
@@ -164,6 +200,15 @@ internal object SettingsJson {
             receiveTreeName = if (tree == null) null else name,
             noticesAsked = asked,
             design = design,
+            theme = theme,
+            reduceMotion = json.optBoolean("reduceMotion", false),
+            haptics = json.optBoolean("haptics", true),
+            confirmSend = json.optBoolean("confirmSend", false),
+            rememberDevice = json.optBoolean("rememberDevice", false),
+            keepAwake = json.optBoolean("keepAwake", false),
+            notifyTransfers = json.optBoolean("notifyTransfers", true),
+            checkUpdates = json.optBoolean("checkUpdates", true),
+            lastDevice = lastDevice,
         )
     }
 
@@ -173,6 +218,15 @@ internal object SettingsJson {
         put("receiveTreeName", settings.receiveTreeName ?: "")
         put("noticesAsked", settings.noticesAsked)
         put("design", settings.design)
+        put("theme", settings.theme)
+        put("reduceMotion", settings.reduceMotion)
+        put("haptics", settings.haptics)
+        put("confirmSend", settings.confirmSend)
+        put("rememberDevice", settings.rememberDevice)
+        put("keepAwake", settings.keepAwake)
+        put("notifyTransfers", settings.notifyTransfers)
+        put("checkUpdates", settings.checkUpdates)
+        put("lastDevice", settings.lastDevice ?: "")
     }.toString()
 }
 
@@ -255,7 +309,7 @@ internal class Store(context: Context) {
 
     private fun isReadable(raw: String): Boolean {
         val json = runCatching { JSONObject(raw) }.getOrNull() ?: return false
-        return json.optInt("version", 0) >= 1
+        return json.optInt("version", 0) in 1..SettingsJson.VERSION
     }
 
     /** The v1 name map, as it was written. */

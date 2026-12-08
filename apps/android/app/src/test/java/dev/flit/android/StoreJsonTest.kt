@@ -1,11 +1,11 @@
 package dev.flit.android
 
+import dev.flit.android.ui.Design
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import dev.flit.android.ui.Design
 
 /**
  * The two files, on a plain JVM.
@@ -165,5 +165,81 @@ class StoreJsonTest {
         val read = SettingsJson.read("""{"version":0,"receiveTree":"content://tree/x"}""")
 
         assertFalse(read.receiveTree != null)
+    }
+
+    @Test
+    fun `a v1 settings file keeps what it had and gains the new defaults`() {
+        val read = SettingsJson.read(
+            """{"version":1,"receiveTree":"content://tree/x","receiveTreeName":"Documents","noticesAsked":true,"design":"material"}""",
+        )
+
+        assertEquals("content://tree/x", read.receiveTree)
+        assertEquals("Documents", read.receiveTreeName)
+        assertTrue(read.noticesAsked)
+        assertEquals(Design.MATERIAL_YOU, read.design)
+        assertEquals(ThemeMode.SYSTEM, read.theme)
+        assertFalse(read.reduceMotion)
+        assertTrue(read.haptics)
+        assertFalse(read.confirmSend)
+        assertFalse(read.rememberDevice)
+        assertFalse(read.keepAwake)
+        assertTrue(read.notifyTransfers)
+        assertTrue(read.checkUpdates)
+        assertNull(read.lastDevice)
+    }
+
+    @Test
+    fun `a v2 settings file round-trips every preference`() {
+        val settings = Settings(
+            receiveTree = "content://tree/x",
+            receiveTreeName = "Documents",
+            noticesAsked = true,
+            design = Design.MATERIAL_YOU,
+            theme = ThemeMode.DARK,
+            reduceMotion = true,
+            haptics = false,
+            confirmSend = true,
+            rememberDevice = true,
+            keepAwake = true,
+            notifyTransfers = false,
+            checkUpdates = false,
+            lastDevice = "aa11",
+        )
+
+        assertEquals(settings, SettingsJson.read(SettingsJson.write(settings)))
+    }
+
+    @Test
+    fun `a theme this build does not know falls back to the system`() {
+        val read = SettingsJson.read("""{"version":2,"theme":"sepia"}""")
+
+        assertEquals(ThemeMode.SYSTEM, read.theme)
+    }
+
+    @Test
+    fun `a settings file from a newer build is not half-read`() {
+        val read = SettingsJson.read(
+            """{"version":9,"receiveTree":"content://tree/x","theme":"dark"}""",
+        )
+
+        assertEquals(Settings(), read)
+    }
+
+    @Test
+    fun `a forgotten last device is null, not an empty fingerprint`() {
+        val read = SettingsJson.read("""{"version":2,"lastDevice":"   "}""")
+
+        assertNull(read.lastDevice)
+        assertEquals(Settings(), read)
+    }
+
+    @Test
+    fun `notices and update checks default on when the file predates them`() {
+        val read = SettingsJson.read(
+            """{"version":1,"receiveTree":"","receiveTreeName":""}""",
+        )
+
+        assertTrue(read.notifyTransfers)
+        assertTrue(read.checkUpdates)
     }
 }
