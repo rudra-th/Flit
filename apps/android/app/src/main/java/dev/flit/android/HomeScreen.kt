@@ -21,6 +21,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,6 +32,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -40,7 +43,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
@@ -67,6 +69,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -75,10 +81,10 @@ import dev.flit.android.screens.*
 import dev.flit.android.ui.*
 import java.io.File
 
-/** The three panels: send something, see what arrived, and change the device. */
+/** The three panels: this phone's presence, sending something, and the device. */
 private enum class FlitTab(val label: String) {
+    Receive("Receive"),
     Send("Send"),
-    Received("Received"),
     Settings("Settings"),
 }
 
@@ -94,10 +100,11 @@ internal object FlitInsets {
 /**
  * The whole app, one activity, three panels.
  *
+ * Receive is the phone's face: whether it can be found, and what is arriving.
  * Send is the working surface: devices one tap away from the file picker.
- * Received is what has landed here. Settings is who this phone is, where it
- * answers, what it accepts and what build it is. History, from the header,
- * gathers both directions in one place.
+ * Settings is who this phone is, where it answers, what it accepts and what
+ * build it is. Recent is the record behind the bar's one capsule — a place,
+ * pushed over everything, rather than a fourth tab.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -136,10 +143,10 @@ fun HomeScreen(
 ) {
     val colors = FlitPalette.colors
     val context = LocalContext.current
-    var tab by rememberSaveable { mutableStateOf(FlitTab.Send.name) }
+    var tab by rememberSaveable { mutableStateOf(FlitTab.Receive.name) }
     var renaming by remember { mutableStateOf(false) }
-    /** The history panel: everything that crossed, both directions. */
-    var historyOpen by rememberSaveable { mutableStateOf(false) }
+    /** The record: everything that crossed, both directions, over the tabs. */
+    var recentOpen by rememberSaveable { mutableStateOf(false) }
     var addressing by remember { mutableStateOf(false) }
     var texting by remember { mutableStateOf(false) }
     /** The ledger row whose actions are on the table, if any. */
@@ -186,14 +193,22 @@ fun HomeScreen(
     }
 
     // A share from another app stages the payload before the screen exists;
-    // this brings Send forward so it is seen rather than guessed at.
+    // this brings Send forward so it is seen rather than guessed at. A send
+    // notice is the same floor, and it puts the record away if it was open.
     LaunchedEffect(state.openSendAt) {
-        if (state.openSendAt > 0) tab = FlitTab.Send.name
+        if (state.openSendAt > 0) {
+            tab = FlitTab.Send.name
+            recentOpen = false
+        }
     }
 
-    // A tap on a "files saved" notification opens the list the files are in.
+    // A tap on a "files saved" notification opens the record: the file now
+    // lives in Recent, so a tab alone would be a door to the wrong room.
     LaunchedEffect(state.openReceivedAt) {
-        if (state.openReceivedAt > 0) tab = FlitTab.Received.name
+        if (state.openReceivedAt > 0) {
+            tab = FlitTab.Receive.name
+            recentOpen = true
+        }
     }
 
     // Android 13 asks about notifications at runtime. The card in Received is
@@ -248,21 +263,26 @@ fun HomeScreen(
     val receiveList = rememberLazyListState()
     val sendList = rememberLazyListState()
     val settingsList = rememberLazyListState()
-    val activeList = when (active) {
-        FlitTab.Received -> receiveList
-        FlitTab.Send -> sendList
-        FlitTab.Settings -> settingsList
+
+    // The bar reads one tab's scroll at a time. The objects are remembered so
+    // a recomposition does not re-create the reader and lose its snapshot;
+    // the reads themselves happen inside the bar's derived state, so a scroll
+    // redraws the bar rather than the whole screen.
+    val barScroll = remember(active, receiveList, sendList, settingsList) {
+        when (active) {
+            FlitTab.Receive -> TopBarScroll.of(receiveList)
+            FlitTab.Send -> TopBarScroll.of(sendList)
+            FlitTab.Settings -> TopBarScroll.of(settingsList)
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
         FrostField()
         Column(modifier = Modifier.fillMaxSize()) {
             TopBar(
-                refreshing = state.refreshing && active == FlitTab.Send,
-                showRefresh = active == FlitTab.Send,
-                listState = activeList,
-                onRefresh = onRefresh,
-                onOpenHistory = { historyOpen = true },
+                title = active.label,
+                scroll = barScroll,
+                onOpenRecent = { recentOpen = true },
             )
 
             Column(modifier = Modifier.weight(1f)) {
@@ -289,7 +309,7 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxSize(),
                 ) { tab ->
                     when (tab) {
-                        FlitTab.Received -> ReceiveTab(
+                        FlitTab.Receive -> ReceiveTab(
                             state = state,
                             listState = receiveList,
                             onActions = { fileActions = it },
@@ -389,27 +409,27 @@ fun HomeScreen(
             )
         }
 
-        // History is a step, not a sheet: it takes the whole screen, tab bar
-        // included, and comes in from the side like the next screen would.
+        // Recent is a place, not a question: it takes the whole screen, dock
+        // included, and arrives from the end edge like the next screen would.
         val panelReduceMotion = rememberReduceMotion()
         AnimatedVisibility(
-            visible = historyOpen,
+            visible = recentOpen,
             enter = if (panelReduceMotion) {
                 fadeIn(tween(120))
             } else {
-                fadeIn(tween(200)) + slideInHorizontally(tween(260)) { it / 6 }
+                fadeIn(tween(260)) + slideInHorizontally(tween(260)) { it }
             },
             exit = if (panelReduceMotion) {
                 fadeOut(tween(120))
             } else {
-                fadeOut(tween(140)) + slideOutHorizontally(tween(200)) { it / 6 }
+                fadeOut(tween(140)) + slideOutHorizontally(tween(200)) { it }
             },
         ) {
-            HistoryPanel(
+            RecentPanel(
                 state = state,
-                onDismiss = { historyOpen = false },
+                onDismiss = { recentOpen = false },
                 onFileActions = { file ->
-                    historyOpen = false
+                    recentOpen = false
                     fileActions = file
                 },
             )
@@ -447,81 +467,138 @@ fun HomeScreen(
 }
 
 /**
- * Wordmark, the way into history, and look-again where it is meaningful. Every
- * panel shares it, so the header is about what the app holds rather than where
- * the person is standing.
+ * How far the active screen has scrolled, reduced to the two numbers the bar
+ * needs. The getters read the screen's own state lazily, so the bar can watch
+ * a list without the whole shell composing on every scrolled pixel.
+ */
+internal class TopBarScroll(
+    private val indexOf: () -> Int,
+    private val offsetOf: () -> Int,
+) {
+    val index: Int get() = indexOf()
+    val offset: Int get() = offsetOf()
+
+    companion object {
+        fun of(state: LazyListState) = TopBarScroll(
+            indexOf = { state.firstVisibleItemIndex },
+            offsetOf = { state.firstVisibleItemScrollOffset },
+        )
+
+        /** A page that scrolls as one column has no rows: only an offset. */
+        fun of(state: ScrollState) = TopBarScroll(
+            indexOf = { 0 },
+            offsetOf = { state.value },
+        )
+    }
+}
+
+/**
+ * The active title, which collapses into chrome as the content moves, and the
+ * one way into the record. The wordmark and look-again are not here: the
+ * title says where the person is, and Send owns looking again.
  */
 @Composable
 private fun TopBar(
-    refreshing: Boolean,
-    showRefresh: Boolean,
-    listState: LazyListState?,
-    onRefresh: () -> Unit,
-    onOpenHistory: () -> Unit,
+    title: String,
+    scroll: TopBarScroll?,
+    onOpenRecent: () -> Unit,
 ) {
-    val colors = FlitPalette.colors
     val glass = FlitGlassPalette.colors
 
-    // The list decides how much of the chrome has arrived. Reading it through
-    // derivedStateOf keeps this bar from recomposing on every scrolled pixel.
-    val collapse by remember(listState) {
+    // The screen decides how much of the chrome has arrived. Reading it
+    // through derivedStateOf keeps this bar from recomposing the shell on
+    // every scrolled pixel.
+    val collapse by remember(scroll) {
         derivedStateOf {
-            listState?.let {
-                GlassMath.collapseProgress(
-                    it.firstVisibleItemIndex,
-                    it.firstVisibleItemScrollOffset,
-                    48,
-                )
+            scroll?.let {
+                GlassMath.collapseProgress(it.index, it.offset, 48)
             } ?: 0f
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .background(glass.chromeFill.copy(alpha = glass.chromeFill.alpha * collapse))
             .statusBarsPadding()
-            .height(60.dp)
-            .padding(start = 20.dp, end = 10.dp),
+            .heightIn(min = 60.dp)
+            .padding(start = 20.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
     ) {
+        val density = LocalDensity.current
+        val measurer = rememberTextMeasurer()
+        val wordStyle = MaterialTheme.typography.labelMedium
+        // The capsule is allowed to give up its word, but only after the title
+        // has had a fair chance to ellipsize first. Measuring the word at the
+        // current font scale is how the bar knows which one gives way.
+        val wordWidth = remember(density.fontScale, wordStyle) {
+            with(density) {
+                measurer.measure("Recent", wordStyle, maxLines = 1).size.width.toDp()
+            }
+        }
+        val fullCapsule = 12.dp * 2 + 24.dp + 6.dp + wordWidth
+        val compact = maxWidth - fullCapsule < 72.dp
+
         Row(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Flit",
+                text = title,
                 style = MaterialTheme.typography.displaySmall,
-                modifier = Modifier.graphicsLayer {
-                    val scale = 1f - 0.43f * collapse
-                    scaleX = scale
-                    scaleY = scale
-                    transformOrigin = TransformOrigin(0f, 0.5f)
-                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .graphicsLayer {
+                        val scale = 1f - 0.45f * collapse
+                        scaleX = scale
+                        scaleY = scale
+                        transformOrigin = TransformOrigin(0f, 0.5f)
+                    },
             )
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.width(12.dp))
+            RecentCapsule(compact = compact, onClick = onOpenRecent)
+        }
+    }
+}
 
-            if (showRefresh) {
-                IconTap(
-                    label = if (refreshing) "Looking for devices" else "Look again",
-                    onClick = onRefresh,
-                    enabled = !refreshing,
-                ) {
-                    if (refreshing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(15.dp),
-                            strokeWidth = 1.8.dp,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    } else {
-                        RefreshGlyph(tint = colors.ink2)
-                    }
+/** The clock and the word, never a count: the record is a place, not a statistic. */
+@Composable
+private fun RecentCapsule(compact: Boolean, onClick: () -> Unit) {
+    val colors = FlitPalette.colors
+
+    Box(
+        modifier = Modifier
+            .height(48.dp)
+            .width(IntrinsicSize.Max)
+            .clip(CircleShape)
+            .pressClick(role = Role.Button, onClick = onClick)
+            .then(
+                if (compact) {
+                    Modifier.semantics { contentDescription = "Recent" }
+                } else {
+                    Modifier
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        GlassSurface(
+            thickness = GlassThickness.Chrome,
+            shape = CircleShape,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RecentGlyph(tint = colors.ink2)
+                if (!compact) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Recent",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.ink2,
+                    )
                 }
-            }
-
-            Spacer(Modifier.width(4.dp))
-
-            IconTap(label = "History", onClick = onOpenHistory) {
-                HistoryGlyph(tint = colors.ink2)
             }
         }
     }
@@ -590,8 +667,8 @@ private fun BottomBar(
                         verticalArrangement = Arrangement.Center,
                     ) {
                         when (item) {
+                            FlitTab.Receive -> RadarGlyph(tint = tint)
                             FlitTab.Send -> SendGlyph(tint = tint)
-                            FlitTab.Received -> RadarGlyph(tint = tint)
                             FlitTab.Settings -> SlidersGlyph(tint = tint)
                         }
                         Spacer(Modifier.height(4.dp))

@@ -57,6 +57,10 @@ object FlitValues {
     const val NightSheetFillAlpha = 0.13f
     const val NightLensFillAlpha = 0.18f
 
+    /** A selected row or device: the accent diluted into the glass. */
+    const val AccentWashAlpha = 0.12f
+    const val NightAccentWashAlpha = 0.18f
+
     /** A white wash across the top 40% of a panel, so glass has a light. */
     const val GlassSheenTopAlpha = 0.14f
     const val GlassSheenBottomAlpha = 0f

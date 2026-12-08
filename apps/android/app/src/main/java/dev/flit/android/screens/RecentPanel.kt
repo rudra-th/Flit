@@ -37,19 +37,20 @@ import dev.flit.android.ffi.ReceivedFile
 import dev.flit.android.ui.*
 import java.io.File
 
-// ---------------------------------------------------------------- History --
+// ----------------------------------------------------------------- Recent --
 
 /**
- * Everything that crossed: the sends this session started above, the files on
- * disk below. A receive appears once, as the file it left, so the two lists
- * never describe the same byte twice.
+ * Everything that crossed, in the order it matters: what landed on this phone
+ * first, grouped by the day it landed, then what this session sent. A receive
+ * appears once, as the file it left, so the two lists never describe the same
+ * byte twice.
  *
  * A panel rather than a sheet: the list can be long, and a tall sheet leaves
  * half a header showing above it. This arrives like the next screen and leaves
- * the same way, with the tab bar underneath.
+ * the same way, over the dock.
  */
 @Composable
-internal fun HistoryPanel(
+internal fun RecentPanel(
     state: HomeState,
     onDismiss: () -> Unit,
     onFileActions: (ReceivedFile) -> Unit,
@@ -62,8 +63,8 @@ internal fun HistoryPanel(
         FrostField()
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // The same 60 dp band as the app's header, so the wordmark's place
-            // is taken by the title rather than by a second kind of chrome.
+            // The same 60 dp band as the app's header, so the title's place is
+            // taken by the record rather than by a second kind of chrome.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -77,7 +78,7 @@ internal fun HistoryPanel(
                 }
                 Spacer(Modifier.width(2.dp))
                 Text(
-                    text = "History",
+                    text = "Recent",
                     style = MaterialTheme.typography.displaySmall,
                 )
             }
@@ -90,17 +91,17 @@ internal fun HistoryPanel(
                     bottom = 32.dp,
                 ),
             ) {
-                item(key = "history-note") {
+                item(key = "recent-note") {
                     Text(
-                        text = "Sends from this session, and everything that has " +
-                            "landed on this phone.",
+                        text = "What has landed on this phone, and what this " +
+                            "session sent.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.ink3,
                     )
                 }
 
                 if (sends.isEmpty() && state.received.isEmpty()) {
-                    item(key = "history-empty") {
+                    item(key = "recent-empty") {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -130,20 +131,8 @@ internal fun HistoryPanel(
                     }
                 }
 
-                if (sends.isNotEmpty()) {
-                    item(key = "history-sent-head") {
-                        SectionHeading(
-                            title = "Sent from this phone",
-                            trailing = if (sends.size == 1) "1 send" else "${sends.size} sends",
-                        )
-                    }
-                    items(sends, key = { "send${it.id}" }) { transfer ->
-                        HistorySendRow(transfer = transfer)
-                    }
-                }
-
                 if (state.received.isNotEmpty()) {
-                    item(key = "history-received-head") {
+                    item(key = "recent-received-head") {
                         SectionHeading(
                             title = "Received",
                             trailing = if (state.received.size == 1) {
@@ -155,11 +144,11 @@ internal fun HistoryPanel(
                     }
                     ledgerRows(state.received).forEach { row ->
                         when (row) {
-                            is LedgerRow.Day -> item(key = "hday${row.label}") {
+                            is LedgerRow.Day -> item(key = "rday${row.label}") {
                                 DayDivider(row.label)
                             }
                             is LedgerRow.File -> item(
-                                key = "hfile${row.file.name}${row.file.modified}",
+                                key = "rfile${row.file.name}${row.file.modified}",
                             ) {
                                 ReceivedRow(
                                     file = row.file,
@@ -168,6 +157,18 @@ internal fun HistoryPanel(
                                 )
                             }
                         }
+                    }
+                }
+
+                if (sends.isNotEmpty()) {
+                    item(key = "recent-sent-head") {
+                        SectionHeading(
+                            title = "Sent from this phone",
+                            trailing = if (sends.size == 1) "1 send" else "${sends.size} sends",
+                        )
+                    }
+                    items(sends, key = { "send${it.id}" }) { transfer ->
+                        HistorySendRow(transfer = transfer)
                     }
                 }
             }

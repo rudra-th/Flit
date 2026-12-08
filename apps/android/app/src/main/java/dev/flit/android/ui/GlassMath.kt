@@ -1,15 +1,17 @@
 package dev.flit.android.ui
 
+import androidx.compose.foundation.ScrollState
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
- * The arithmetic behind the glass, kept free of Compose so a plain JVM test
- * can prove it. Two things here are load-bearing: the contrast of a text tone
- * over a bloom, and how far a header has collapsed when a list may not be
- * able to scroll at all.
+ * The arithmetic behind the glass, kept as plain functions a JVM test can
+ * prove. Two things here are load-bearing: the contrast of a text tone over a
+ * bloom, and how far a header has collapsed when the page may not be able to
+ * scroll at all. The one Compose type is [ScrollState], and it is read rather
+ * than owned.
  */
 object GlassMath {
     /** Composite an opaque foreground over an opaque background. Result is opaque. */
@@ -48,6 +50,15 @@ object GlassMath {
         if (range <= 0) return 0f
         return (offset.toFloat() / range).coerceIn(0f, 1f)
     }
+
+    /**
+     * The same collapse for a page that scrolls as one column: there are no
+     * rows, only how far the content has moved. A page that fits has a value
+     * of zero, so its title stays large exactly while there is nothing to
+     * scroll.
+     */
+    fun collapseProgress(scroll: ScrollState, range: Int): Float =
+        collapseProgress(0, scroll.value, range)
 
     /** Entrance delay, capped so a long list never becomes a waterfall. */
     fun staggerDelay(index: Int, stepMs: Long = 40L, cap: Int = 6): Long =

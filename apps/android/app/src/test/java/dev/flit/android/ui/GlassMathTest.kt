@@ -1,5 +1,6 @@
 package dev.flit.android.ui
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -104,6 +105,15 @@ class GlassMathTest {
     fun collapse_is_complete_once_the_list_has_scrolled_past_the_first_row() {
         assertEquals(1f, GlassMath.collapseProgress(1, 0, 48), 0.001f)
         assertEquals(0f, GlassMath.collapseProgress(0, 30, 0), 0.001f)
+    }
+
+    @Test
+    fun a_column_that_fits_never_collapses_and_a_scrolled_one_does() {
+        assertEquals(0f, GlassMath.collapseProgress(ScrollState(0), 48), 0.001f)
+        assertEquals(0.5f, GlassMath.collapseProgress(ScrollState(24), 48), 0.001f)
+        assertEquals(1f, GlassMath.collapseProgress(ScrollState(48), 48), 0.001f)
+        assertEquals(1f, GlassMath.collapseProgress(ScrollState(96), 48), 0.001f)
+        assertEquals(0f, GlassMath.collapseProgress(ScrollState(24), 0), 0.001f)
     }
 
     @Test

@@ -56,7 +56,7 @@ private fun lightExtraColors() = FlitColors(
     card = Color.White,
     raised = Color(0xFFEDEFF2),
     paper = Color(FlitValues.Ground),
-    accentSoft = Color(FlitValues.Accent).copy(alpha = 0.10f),
+    accentSoft = Color(FlitValues.Accent).copy(alpha = FlitValues.AccentWashAlpha),
     dangerSoft = Color(FlitValues.DangerSoft),
     caution = Color(FlitValues.Caution),
 )
@@ -68,7 +68,7 @@ private fun nightExtraColors() = FlitColors(
     card = Color(0xFF161A1E),
     raised = Color(0xFF1D2227),
     paper = Color(FlitValues.NightGround),
-    accentSoft = Color(FlitValues.NightAccent).copy(alpha = 0.16f),
+    accentSoft = Color(FlitValues.NightAccent).copy(alpha = FlitValues.NightAccentWashAlpha),
     dangerSoft = Color(FlitValues.NightDangerSoft),
     caution = Color(FlitValues.NightCaution),
 )
