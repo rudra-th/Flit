@@ -1,4 +1,4 @@
-﻿package dev.flit.android
+package dev.flit.android.ui
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme

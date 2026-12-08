@@ -1,4 +1,4 @@
-package dev.flit.android
+package dev.flit.android.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

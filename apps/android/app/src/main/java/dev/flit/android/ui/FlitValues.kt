@@ -1,4 +1,4 @@
-package dev.flit.android
+package dev.flit.android.ui
 
 /**
  * Every colour the phone paints, as plain ARGB, so the JVM can test it.

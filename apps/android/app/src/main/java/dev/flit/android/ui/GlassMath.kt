@@ -1,4 +1,4 @@
-package dev.flit.android
+package dev.flit.android.ui
 
 import kotlin.math.max
 import kotlin.math.min

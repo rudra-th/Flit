@@ -19,6 +19,7 @@ import dev.flit.android.ffi.ReceivedFile
 import dev.flit.android.ffi.ShareInfo
 import dev.flit.android.ffi.TransferEvent
 import dev.flit.android.ffi.TransferListener
+import dev.flit.android.ui.Design
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong

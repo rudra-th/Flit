@@ -10,6 +10,7 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.flit.android.ui.FlitTheme
 
 /**
  * One activity, one screen. The engine lives in [HomeViewModel], which is why

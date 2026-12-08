@@ -35,17 +35,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -74,7 +70,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -94,11 +89,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
@@ -112,8 +105,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -128,6 +119,7 @@ import dev.flit.android.ffi.OfferEvent
 import dev.flit.android.ffi.PeerInfo
 import dev.flit.android.ffi.ReceivedFile
 import dev.flit.android.ffi.ShareInfo
+import dev.flit.android.ui.*
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
@@ -588,62 +580,6 @@ private fun TopBar(
     }
 }
 
-/** Two initials in a quiet circle: recognition, not proof. */
-@Composable
-private fun Monogram(name: String, size: Int = 36) {
-    val letters = remember(name) {
-        val words = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-        val first = words.firstOrNull()?.take(1).orEmpty()
-        val last = if (words.size > 1) words.last().take(1) else ""
-        (first + last).uppercase().ifEmpty { "?" }
-    }
-
-    Box(
-        modifier = Modifier
-            .size(size.dp)
-            // The initials are a picture of the name always spelled out beside
-            // them, so reading "SP" first is noise.
-            .clearAndSetSemantics { }
-            .background(FlitPalette.colors.raised, CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = letters,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onBackground,
-        )
-    }
-}
-
-/** A 48 dp tap target around a 24 dp glyph: the icon is small, the target is not. */
-@Composable
-private fun IconTap(
-    label: String,
-    onClick: () -> Unit,
-    enabled: Boolean = true,
-    content: @Composable () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .size(48.dp)
-            .pressClick(
-                enabled = enabled,
-                onClickLabel = label,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            // `onClickLabel` names the action, not the button. An icon with no
-            // text would otherwise be announced as an unnamed button.
-            .semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) {
-        // A glyph has nothing to say; the spinner inside the refresh button
-        // would otherwise be a second node with a progress state of its own.
-        Box(modifier = Modifier.clearAndSetSemantics { }) {
-            content()
-        }
-    }
-}
 
 // ---------------------------------------------------------------- Receive --
 
@@ -1088,32 +1024,6 @@ private fun SendTab(
 /** How many sends the screen draws before it stops naming them. */
 private const val LANES_SHOWN = 3
 
-/** A section's name, quiet: Small type, its count at the right. */
-@Composable
-private fun SectionHeading(title: String, trailing: String?) {
-    val colors = FlitPalette.colors
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 18.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelMedium,
-            color = colors.ink3,
-        )
-        Spacer(Modifier.weight(1f))
-        if (trailing != null) {
-            Text(
-                text = trailing,
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                color = colors.ink3,
-            )
-        }
-    }
-}
 
 @Composable
 private fun PeerRow(peer: PeerInfo, selected: Boolean, onToggle: () -> Unit) {
@@ -1469,26 +1379,6 @@ private fun Radar(discovering: Boolean) {
     }
 }
 
-/** A quiet footer action: text, 48 dp tall, no fill, no outline. */
-@Composable
-private fun QuietAction(label: String, onClick: () -> Unit, enabled: Boolean = true) {
-    val colors = FlitPalette.colors
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 6.dp)
-            .heightIn(min = 48.dp)
-            .pressClick(enabled = enabled, role = Role.Button, onClick = onClick),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = "+  $label",
-            style = MaterialTheme.typography.labelMedium,
-            color = if (enabled) colors.ink2 else colors.ink3,
-        )
-    }
-}
 
 /**
  * A browser share, and the only thing it needs: an address to read.
@@ -1943,36 +1833,6 @@ private fun PayloadRow(item: PayloadItem, onRemove: () -> Unit) {
     }
 }
 
-/**
- * A row's first appearance, delayed by its index and capped by GlassMath so a
- * long tray never turns into a waterfall. Reduced motion shows it at once.
- */
-@Composable
-private fun StaggerIn(index: Int, content: @Composable () -> Unit) {
-    val reduceMotion = rememberReduceMotion()
-    var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { shown = true }
-    val delay = if (reduceMotion) 0 else GlassMath.staggerDelay(index).toInt()
-    val alpha by animateFloatAsState(
-        targetValue = if (shown || reduceMotion) 1f else 0f,
-        animationSpec = tween(durationMillis = 180, delayMillis = delay),
-        label = "stagger-alpha",
-    )
-    val rise by animateFloatAsState(
-        targetValue = if (shown || reduceMotion) 0f else 12f,
-        animationSpec = tween(durationMillis = 220, delayMillis = delay),
-        label = "stagger-rise",
-    )
-
-    Box(
-        modifier = Modifier.graphicsLayer {
-            this.alpha = alpha
-            translationY = rise.dp.toPx()
-        },
-    ) {
-        content()
-    }
-}
 
 /** A quiet action in the dock: text only, no fill. */
 @Composable
@@ -2358,92 +2218,6 @@ private fun SettingsTab(
     }
 }
 
-/**
- * A named group of settings: the quiet word above, then one sheet of glass
- * holding the rows. Rows are ordinary children, so a group can be a field, a
- * switch or a list without knowing it is inside a card.
- */
-@Composable
-private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
-    SectionHeading(title = title, trailing = null)
-    GlassSurface(
-        modifier = Modifier.fillMaxWidth(),
-        thickness = GlassThickness.Panel,
-        shape = RoundedCornerShape(26.dp),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            content = content,
-        )
-    }
-}
-
-/** The hairline between two rows of the same card. */
-@Composable
-private fun CardRule() {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 2.dp)
-            .height(1.dp)
-            .background(FlitPalette.colors.line.copy(alpha = 0.7f)),
-    )
-}
-
-/**
- * One line inside a settings card: a name, a sentence under it, and at most one
- * button at the right. The button is the control, not the row, so scrolling
- * past a setting never changes it.
- */
-@Composable
-private fun SettingLine(
-    title: String,
-    detail: String,
-    mono: Boolean = false,
-    actionLabel: String? = null,
-    onAction: (() -> Unit)? = null,
-) {
-    val colors = FlitPalette.colors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(3.dp))
-            Text(
-                text = detail,
-                style = if (mono) {
-                    MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.5.sp,
-                        lineHeight = 17.sp,
-                        letterSpacing = 0.2.sp,
-                    )
-                } else {
-                    MaterialTheme.typography.bodySmall
-                },
-                color = colors.ink3,
-            )
-        }
-        if (actionLabel != null && onAction != null) {
-            Spacer(Modifier.width(10.dp))
-            TextButton(onClick = onAction) {
-                Text(actionLabel, style = MaterialTheme.typography.labelLarge)
-            }
-        }
-    }
-}
 
 // ---------------------------------------------------------------- History --
 
@@ -2641,80 +2415,6 @@ private fun HistorySendRow(transfer: TransferUi) {
     }
 }
 
-/**
- * One palette as a tile: the colours it would paint with, its name, and the
- * mark that says it is the chosen one. The whole tile is the radio, because a
- * 26 dp ring is a small thing to ask a thumb to find.
- */
-@Composable
-private fun RowScope.DesignTile(
-    title: String,
-    detail: String,
-    selected: Boolean,
-    enabled: Boolean = true,
-    swatch: List<Color>,
-    onClick: () -> Unit,
-) {
-    val colors = FlitPalette.colors
-    val accent = MaterialTheme.colorScheme.primary
-    val view = LocalView.current
-
-    GlassSurface(
-        modifier = Modifier
-            .weight(1f)
-            .fillMaxHeight()
-            .pressSelect(
-                selected = selected,
-                enabled = enabled,
-                role = Role.RadioButton,
-                onClick = {
-                    FlitHaptics.tick(view)
-                    onClick()
-                },
-            ),
-        thickness = GlassThickness.Panel,
-        shape = RoundedCornerShape(28.dp),
-        tint = if (selected && enabled) accent.copy(alpha = 0.10f) else null,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 14.dp, end = 12.dp, top = 14.dp, bottom = 14.dp),
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                swatch.forEach { colour ->
-                    Box(
-                        modifier = Modifier
-                            .size(12.dp)
-                            .background(colour, CircleShape),
-                    )
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (enabled) {
-                        MaterialTheme.colorScheme.onBackground
-                    } else {
-                        colors.ink3
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                SelectionMark(selected = selected && enabled)
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = detail,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.ink3,
-            )
-        }
-    }
-}
 
 /** Where the releases live. `latest` is the same address the desktop updater
  * reads, so a person and an app arrive at the same page. */
@@ -2814,22 +2514,6 @@ private fun BottomBar(
 
 // -------------------------------------------------------------- dialogs --
 
-/**
- * A dialog's plate. A dialog cannot be translucent: the dimmed screen sits
- * behind it, and text sliding under a half-seen card is unreadable. The panel's
- * own fill is laid over the ground it covers, so the plate is solid; high
- * contrast swaps in the near-opaque one. Every dialog shares it, so they are
- * one shape as well as one material.
- */
-@Composable
-private fun dialogPlate(): Color {
-    val glass = FlitGlassPalette.colors
-    if (rememberHighContrast()) return glass.highContrastFill
-    // A dialog window cannot be translucent, so the glass is flattened against
-    // the ground it would have shown. `compositeOver` is the same formula the
-    // contrast test proves, without a second copy of it.
-    return glass.panelFill.compositeOver(glass.ground)
-}
 
 /** Editing the name is a label change, not an identity change: say so once. */
 @Composable
@@ -3533,468 +3217,4 @@ private fun OfferCountdown(key: ULong) {
 /** How long the receiver holds a question open, from `OFFER_TIMEOUT`. */
 private const val OFFER_WINDOW_MILLIS = 60_000
 
-/**
- * The material's yes: a 52 dp accent capsule, the one filled control on a sheet.
- * A disabled capsule keeps the shape and loses the colour, so the same control
- * can say "wait" without moving.
- */
-/**
- * The material's yes: a 52 dp accent capsule, the one filled control on a
- * screen or a sheet. A disabled capsule keeps the shape and loses the colour,
- * so the same control can say "wait" without moving.
- */
-@Composable
-private fun AccentCapsule(
-    label: String,
-    enabled: Boolean,
-    onClickLabel: String? = null,
-    onClick: () -> Unit,
-) {
-    val colors = FlitPalette.colors
-    val accent = MaterialTheme.colorScheme.primary
-    val view = LocalView.current
 
-    // A disabled capsule is an outline on glass, not a grey bar: it keeps the
-    // shape of the thing it will become, and the fill arrives when it does.
-    val fill by animateColorAsState(
-        targetValue = if (enabled) accent else colors.ink3.copy(alpha = 0.06f),
-        animationSpec = tween(180),
-        label = "capsuleFill",
-    )
-    val outline by animateColorAsState(
-        targetValue = if (enabled) Color.Transparent else colors.ink3.copy(alpha = 0.20f),
-        animationSpec = tween(180),
-        label = "capsuleOutline",
-    )
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .clip(CircleShape)
-            .background(fill)
-            .border(1.dp, outline, CircleShape)
-            .pressClick(
-                enabled = enabled,
-                onClickLabel = onClickLabel,
-                role = Role.Button,
-                onClick = {
-                    FlitHaptics.confirm(view)
-                    onClick()
-                },
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (enabled) {
-                MaterialTheme.colorScheme.onPrimary
-            } else {
-                // Muted, not invisible: a disabled Send still says what it is.
-                colors.ink2
-            },
-        )
-    }
-}
-
-// ------------------------------------------------------------ small parts --
-
-@Composable
-private fun ErrorPanel(message: String, onRetry: () -> Unit) {
-    val colors = FlitPalette.colors
-    val danger = MaterialTheme.colorScheme.error
-    val accent = MaterialTheme.colorScheme.primary
-
-    GlassSurface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 18.dp),
-        thickness = GlassThickness.Panel,
-        shape = RoundedCornerShape(28.dp),
-    ) {
-        Column(modifier = Modifier.padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 10.dp)) {
-            Text(
-                text = "The receiver did not start",
-                style = MaterialTheme.typography.titleMedium,
-                color = danger,
-            )
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.ink2,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = onRetry) { Text("Retry", color = accent) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StartingRow() {
-    val colors = FlitPalette.colors
-
-    GlassSurface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 24.dp),
-        thickness = GlassThickness.Chrome,
-        shape = RoundedCornerShape(22.dp),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(16.dp),
-                strokeWidth = 1.8.dp,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Spacer(Modifier.width(12.dp))
-            Text(
-                text = "Opening the receiver\u2026",
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.ink2,
-            )
-        }
-    }
-}
-
-/** The first 8 hex characters, grouped as a person reads them off a screen. */
-internal fun shortFingerprint(fingerprint: String): String =
-    fingerprint.take(8).chunked(4).joinToString(" ")
-
-/** The whole fingerprint, in groups, for where it is checked in full. */
-internal fun groupedFingerprint(fingerprint: String): String =
-    fingerprint.chunked(4).joinToString(" ")
-
-/** "14:32" today, "16 Nov" before that: a time only means something with a day. */
-private fun whenChanged(epochSeconds: Long): String {
-    if (epochSeconds <= 0L) return "just now"
-    val zone = ZoneId.systemDefault()
-    val moment = Instant.ofEpochSecond(epochSeconds).atZone(zone)
-    return if (moment.toLocalDate() == LocalDate.now(zone)) {
-        moment.format(DateTimeFormatter.ofPattern("HH:mm"))
-    } else {
-        moment.format(DateTimeFormatter.ofPattern("d MMM"))
-    }
-}
-
-@Composable
-private fun Dot(color: Color) {
-    Box(
-        modifier = Modifier
-            .padding(horizontal = 8.dp)
-            .size(3.dp)
-            .background(color, CircleShape),
-    )
-}
-
-// Glyphs. Each is a dozen lines of Canvas: the app needs a handful of marks
-// and an icon artifact would add a dependency and a megabyte for the result.
-
-private enum class ChevronDirection { Down, Right }
-
-@Composable
-private fun DeviceGlyph(kind: String, tint: Color) {
-    Canvas(Modifier.size(26.dp)) {
-        val stroke = 1.6.dp.toPx()
-        val w = size.width
-        val h = size.height
-
-        if (kind == "phone") {
-            drawRoundRect(
-                color = tint,
-                topLeft = Offset(w * 0.30f, h * 0.03f),
-                size = Size(w * 0.40f, h * 0.94f),
-                cornerRadius = CornerRadius(w * 0.11f),
-                style = Stroke(stroke),
-            )
-            drawCircle(
-                color = tint,
-                radius = stroke * 0.85f,
-                center = Offset(w * 0.50f, h * 0.85f),
-            )
-        } else {
-            // A laptop: a screen with a base, and the base is the line that
-            // makes it read as one rather than as a monitor.
-            drawRoundRect(
-                color = tint,
-                topLeft = Offset(w * 0.12f, h * 0.10f),
-                size = Size(w * 0.76f, h * 0.58f),
-                cornerRadius = CornerRadius(w * 0.06f),
-                style = Stroke(stroke),
-            )
-            drawLine(
-                color = tint,
-                start = Offset(w * 0.02f, h * 0.82f),
-                end = Offset(w * 0.98f, h * 0.82f),
-                strokeWidth = stroke,
-                cap = StrokeCap.Round,
-            )
-        }
-    }
-}
-
-@Composable
-private fun Chevron(tint: Color, direction: ChevronDirection) {
-    Canvas(
-        when (direction) {
-            ChevronDirection.Down -> Modifier.size(width = 12.dp, height = 7.dp)
-            ChevronDirection.Right -> Modifier.size(width = 7.dp, height = 12.dp)
-        },
-    ) {
-        val stroke = 1.6.dp.toPx()
-        val (start, mid, end) = when (direction) {
-            ChevronDirection.Down -> Triple(
-                Offset(0f, 0f),
-                Offset(size.width / 2f, size.height),
-                Offset(size.width, 0f),
-            )
-            ChevronDirection.Right -> Triple(
-                Offset(0f, 0f),
-                Offset(size.width, size.height / 2f),
-                Offset(0f, size.height),
-            )
-        }
-        drawLine(color = tint, start = start, end = mid, strokeWidth = stroke, cap = StrokeCap.Round)
-        drawLine(color = tint, start = mid, end = end, strokeWidth = stroke, cap = StrokeCap.Round)
-    }
-}
-
-@Composable
-private fun CloseGlyph(tint: Color) {
-    Canvas(Modifier.size(16.dp)) {
-        val stroke = 1.7.dp.toPx()
-        drawLine(
-            color = tint,
-            start = Offset(size.width * 0.2f, size.height * 0.2f),
-            end = Offset(size.width * 0.8f, size.height * 0.8f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            color = tint,
-            start = Offset(size.width * 0.8f, size.height * 0.2f),
-            end = Offset(size.width * 0.2f, size.height * 0.8f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
-    }
-}
-
-@Composable
-private fun RefreshGlyph(tint: Color) {
-    Canvas(Modifier.size(18.dp)) {
-        val stroke = 1.6.dp.toPx()
-        val inset = stroke
-        drawArc(
-            color = tint,
-            startAngle = -55f,
-            sweepAngle = 285f,
-            useCenter = false,
-            topLeft = Offset(inset, inset),
-            size = Size(size.width - inset * 2, size.height - inset * 2),
-            style = Stroke(width = stroke, cap = StrokeCap.Round),
-        )
-        // The arrowhead sits on the open end of the arc, pointing along it.
-        val tip = Offset(size.width * 0.86f, size.height * 0.14f)
-        drawLine(
-            color = tint,
-            start = Offset(tip.x - size.width * 0.20f, tip.y),
-            end = tip,
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            color = tint,
-            start = tip,
-            end = Offset(tip.x, tip.y + size.height * 0.20f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
-    }
-}
-
-/** An arrow pointing back into the app. */
-@Composable
-private fun BackGlyph(tint: Color) {
-    Canvas(Modifier.size(20.dp)) {
-        val stroke = 1.8.dp.toPx()
-        drawLine(
-            color = tint,
-            start = Offset(size.width * 0.62f, size.height * 0.20f),
-            end = Offset(size.width * 0.32f, size.height * 0.50f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            color = tint,
-            start = Offset(size.width * 0.32f, size.height * 0.50f),
-            end = Offset(size.width * 0.62f, size.height * 0.80f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
-    }
-}
-
-/**
- * A clock face: history, without a gear or a list.
- */
-@Composable
-private fun HistoryGlyph(tint: Color) {
-    Canvas(Modifier.size(20.dp)) {
-        val stroke = 1.6.dp.toPx()
-        val inset = stroke
-        drawCircle(
-            color = tint,
-            radius = (size.width - inset * 2) / 2f,
-            center = Offset(size.width / 2f, size.height / 2f),
-            style = Stroke(width = stroke),
-        )
-        // Ten past two: a clock that is obviously a picture of a clock.
-        drawLine(
-            color = tint,
-            start = Offset(size.width * 0.5f, size.height * 0.5f),
-            end = Offset(size.width * 0.5f, size.height * 0.26f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            color = tint,
-            start = Offset(size.width * 0.5f, size.height * 0.5f),
-            end = Offset(size.width * 0.70f, size.height * 0.60f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
-    }
-}
-
-/** Wi‑Fi arcs over a dot: the receiver, listening. */
-@Composable
-private fun RadarGlyph(tint: Color) {
-    Canvas(Modifier.size(22.dp)) {
-        val stroke = 1.7.dp.toPx()
-        val cx = size.width / 2f
-        val cy = size.height * 0.78f
-
-        for (index in 0..2) {
-            val radius = size.width * (0.16f + index * 0.24f)
-            drawArc(
-                color = tint,
-                startAngle = -135f,
-                sweepAngle = 90f,
-                useCenter = false,
-                topLeft = Offset(cx - radius, cy - radius),
-                size = Size(radius * 2, radius * 2),
-                style = Stroke(width = stroke, cap = StrokeCap.Round),
-            )
-        }
-        drawCircle(color = tint, radius = stroke * 1.1f, center = Offset(cx, cy))
-    }
-}
-
-/** The paper-plane arrow: a shaft and two barbs. */
-@Composable
-private fun SendGlyph(tint: Color) {
-    Canvas(Modifier.size(20.dp)) {
-        val stroke = 1.7.dp.toPx()
-        drawLine(
-            color = tint,
-            start = Offset(size.width * 0.10f, size.height * 0.90f),
-            end = Offset(size.width * 0.88f, size.height * 0.12f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            color = tint,
-            start = Offset(size.width * 0.88f, size.height * 0.12f),
-            end = Offset(size.width * 0.88f, size.height * 0.58f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            color = tint,
-            start = Offset(size.width * 0.88f, size.height * 0.12f),
-            end = Offset(size.width * 0.42f, size.height * 0.12f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
-    }
-}
-
-/** Three tracks with knobs: settings without a gear. */
-@Composable
-private fun SlidersGlyph(tint: Color) {
-    Canvas(Modifier.size(20.dp)) {
-        val stroke = 1.7.dp.toPx()
-        val knobs = listOf(0.62f, 0.30f, 0.52f)
-
-        for (index in 0..2) {
-            val y = size.height * (0.18f + index * 0.32f)
-            drawLine(
-                color = tint,
-                start = Offset(size.width * 0.06f, y),
-                end = Offset(size.width * 0.94f, y),
-                strokeWidth = stroke,
-                cap = StrokeCap.Round,
-            )
-            drawCircle(
-                color = tint,
-                radius = stroke * 1.6f,
-                center = Offset(size.width * knobs[index], y),
-            )
-        }
-    }
-}
-
-/**
- * Two machines and a path between them: the near phone in the accent because
- * this phone is the near one, the far screen grey because it has not arrived.
- */
-@Composable
-private fun EmptyGlyph(near: Color, far: Color) {
-    Canvas(Modifier.size(width = 120.dp, height = 64.dp)) {
-        val stroke = 1.5.dp.toPx()
-
-        // The near side: a phone.
-        drawRoundRect(
-            color = near,
-            topLeft = Offset(size.width * 0.10f, size.height * 0.08f),
-            size = Size(size.width * 0.18f, size.height * 0.74f),
-            cornerRadius = CornerRadius(size.width * 0.035f),
-            style = Stroke(stroke),
-        )
-
-        // The far side: a laptop, screen and base.
-        drawRoundRect(
-            color = far,
-            topLeft = Offset(size.width * 0.70f, size.height * 0.10f),
-            size = Size(size.width * 0.24f, size.height * 0.48f),
-            cornerRadius = CornerRadius(size.width * 0.025f),
-            style = Stroke(stroke),
-        )
-        drawLine(
-            color = far,
-            start = Offset(size.width * 0.67f, size.height * 0.70f),
-            end = Offset(size.width * 0.97f, size.height * 0.70f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
-
-        // Three dots, not a line: nothing is connected yet.
-        for (index in 0..2) {
-            drawCircle(
-                color = far.copy(alpha = 0.65f),
-                radius = stroke * 0.85f,
-                center = Offset(
-                    size.width * (0.36f + index * 0.10f),
-                    size.height * 0.42f,
-                ),
-            )
-        }
-    }
-}
