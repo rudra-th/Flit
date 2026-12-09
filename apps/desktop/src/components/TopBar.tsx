@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { runningInShell } from "../lib/bridge";
-import type { Status } from "../lib/types";
+import type { Status, UpdateState } from "../lib/types";
 import { CloseIcon, Mark, MinusIcon, WindowIcon } from "./Icons";
 import { IdentityChip } from "./IdentityChip";
 
@@ -22,15 +22,25 @@ const NAV = [
  * of its own. */
 export function TopBar({
   view,
+  title,
+  collapsed,
   status,
   sheetOpen,
+  update,
   onChange,
+  onOpenUpdate,
   onOpenIdentity,
 }: {
   view: View;
+  /** The page's own title, drawn small here only once the large one has
+   * scrolled under the bar. */
+  title: string;
+  collapsed: boolean;
   status: Status | null;
   sheetOpen: boolean;
+  update: UpdateState;
   onChange: (view: View) => void;
+  onOpenUpdate: () => void;
   onOpenIdentity: () => void;
 }) {
   const shell = runningInShell();
@@ -65,14 +75,33 @@ export function TopBar({
         ))}
       </nav>
 
-      <IdentityChip
-        ref={chip}
-        status={status}
-        open={sheetOpen}
-        onClick={onOpenIdentity}
-      />
+      {collapsed ? (
+        <span className="bar-title" aria-hidden="true">
+          {title}
+        </span>
+      ) : null}
 
-      {shell ? <WindowControls /> : null}
+      <div className="bar-end">
+        {update.state === "found" ? (
+          <button
+            type="button"
+            className="update-chip"
+            aria-label={`Open Preferences to update to ${update.info.version}`}
+            onClick={onOpenUpdate}
+          >
+            {update.info.version} is available
+          </button>
+        ) : null}
+
+        <IdentityChip
+          ref={chip}
+          status={status}
+          open={sheetOpen}
+          onClick={onOpenIdentity}
+        />
+
+        {shell ? <WindowControls /> : null}
+      </div>
     </header>
   );
 }

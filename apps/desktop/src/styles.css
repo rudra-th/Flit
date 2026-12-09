@@ -388,13 +388,86 @@ button {
   background: var(--ink);
 }
 
+/* The page title, carried in the bar only after the large one has scrolled
+ * away. It is a smaller echo of the same word, separated from the
+ * destinations by a hairline so the two do not read as one list. */
+.bar-title {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 10px;
+  padding-left: 14px;
+  border-left: 1px solid var(--line);
+  font-family: var(--sans);
+  font-size: var(--text-footnote);
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--ink-2);
+  white-space: nowrap;
+  animation: bar-title-in 160ms var(--ease-out);
+}
+
+@keyframes bar-title-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* The trailing controls keep one order and one gap: update chip, identity
+ * chip, window controls. The identity chip never moves when a chip appears
+ * beside it, because the group owns the auto margin. */
+.bar-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  min-width: 0;
+}
+
+.update-chip {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-pill);
+  background-color: var(--accent-soft);
+  color: var(--accent-hover);
+  font-family: var(--sans);
+  font-size: var(--text-label);
+  font-weight: 600;
+  white-space: nowrap;
+  animation: update-chip-in 200ms var(--ease-out);
+}
+
+.update-chip:hover {
+  background-color: color-mix(in srgb, var(--accent-soft), var(--accent) 8%);
+}
+
+.update-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+@keyframes update-chip-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 /* The way into identity, receiving and the network: one chip, because the
    window has one subject. */
 .identity-chip {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-left: auto;
   height: 36px;
   padding: 4px 10px 4px 4px;
   border: 0;
@@ -421,7 +494,13 @@ button {
   white-space: nowrap;
 }
 
-@media (max-width: 560px) {
+@media (max-width: 720px) {
+  /* Below this width the tab already names the page, and the update chip
+   * needs the room the name would take. */
+  .bar-title {
+    display: none;
+  }
+
   .identity-name {
     display: none;
   }

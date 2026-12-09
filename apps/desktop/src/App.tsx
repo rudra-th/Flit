@@ -77,6 +77,8 @@ export default function App() {
   /** The address form is open. */
   const [askingAddress, setAskingAddress] = useState(false);
   const [view, setView] = useState<View>(viewFromHash);
+  /** The page title has scrolled under the bar, so the bar carries it. */
+  const [collapsed, setCollapsed] = useState(false);
   /** Which pane of the identity sheet is open, if any. It is not part of the
    * URL: the sheet is a detail, not a destination. */
   const [sheet, setSheet] = useState<"identity" | "network" | null>(null);
@@ -202,6 +204,16 @@ export default function App() {
     const hash = `#${next}`;
     if (window.location.hash !== hash) window.location.hash = hash;
   }, []);
+
+  const contentRef = useRef<HTMLElement>(null);
+
+  // A page starts at its title. Leaving the scroll where the last page ended
+  // would drop a person halfway down a list they have not read, and the bar
+  // would start collapsed over a heading that was never seen.
+  useEffect(() => {
+    setCollapsed(false);
+    contentRef.current?.scrollTo({ top: 0 });
+  }, [view]);
 
   /**
    * A notification was clicked.
@@ -1478,13 +1490,24 @@ export default function App() {
     <div className="app">
       <TopBar
         view={view}
+        title={view === "send" ? "Send" : "History"}
+        collapsed={collapsed}
         status={status}
         sheetOpen={sheet !== null}
+        update={update}
         onChange={go}
+        onOpenUpdate={() => setSheet("identity")}
         onOpenIdentity={() => setSheet("identity")}
       />
 
-      <main className="content">
+      <main
+        className="content"
+        ref={contentRef}
+        onScroll={(event) => {
+          const next = event.currentTarget.scrollTop > 12;
+          setCollapsed((current) => (current === next ? current : next));
+        }}
+      >
         {view === "send" ? (
           <SendView
             status={status}
