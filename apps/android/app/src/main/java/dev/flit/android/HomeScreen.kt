@@ -1,6 +1,9 @@
 package dev.flit.android
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -76,6 +79,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import dev.flit.android.ffi.ReceivedFile
 import dev.flit.android.screens.*
 import dev.flit.android.ui.*
@@ -138,7 +142,19 @@ fun HomeScreen(
     onDoneReceiving: () -> Unit,
     onSetAutoAccept: (Boolean) -> Unit,
     onSetDesign: (String) -> Unit,
+    onSetTheme: (String) -> Unit,
+    onSetReduceMotion: (Boolean) -> Unit,
+    onSetHaptics: (Boolean) -> Unit,
+    onSetConfirmSend: (Boolean) -> Unit,
+    onSetRememberDevice: (Boolean) -> Unit,
+    onSetKeepAwake: (Boolean) -> Unit,
+    onSetNotifyTransfers: (Boolean) -> Unit,
+    onSetCheckUpdates: (Boolean) -> Unit,
     onForgetTrusted: (String) -> Unit,
+    onForgetAllTrusted: () -> Unit,
+    onClearSentHistory: () -> Unit,
+    onResetIdentity: () -> Unit,
+    onCheckUpdate: () -> Unit,
     onChooseReceiveTree: (Uri) -> Unit,
     onForgetReceiveTree: () -> Unit,
     onNoticesAsked: () -> Unit,
@@ -180,6 +196,27 @@ fun HomeScreen(
      */
     var hiddenSend by rememberSaveable { mutableStateOf(0L) }
     val snacks = remember { SnackbarHostState() }
+
+    // Notification access is asked once, at the moment the person asks for a
+    // notice: switching the preference on, or the first offer that would have
+    // produced one. A refusal is remembered and Settings shows the way back.
+    val notifications = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { onNoticesAsked() }
+    val askNotifications: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !state.noticesAsked &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+    LaunchedEffect(state.offer?.id) {
+        if (state.offer != null && state.notifyTransfers) askNotifications()
+    }
 
     val picker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
@@ -409,15 +446,28 @@ fun HomeScreen(
                             onStopShare = onStopShare,
                             onOpenTray = { trayOpen = true },
                         )
-                        FlitTab.Settings -> SettingsTab(
+                        FlitTab.Settings -> SettingsScreen(
                             state = state,
                             listState = settingsList,
                             onRename = { renaming = true },
-                            onSetAutoAccept = onSetAutoAccept,
+                            onSetTheme = onSetTheme,
                             onSetDesign = onSetDesign,
-                            onForgetTrusted = onForgetTrusted,
+                            onSetReduceMotion = onSetReduceMotion,
+                            onSetHaptics = onSetHaptics,
+                            onSetConfirmSend = onSetConfirmSend,
+                            onSetRememberDevice = onSetRememberDevice,
+                            onSetKeepAwake = onSetKeepAwake,
+                            onSetNotifyTransfers = onSetNotifyTransfers,
+                            onSetCheckUpdates = onSetCheckUpdates,
+                            onSetAutoAccept = onSetAutoAccept,
                             onChooseFolder = { receivePicker.launch(null) },
                             onForgetFolder = onForgetReceiveTree,
+                            onForgetTrusted = onForgetTrusted,
+                            onForgetAllTrusted = onForgetAllTrusted,
+                            onClearSentHistory = onClearSentHistory,
+                            onResetIdentity = onResetIdentity,
+                            onCheckUpdate = onCheckUpdate,
+                            onAskNotifications = askNotifications,
                             onSay = onSay,
                         )
                     }

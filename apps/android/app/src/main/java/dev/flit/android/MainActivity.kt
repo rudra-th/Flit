@@ -93,7 +93,31 @@ class MainActivity : ComponentActivity() {
                     onDoneReceiving = home::doneReceiving,
                     onSetAutoAccept = home::setAutoAccept,
                     onSetDesign = home::setDesign,
+                    onSetTheme = home::setTheme,
+                    onSetReduceMotion = home::setReduceMotion,
+                    onSetHaptics = home::setHaptics,
+                    onSetConfirmSend = home::setConfirmSend,
+                    onSetRememberDevice = home::setRememberDevice,
+                    onSetKeepAwake = home::setKeepAwake,
+                    onSetNotifyTransfers = home::setNotifyTransfers,
+                    onSetCheckUpdates = home::setCheckUpdates,
                     onForgetTrusted = home::forgetTrusted,
+                    onForgetAllTrusted = home::forgetAllTrusted,
+                    onClearSentHistory = home::clearSentHistory,
+                    onResetIdentity = home::resetIdentity,
+                    // Task 13 replaces this with the in-app check. Until the
+                    // manifest fetch exists, the row is honest about where the
+                    // releases actually are.
+                    onCheckUpdate = {
+                        val opened = runCatching {
+                            startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(RELEASES)),
+                            )
+                        }.isSuccess
+                        if (!opened) {
+                            home.say("No browser is available to open the release page.")
+                        }
+                    },
                     onChooseReceiveTree = home::chooseReceiveTree,
                     onForgetReceiveTree = home::forgetReceiveTree,
                     onNoticesAsked = home::markNoticesAsked,
@@ -254,3 +278,6 @@ internal fun mergeShared(first: List<String>, second: List<String>): List<String
     val seen = HashSet<String>(first.size + second.size)
     return (first + second).filter { it.isNotBlank() && seen.add(it) }
 }
+
+/** Where the releases live. The desktop updater reads the same page. */
+private const val RELEASES = "https://github.com/rudra-th/Flit/releases/latest"

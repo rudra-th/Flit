@@ -1559,6 +1559,56 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * Forget every pinned key at once, keeping this phone's own identity.
+     *
+     * The consent model is per key, so emptying the list is not a bigger
+     * promise than forgetting one: every device simply has to be trusted again
+     * on its next offer. The auto-accept policy stays exactly where the person
+     * put it, so an auto-accept phone will still take the next stranger
+     * without a question; the confirm says so before this runs.
+     */
+    fun forgetAllTrusted() {
+        val open = engine
+        val autoAccept = _state.value.autoAccept
+        _state.update { it.copy(trusted = emptyList(), trustedNames = emptyMap()) }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    open?.setAutoAccept(autoAccept, emptyList())
+                    savePolicy(autoAccept, emptyList(), emptyMap())
+                }
+            }
+        }
+    }
+
+    /**
+     * Clear the sends this session remembers, and nothing that arrived.
+     *
+     * A lane that is still moving is not history yet, so it stays until it
+     * settles; the received ledger lives in `received` and is untouched. The
+     * outbox copies behind finished lanes go only when no send is reading them.
+     */
+    fun clearSentHistory() {
+        _state.update { current ->
+            current.copy(
+                transfers = current.transfers.filterNot { lane ->
+                    lane.direction == "send" && lane.done
+                },
+            )
+        }
+        val current = _state.value
+        retries.keys.retainAll(current.transfers.map { it.id }.toSet())
+        val sending = current.transfers.any { lane ->
+            lane.direction == "send" && !lane.done
+        }
+        if (!sending) {
+            runCatching {
+                File(getApplication<Application>().cacheDir, "outbox").deleteRecursively()
+            }
+        }
+    }
+
+    /**
      * Write the policy the engine is now enforcing.
      *
      * The device records are the store's, not the engine's: the engine knows
