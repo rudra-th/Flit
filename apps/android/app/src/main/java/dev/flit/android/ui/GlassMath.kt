@@ -88,4 +88,18 @@ object GlassMath {
     /** Entrance delay, capped so a long list never becomes a waterfall. */
     fun staggerDelay(index: Int, stepMs: Long = 40L, cap: Int = 6): Long =
         index.coerceIn(0, cap) * stepMs
+
+    /**
+     * Which of the dock's equal slots a finger at [x] means, where [inset] is
+     * the bar's own padding and [slotWidth] is the width of one slot. The ends
+     * clamp rather than wrap: sliding past the last tab must not land back on
+     * the first, and a finger just outside the bar still means the edge tab.
+     */
+    fun dockIndex(x: Float, inset: Float, slotWidth: Float, count: Int): Int {
+        if (count <= 0 || slotWidth <= 0f) return 0
+        return ((x - inset) / slotWidth).toInt().coerceIn(0, count - 1)
+    }
+
+    /** A pull more than [threshold] above the dock means the gesture is off. */
+    fun dockCancel(dragY: Float, threshold: Float): Boolean = dragY < -threshold
 }

@@ -159,4 +159,32 @@ class GlassMathTest {
         assertEquals("Saved \u00b7 1 file", GlassMath.savedLine(1))
         assertEquals("Saved \u00b7 0 files", GlassMath.savedLine(0))
     }
+
+    @Test
+    fun dock_index_takes_the_left_boundary_and_clamps_both_edges() {
+        val inset = 6f
+        val slot = 100f
+        assertEquals(0, GlassMath.dockIndex(inset, inset, slot, 3))
+        assertEquals(0, GlassMath.dockIndex(-40f, inset, slot, 3))
+        assertEquals(0, GlassMath.dockIndex(inset + slot - 0.01f, inset, slot, 3))
+        assertEquals(1, GlassMath.dockIndex(inset + slot, inset, slot, 3))
+        assertEquals(2, GlassMath.dockIndex(inset + slot * 2.5f, inset, slot, 3))
+        assertEquals(2, GlassMath.dockIndex(inset + slot * 3f, inset, slot, 3))
+        assertEquals(2, GlassMath.dockIndex(inset + slot * 9f, inset, slot, 3))
+    }
+
+    @Test
+    fun dock_index_survives_an_empty_bar() {
+        assertEquals(0, GlassMath.dockIndex(120f, 6f, 0f, 3))
+        assertEquals(0, GlassMath.dockIndex(120f, 6f, 90f, 0))
+    }
+
+    @Test
+    fun a_pull_past_the_cancel_line_is_a_cancel_and_a_spring_back_is_not() {
+        assertTrue(GlassMath.dockCancel(-49f, 48f))
+        assertTrue(GlassMath.dockCancel(-120f, 48f))
+        assertEquals(false, GlassMath.dockCancel(-48f, 48f))
+        assertEquals(false, GlassMath.dockCancel(-47f, 48f))
+        assertEquals(false, GlassMath.dockCancel(20f, 48f))
+    }
 }

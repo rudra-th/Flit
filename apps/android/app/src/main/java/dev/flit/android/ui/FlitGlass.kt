@@ -502,6 +502,28 @@ object FlitHaptics {
         )
     }
 
+    /**
+     * The dock has been held: the lens is now the control. It is the
+     * platform's own long-press weight, the same one Android uses when a press
+     * becomes a grab.
+     */
+    fun longPress(view: View) {
+        if (!enabled) return
+        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+    }
+
+    /** The lens crossed into another slot: one tick, not a stream of them. */
+    fun scrub(view: View) {
+        if (!enabled) return
+        view.performHapticFeedback(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                HapticFeedbackConstants.TEXT_HANDLE_MOVE
+            } else {
+                HapticFeedbackConstants.VIRTUAL_KEY
+            },
+        )
+    }
+
     fun confirm(view: View) {
         if (!enabled) return
         view.performHapticFeedback(
