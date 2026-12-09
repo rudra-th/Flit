@@ -1,34 +1,37 @@
-/* Flit desktop: warm paper, white cards, one jade accent.
+/* Flit desktop: a lit field, glass surfaces, one jade accent.
  *
  * The window is a small utility, so the chrome stays quiet and the devices are
- * the picture. Light is the default; dark follows the system and only swaps
- * tokens, so every surface, border and glyph stays in step.
+ * the picture. Light is the default; the renderer writes `data-theme` before
+ * the first frame and only tokens change, so every surface, edge and glyph
+ * stays in step with the phone.
  *
- * Radii are two: 12 (controls and surfaces), 999 (pills and bars). Anything
- * else is a mistake, not a style. No shadows anywhere: separation is a 1px
- * line or one tone step, which survives both themes.
+ * Radii are four: 32 for dialogs, 24 for cards and controls, 36 for the
+ * Preferences window, and full for pills. Depth is light, not borders: a lit
+ * top edge, a white sheen and two shadows, with rows staying flat so a long
+ * list never turns into a stack of glass cards.
  */
 
 :root {
   color-scheme: light;
 
-  /* Ground and surfaces: warm neutrals, not the blue-grey every tool uses. */
-  --ground: #f7f6f2;
+  /* Ground and flat surfaces. The ground is a deep porcelain, so a white
+   * sheet reads as a sheet and the blooms have somewhere to sit. */
+  --ground: #e7ecef;
   --surface: #ffffff;
-  --surface-2: #efece6;
-  --raised: #efece6;
-  --line: #e6e2da;
-  --line-strong: #d9d5cd;
+  --surface-2: #eef1f4;
+  --raised: #e2e7eb;
+  --line: rgb(20 23 27 / 10%);
+  --line-strong: rgb(20 23 27 / 18%);
 
-  --ink: #14161a;
-  --ink-2: #575e66;
-  --ink-3: #666e78;
+  --ink: #14171b;
+  --ink-2: #3d454d;
+  --ink-3: #59626c;
 
   /* Jade is the one accent: the send action, progress, and a chosen device. */
   --accent: #0b6b4f;
   --accent-hover: #095a42;
-  --accent-soft: #e6f2ec;
-  --accent-line: #a9d8c8;
+  --accent-soft: rgb(11 107 79 / 10%);
+  --accent-line: rgb(11 107 79 / 28%);
   --on-accent: #ffffff;
 
   --danger: #b3261e;
@@ -38,12 +41,48 @@
   --caution: #8a5a00;
   --caution-soft: #fbf1dc;
 
-  /* Five sizes, two weights. A sixth size means the screen has too much. */
-  --text-display: 28px;
-  --text-title: 20px;
-  --text-body: 15px;
-  --text-small: 12.5px;
-  --text-micro: 11px;
+  /* One material, three thicknesses. The alpha is the whole material: a
+   * backdrop blur without a fill is a smear, and a fill without a blur is a
+   * translucent card. */
+  --glass-chrome: rgb(255 255 255 / 52%);
+  --glass-panel: rgb(255 255 255 / 58%);
+  --glass-sheet: rgb(255 255 255 / 68%);
+  --glass-chrome-strong: rgb(255 255 255 / 66%);
+  --glass-panel-strong: rgb(255 255 255 / 82%);
+  --glass-sheet-strong: rgb(255 255 255 / 90%);
+  --sheen: rgb(255 255 255 / 14%);
+  --edge-top: rgb(255 255 255 / 72%);
+  --edge: rgb(15 23 32 / 7%);
+  --shadow-contact: rgb(15 23 32 / 12%);
+  --shadow-ambient: rgb(15 23 32 / 6%);
+  --scrim: rgb(8 10 12 / 34%);
+  --blur: 28px;
+  --saturate: 1.6;
+
+  /* The field. Three blooms at the phone's alphas; the grain is an inline SVG
+   * noise tile, so the window makes no request for its ground. */
+  --bloom-a: rgb(15 122 88 / 15%);
+  --bloom-b: rgb(74 125 255 / 9%);
+  --bloom-c: rgb(201 139 75 / 13%);
+
+  /* Seven sizes on one scale: display, title, headline, body, footnote,
+   * label, micro. A size outside this list means the screen has too much. */
+  --text-display: 30px;
+  --text-title: 24px;
+  --text-headline: 18px;
+  --text-body: 15.5px;
+  --text-footnote: 13px;
+  --text-label: 12px;
+  --text-micro: 10.5px;
+  --text-small: var(--text-footnote);
+
+  --leading-display: 36px;
+  --leading-title: 30px;
+  --leading-headline: 24px;
+  --leading-body: 23px;
+  --leading-footnote: 18px;
+  --leading-label: 16px;
+  --leading-micro: 14px;
 
   --space-1: 4px;
   --space-2: 8px;
@@ -51,9 +90,20 @@
   --space-4: 16px;
   --space-5: 24px;
   --space-6: 32px;
+  --space-card: 20px;
+  --space-section: 30px;
+  --row-h: 56px;
+  --bar-x: 22px;
 
-  --r: 12px;
-  --r-sm: 12px;
+  --r-xl: 32px;
+  --r: 24px;
+  --r-sm: 24px;
+  --r-sheet: 36px;
+  --r-pill: 999px;
+
+  /* Two curves, no bounced spring: entrances settle, exits leave quickly. */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in: cubic-bezier(0.4, 0, 0.2, 1);
 
   /* The system face, at every size. Flit is a small utility and should read
    * like the rest of the desktop: hierarchy is weight and size, not a bundled
@@ -74,33 +124,105 @@
   -webkit-font-smoothing: antialiased;
 }
 
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --ground: #080a0c;
+  --surface: #101418;
+  --surface-2: #161b20;
+  --raised: #1c2228;
+  --line: rgb(255 255 255 / 8%);
+  --line-strong: rgb(255 255 255 / 14%);
+
+  --ink: #f2f4f6;
+  --ink-2: #afb7c0;
+  --ink-3: #8c969f;
+
+  --accent: #4fd6a9;
+  --accent-hover: #6fe3bc;
+  --accent-soft: rgb(79 214 169 / 12%);
+  --accent-line: rgb(79 214 169 / 35%);
+  --on-accent: #06231b;
+
+  --danger: #ff8a80;
+  --danger-soft: rgb(255 138 128 / 12%);
+  --on-danger: #2b0f0c;
+  --ok: #4fd6a9;
+  --caution: #e0b15c;
+  --caution-soft: #3a2e16;
+
+  --glass-chrome: rgb(255 255 255 / 8%);
+  --glass-panel: rgb(255 255 255 / 10%);
+  --glass-sheet: rgb(255 255 255 / 14%);
+  --glass-chrome-strong: rgb(255 255 255 / 10%);
+  --glass-panel-strong: rgb(255 255 255 / 13%);
+  --glass-sheet-strong: rgb(255 255 255 / 18%);
+  --sheen: rgb(255 255 255 / 10%);
+  --edge-top: rgb(255 255 255 / 12%);
+  --edge: rgb(0 0 0 / 42%);
+  --shadow-contact: rgb(0 0 0 / 40%);
+  --shadow-ambient: rgb(0 0 0 / 28%);
+  --scrim: rgb(0 0 0 / 44%);
+
+  --bloom-a: rgb(70 206 163 / 13%);
+  --bloom-b: rgb(76 125 255 / 8%);
+  --bloom-c: rgb(201 139 75 / 5%);
+}
+
+/* A window that has never been themed still follows the system. Once the
+ * renderer's pre-paint script sets data-theme, this block never matches. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme]) {
     color-scheme: dark;
 
-    --ground: #14171a;
-    --surface: #1b1f23;
-    --surface-2: #20242a;
-    --raised: #262b31;
-    --line: #2a2f36;
-    --line-strong: #39404a;
-
-    --ink: #eef1f4;
-    --ink-2: #a8b1bb;
-    --ink-3: #8d97a2;
-
-    --accent: #3ec49a;
-    --accent-hover: #55d3ab;
-    --accent-soft: #123a30;
-    --accent-line: rgb(62 196 154 / 38%);
+    --ground: #080a0c;
+    --surface: #101418;
+    --surface-2: #161b20;
+    --raised: #1c2228;
+    --line: rgb(255 255 255 / 8%);
+    --line-strong: rgb(255 255 255 / 14%);
+    --ink: #f2f4f6;
+    --ink-2: #afb7c0;
+    --ink-3: #8c969f;
+    --accent: #4fd6a9;
+    --accent-hover: #6fe3bc;
+    --accent-soft: rgb(79 214 169 / 12%);
+    --accent-line: rgb(79 214 169 / 35%);
     --on-accent: #06231b;
-
     --danger: #ff8a80;
     --danger-soft: rgb(255 138 128 / 12%);
     --on-danger: #2b0f0c;
-    --ok: #3ec49a;
+    --ok: #4fd6a9;
     --caution: #e0b15c;
     --caution-soft: #3a2e16;
+    --glass-chrome: rgb(255 255 255 / 8%);
+    --glass-panel: rgb(255 255 255 / 10%);
+    --glass-sheet: rgb(255 255 255 / 14%);
+    --glass-chrome-strong: rgb(255 255 255 / 10%);
+    --glass-panel-strong: rgb(255 255 255 / 13%);
+    --glass-sheet-strong: rgb(255 255 255 / 18%);
+    --sheen: rgb(255 255 255 / 10%);
+    --edge-top: rgb(255 255 255 / 12%);
+    --edge: rgb(0 0 0 / 42%);
+    --shadow-contact: rgb(0 0 0 / 40%);
+    --shadow-ambient: rgb(0 0 0 / 28%);
+    --scrim: rgb(0 0 0 / 44%);
+    --bloom-a: rgb(70 206 163 / 13%);
+    --bloom-b: rgb(76 125 255 / 8%);
+    --bloom-c: rgb(201 139 75 / 5%);
+  }
+}
+
+/* A window cannot blur what is behind it on every GPU. When the material is
+ * unavailable the fills rise to the phone's opaque-adjacent values, so the
+ * chrome still reads as glass rather than as a washed-out card. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root,
+  :root[data-theme],
+  :root:not([data-theme]) {
+    --glass-chrome: var(--glass-chrome-strong);
+    --glass-panel: var(--glass-panel-strong);
+    --glass-sheet: var(--glass-sheet-strong);
   }
 }
 
@@ -121,6 +243,24 @@ body {
   overflow: hidden;
   /* The window is the app: selecting chrome text is a browser habit. */
   user-select: none;
+}
+
+/* The field. One fixed light behind the window: three blooms at the phone's
+ * positions, then a 64px turbulence tile for tooth. No request and no
+ * animation: scrolling must never move the light, and the grain must never
+ * crawl. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--ground);
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch' seed='1179408724'/%3E%3C/filter%3E%3Crect width='64' height='64' filter='url(%23n)' opacity='0.022'/%3E%3C/svg%3E"),
+    radial-gradient(115% 115% at 15% 5%, var(--bloom-a), transparent 70%),
+    radial-gradient(100% 100% at 105% 45%, var(--bloom-b), transparent 72%),
+    radial-gradient(110% 110% at 35% 105%, var(--bloom-c), transparent 74%);
 }
 
 button {
@@ -163,20 +303,33 @@ button {
 /* ----------------------------------------------------------------- shell -- */
 
 .app {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
+  background: transparent;
 }
 
+/* The title bar is chrome, not a card: the thinnest glass, one lit top edge
+ * and the faintest contact shadow so it lifts off the field without a border
+ * drawn around it. */
 .topbar {
   display: flex;
   align-items: center;
   gap: 18px;
   flex: none;
   height: 58px;
-  padding: 0 22px;
-  border-bottom: 1px solid var(--line);
-  background: var(--ground);
+  padding: 0 var(--bar-x);
+  border-bottom: 1px solid var(--edge);
+  background-color: var(--glass-chrome);
+  background-image: linear-gradient(180deg, var(--sheen), transparent 42%);
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
+  backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
+  box-shadow:
+    inset 0 1px 0 var(--edge-top),
+    0 1px 2px var(--shadow-contact),
+    0 12px 28px -24px var(--shadow-ambient);
+  z-index: 2;
 }
 
 .brand {
@@ -184,7 +337,7 @@ button {
   align-items: center;
   gap: 9px;
   font-family: var(--sans);
-  font-size: 17px;
+  font-size: var(--text-headline);
   font-weight: 600;
   letter-spacing: -0.015em;
   color: var(--ink);
@@ -245,7 +398,7 @@ button {
   height: 36px;
   padding: 4px 10px 4px 4px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: transparent;
   color: var(--ink);
   max-width: 220px;
@@ -319,8 +472,9 @@ button {
 
 .content::-webkit-scrollbar-thumb {
   background: var(--line-strong);
-  border: 4px solid var(--ground);
-  border-radius: 999px;
+  background-clip: padding-box;
+  border: 4px solid transparent;
+  border-radius: var(--r-pill);
 }
 
 .content::-webkit-scrollbar-thumb:hover {
@@ -333,7 +487,7 @@ button {
   display: flex;
   align-items: flex-start;
   gap: 16px;
-  margin-bottom: 18px;
+  margin-bottom: var(--space-5);
 }
 
 /* The note is the only part that may wrap; the action buttons keep their
@@ -345,16 +499,16 @@ button {
 .title-row h1 {
   margin: 0;
   font-family: var(--sans);
-  font-size: var(--text-title);
+  font-size: var(--text-display);
   font-weight: 600;
-  letter-spacing: -0.015em;
-  line-height: 26px;
+  letter-spacing: -0.02em;
+  line-height: var(--leading-display);
 }
 
 .title-note {
   margin: 4px 0 0;
-  font-size: var(--text-small);
-  line-height: 18px;
+  font-size: var(--text-footnote);
+  line-height: var(--leading-footnote);
   color: var(--ink-2);
 }
 
@@ -377,7 +531,7 @@ button {
 .foot-note {
   max-width: 76ch;
   margin: 16px 2px 0;
-  font-size: 12.5px;
+  font-size: var(--text-label);
   line-height: 1.6;
   color: var(--ink-3);
 }
@@ -396,9 +550,14 @@ button {
   background: var(--surface);
   color: var(--ink);
   font-family: var(--sans);
-  font-size: 13.5px;
+  font-size: var(--text-footnote);
   font-weight: 500;
   white-space: nowrap;
+  transition:
+    background-color 140ms var(--ease-out),
+    border-color 140ms var(--ease-out),
+    color 140ms var(--ease-out),
+    transform 120ms var(--ease-out);
 }
 
 .btn:hover {
@@ -408,6 +567,7 @@ button {
 
 .btn:active {
   background: var(--raised);
+  transform: scale(0.985);
 }
 
 .btn:disabled {
@@ -463,17 +623,27 @@ button {
 
 /* ---------------------------------------------------------------- panels -- */
 
+/* A card is one sheet of panel glass: a lit top edge, a sheen that fades
+ * inside the first 40%, and two shadows. Rows inside it stay flat, so a long
+ * list never becomes a stack of smaller cards. */
 .panel {
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge);
   border-radius: var(--r);
-  background: var(--surface);
+  background-color: var(--glass-panel);
+  background-image: linear-gradient(180deg, var(--sheen), transparent 40%);
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
+  backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
+  box-shadow:
+    inset 0 1px 0 var(--edge-top),
+    0 1px 2px var(--shadow-contact),
+    0 18px 40px -28px var(--shadow-ambient);
 }
 
 .panel-head {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 16px 18px 0;
+  padding: 20px 20px 0;
 }
 
 .panel-title {
@@ -485,7 +655,7 @@ button {
 
 .panel-meta {
   margin-left: auto;
-  font-size: 12.5px;
+  font-size: var(--text-label);
   color: var(--ink-3);
 }
 
@@ -497,7 +667,7 @@ button {
 }
 
 .section-gap {
-  margin-top: 14px;
+  margin-top: var(--space-section);
 }
 
 .section-label {
@@ -505,9 +675,9 @@ button {
   align-items: baseline;
   gap: 8px;
   margin: 0;
-  padding: 16px 18px 0;
+  padding: 20px 20px 0;
   font-family: var(--sans);
-  font-size: 14px;
+  font-size: var(--text-footnote);
   font-weight: 500;
   color: var(--ink);
 }
@@ -515,7 +685,7 @@ button {
 .section-label .count {
   color: var(--ink-3);
   font-family: var(--sans);
-  font-size: 12.5px;
+  font-size: var(--text-label);
   font-weight: 600;
 }
 
@@ -523,7 +693,7 @@ button {
   margin-left: auto;
   font-family: var(--sans);
   font-weight: 400;
-  font-size: 12.5px;
+  font-size: var(--text-label);
   color: var(--ink-3);
 }
 
@@ -739,7 +909,7 @@ button {
   width: 22px;
   height: 22px;
   border: 1px solid var(--line-strong);
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   color: var(--on-accent);
   transition: background-color 120ms ease, border-color 120ms ease;
 }
@@ -754,7 +924,7 @@ button {
   display: inline-grid;
   place-items: center;
   flex: none;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--raised);
   color: var(--ink);
   font-weight: 500;
@@ -772,7 +942,7 @@ button {
   border: 1px dashed var(--line-strong);
   border-radius: var(--r);
   color: var(--ink-2);
-  font-size: 13.5px;
+  font-size: var(--text-footnote);
   line-height: 1.5;
 }
 
@@ -826,7 +996,7 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13.5px;
+  font-size: var(--text-footnote);
   font-weight: 500;
   color: var(--ink);
 }
@@ -835,7 +1005,7 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--text-label);
   color: var(--ink-3);
 }
 
@@ -843,7 +1013,7 @@ button {
   flex: none;
   height: 28px;
   padding: 0 10px;
-  font-size: 12px;
+  font-size: var(--text-label);
 }
 
 /* ------------------------------------------------------------------ tray -- */
@@ -857,7 +1027,7 @@ button {
 .tray-clear {
   height: 28px;
   padding: 0 10px;
-  font-size: 12.5px;
+  font-size: var(--text-label);
 }
 
 .tray-body {
@@ -875,7 +1045,7 @@ button {
   border-radius: 13px;
   background: var(--surface-2);
   color: var(--ink-2);
-  font-size: 13.5px;
+  font-size: var(--text-footnote);
 }
 
 .tray-empty-lead {
@@ -890,7 +1060,7 @@ button {
   flex: none;
   width: 40px;
   height: 40px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--accent-soft);
   color: var(--accent);
 }
@@ -905,7 +1075,7 @@ button {
 .tray-actions .btn {
   height: 32px;
   padding: 0 11px;
-  font-size: 13px;
+  font-size: var(--text-footnote);
 }
 
 /* The composer takes the place of the empty state, or sits above a staged
@@ -939,14 +1109,14 @@ button {
 
 .composer-note {
   margin-right: auto;
-  font-size: 12.5px;
+  font-size: var(--text-label);
   color: var(--ink-3);
 }
 
 .composer-foot .btn {
   height: 32px;
   padding: 0 12px;
-  font-size: 13px;
+  font-size: var(--text-footnote);
 }
 
 .tray-list {
@@ -979,7 +1149,7 @@ button {
 }
 
 .tray-item .name {
-  font-size: 13.5px;
+  font-size: var(--text-footnote);
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -989,11 +1159,11 @@ button {
 /* The first line of a pasted link or note, dimmed beside its saved name. */
 .tray-item .peek {
   color: var(--ink-3);
-  font-size: 12.5px;
+  font-size: var(--text-label);
 }
 
 .tray-item .size {
-  font-size: 12.5px;
+  font-size: var(--text-label);
   color: var(--ink-3);
   white-space: nowrap;
 }
@@ -1032,12 +1202,12 @@ button {
   display: flex;
   align-items: baseline;
   gap: 7px;
-  font-size: 13px;
+  font-size: var(--text-footnote);
   color: var(--ink-3);
 }
 
 .tray-total .sum {
-  font-size: 14px;
+  font-size: var(--text-footnote);
   font-weight: 600;
   color: var(--ink);
 }
@@ -1053,14 +1223,14 @@ button {
 .tray-foot-actions .btn {
   height: 32px;
   padding: 0 9px;
-  font-size: 12.5px;
+  font-size: var(--text-label);
 }
 
 .tray-foot > .btn {
   margin-left: auto;
   height: 38px;
   padding: 0 18px;
-  font-size: 14px;
+  font-size: var(--text-footnote);
   min-width: 0;
 }
 
@@ -1106,7 +1276,7 @@ button {
   gap: 7px;
   align-items: baseline;
   min-width: 0;
-  font-size: 14px;
+  font-size: var(--text-footnote);
   font-weight: 600;
   color: var(--ink);
 }
@@ -1120,7 +1290,7 @@ button {
 .lane-name .rest {
   flex: none;
   color: var(--ink-3);
-  font-size: 12.5px;
+  font-size: var(--text-label);
   font-weight: 400;
 }
 
@@ -1128,7 +1298,7 @@ button {
   grid-area: 1 / 2 / 2 / 3;
   min-width: 84px;
   text-align: right;
-  font-size: 13px;
+  font-size: var(--text-footnote);
   color: var(--ink-2);
 }
 
@@ -1136,7 +1306,7 @@ button {
   grid-area: 1 / 3 / 2 / 4;
   min-width: 40px;
   text-align: right;
-  font-size: 13px;
+  font-size: var(--text-footnote);
   font-weight: 600;
   color: var(--ink);
 }
@@ -1150,14 +1320,14 @@ button {
   position: relative;
   height: 5px;
   margin: 9px 0 8px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--raised);
 }
 
 .lane-fill {
   position: absolute;
   inset: 0 auto 0 0;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--accent);
   transition: width 160ms linear;
 }
@@ -1168,7 +1338,7 @@ button {
   width: 9px;
   height: 9px;
   margin-left: -4.5px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
   transform: translateY(-50%);
@@ -1180,7 +1350,7 @@ button {
   display: flex;
   gap: 7px;
   align-items: baseline;
-  font-size: 12.5px;
+  font-size: var(--text-label);
   color: var(--ink-3);
   min-width: 0;
 }
@@ -1201,7 +1371,7 @@ button {
   margin-left: auto;
   padding: 0 9px;
   align-self: center;
-  font-size: 12px;
+  font-size: var(--text-label);
 }
 
 .lane[data-state="done"] .lane-fill,
@@ -1253,14 +1423,14 @@ button {
 
 .stage-sum {
   margin-right: auto;
-  font-size: 13px;
+  font-size: var(--text-footnote);
   color: var(--ink-3);
 }
 
 .stage-foot .btn {
   height: 38px;
   padding: 0 18px;
-  font-size: 14px;
+  font-size: var(--text-footnote);
 }
 
 /* ------------------------------------------------------------------- rows -- */
@@ -1279,8 +1449,9 @@ button {
   grid-template-columns: 104px minmax(0, 1fr) 52px 92px 88px 96px minmax(118px, auto);
   align-items: center;
   gap: 14px;
-  padding: 10px 18px;
-  font-size: 13.5px;
+  min-height: var(--row-h);
+  padding: 10px 20px;
+  font-size: var(--text-footnote);
   /* The notification highlight is the only thing that changes a row's ground,
      so the fade lives here: a class that comes and goes cannot animate its own
      departure. */
@@ -1301,7 +1472,7 @@ button {
 .row-head {
   padding-top: 10px;
   padding-bottom: 8px;
-  font-size: 12px;
+  font-size: var(--text-label);
   font-weight: 600;
   color: var(--ink-3);
 }
@@ -1311,7 +1482,7 @@ button {
 }
 
 .row .num {
-  font-size: 13.5px;
+  font-size: var(--text-footnote);
   color: var(--ink);
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -1323,7 +1494,7 @@ button {
 }
 
 .row .when {
-  font-size: 12.5px;
+  font-size: var(--text-label);
   color: var(--ink-3);
   white-space: nowrap;
 }
@@ -1351,7 +1522,7 @@ button {
 }
 
 .row-error {
-  font-size: 12px;
+  font-size: var(--text-label);
   color: var(--danger);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1367,7 +1538,7 @@ button {
 }
 
 .cell-stack .sub {
-  font-size: 12px;
+  font-size: var(--text-label);
   color: var(--ink-3);
   white-space: nowrap;
 }
@@ -1376,7 +1547,7 @@ button {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: var(--text-footnote);
   font-weight: 600;
   color: var(--ink-2);
   white-space: nowrap;
@@ -1408,7 +1579,7 @@ button {
 .row-actions .btn {
   height: 28px;
   padding: 0 10px;
-  font-size: 12.5px;
+  font-size: var(--text-label);
 }
 
 .row:hover .row-actions,
@@ -1419,7 +1590,7 @@ button {
 .lines-empty {
   margin: 0;
   padding: 14px 18px 18px;
-  font-size: 13.5px;
+  font-size: var(--text-footnote);
   color: var(--ink-3);
   max-width: 78ch;
 }
@@ -1448,7 +1619,7 @@ button {
   display: flex;
   align-items: center;
   gap: 9px;
-  font-size: 13.5px;
+  font-size: var(--text-footnote);
   font-weight: 600;
   color: var(--ink);
 }
@@ -1456,7 +1627,7 @@ button {
 .check-dot {
   width: 8px;
   height: 8px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--ink-3);
   flex: none;
 }
@@ -1478,13 +1649,13 @@ button {
 }
 
 .check-detail {
-  font-size: 13.5px;
+  font-size: var(--text-footnote);
   color: var(--ink);
 }
 
 .check-detail .sub {
   margin: 3px 0 0;
-  font-size: 12.5px;
+  font-size: var(--text-label);
   color: var(--ink-3);
   max-width: 66ch;
 }
@@ -1494,7 +1665,7 @@ button {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: var(--text-label);
   color: var(--ink-3);
   max-width: 340px;
   overflow: hidden;
@@ -1509,7 +1680,7 @@ button {
 .check-value .btn {
   height: 28px;
   padding: 0 9px;
-  font-size: 12px;
+  font-size: var(--text-label);
 }
 
 .check-mark {
@@ -1530,7 +1701,7 @@ button {
   gap: 12px;
   align-items: baseline;
   padding: 9px 18px;
-  font-size: 13.5px;
+  font-size: var(--text-footnote);
 }
 
 .iface-name {
@@ -1542,15 +1713,15 @@ button {
 }
 
 .iface-addr {
-  font-size: 12.5px;
+  font-size: var(--text-label);
   color: var(--ink-3);
 }
 
 .iface-row .tag {
-  font-size: 12px;
+  font-size: var(--text-label);
   color: var(--ink-2);
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   padding: 2px 9px;
 }
 
@@ -1560,7 +1731,7 @@ button {
   display: flex;
   flex-direction: column;
   gap: 9px;
-  font-size: 13.5px;
+  font-size: var(--text-footnote);
   color: var(--ink-2);
   max-width: 86ch;
 }
@@ -1580,18 +1751,28 @@ button {
   z-index: 40;
   display: flex;
   justify-content: flex-end;
-  background: rgb(20 23 26 / 32%);
-  animation: scrim-in 160ms ease-out;
+  background: var(--scrim);
+  animation: scrim-in 160ms var(--ease-out);
 }
 
+/* The sheet is the thickest glass: the page stays legible through it, but the
+ * panel is unmistakably in front. Its shadow is cast to the start edge, where
+ * the window opens. */
 .sheet {
   width: min(460px, 100%);
   height: 100%;
   overflow: auto;
   padding: var(--space-5) var(--space-5) var(--space-6);
-  border-inline-start: 1px solid var(--line);
-  background: var(--surface);
-  animation: sheet-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  border-inline-start: 1px solid var(--edge);
+  background-color: var(--glass-sheet);
+  background-image: linear-gradient(180deg, var(--sheen), transparent 40%);
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
+  backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
+  box-shadow:
+    inset 0 1px 0 var(--edge-top),
+    inset 1px 0 0 var(--edge-top),
+    -24px 0 60px -36px var(--shadow-ambient);
+  animation: sheet-in 240ms var(--ease-out);
   scrollbar-gutter: stable;
 }
 
@@ -1603,7 +1784,7 @@ button {
 }
 
 .sheet[data-closing="true"] {
-  animation: sheet-out 180ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  animation: sheet-out 180ms var(--ease-in) forwards;
 }
 
 .sheet-scrim:has(.sheet[data-closing="true"]) {
@@ -1621,7 +1802,7 @@ button {
 .sheet-head h2 {
   margin: 0;
   font-size: var(--text-title);
-  line-height: 26px;
+  line-height: var(--leading-title);
   font-weight: 600;
 }
 
@@ -1650,7 +1831,7 @@ button {
   padding-top: var(--space-4);
   border-top: 1px solid var(--line);
   font-size: var(--text-small);
-  line-height: 18px;
+  line-height: var(--leading-footnote);
   color: var(--ink-3);
 }
 
@@ -1680,15 +1861,6 @@ button {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .sheet-scrim,
-  .sheet,
-  .sheet[data-closing="true"],
-  .sheet-scrim:has(.sheet[data-closing="true"]) {
-    animation: none;
-  }
-}
-
 @media (max-width: 560px) {
   .sheet {
     width: 100%;
@@ -1711,7 +1883,7 @@ button {
 
 .identity-display {
   font-size: var(--text-display);
-  line-height: 34px;
+  line-height: var(--leading-display);
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--ink);
@@ -1780,7 +1952,7 @@ button {
 .setting-note {
   margin: var(--space-2) 0 var(--space-4);
   font-size: var(--text-small);
-  line-height: 18px;
+  line-height: var(--leading-footnote);
   color: var(--ink-3);
 }
 
@@ -2042,7 +2214,7 @@ button {
   height: 26px;
   padding: 0;
   border: 1px solid var(--line-strong);
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--raised);
   transition:
     background 160ms ease,
@@ -2061,7 +2233,7 @@ button {
   width: 18px;
   height: 18px;
   border: 1px solid var(--line-strong);
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--surface);
   transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
@@ -2099,21 +2271,21 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13.5px;
+  font-size: var(--text-footnote);
   font-weight: 600;
   color: var(--ink);
 }
 
 .trusted-key {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--text-label);
   color: var(--ink-3);
 }
 
 .trusted .btn {
   height: 28px;
   padding: 0 10px;
-  font-size: 12.5px;
+  font-size: var(--text-label);
 }
 
 /* --------------------------------------------------------- browser share -- */
@@ -2122,10 +2294,13 @@ button {
  * reads as an active invitation, and the URL is the one thing that must never
  * be cut short or made hard to copy. */
 .share-panel {
-  margin-top: 14px;
-  padding: 16px 18px 14px;
+  margin-top: var(--space-4);
+  padding: var(--space-card);
   border-color: var(--accent-line);
-  background: var(--accent-soft);
+  background-color: var(--glass-panel);
+  background-image:
+    linear-gradient(180deg, var(--sheen), transparent 40%),
+    linear-gradient(var(--accent-soft), var(--accent-soft));
 }
 
 .share-head {
@@ -2139,7 +2314,7 @@ button {
 .share-kicker {
   margin: 0;
   font-family: var(--sans);
-  font-size: 11.5px;
+  font-size: var(--text-micro);
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -2149,14 +2324,14 @@ button {
 .share-head h2 {
   margin: 5px 0 0;
   font-family: var(--sans);
-  font-size: 16px;
+  font-size: var(--text-headline);
   font-weight: 600;
   color: var(--ink);
 }
 
 .share-meta {
   flex: none;
-  font-size: 12px;
+  font-size: var(--text-label);
   color: var(--ink-3);
 }
 
@@ -2168,7 +2343,7 @@ button {
   background: var(--surface);
   color: var(--ink);
   font-family: var(--mono);
-  font-size: 13px;
+  font-size: var(--text-footnote);
   line-height: 1.5;
   overflow-wrap: anywhere;
   user-select: text;
@@ -2177,7 +2352,7 @@ button {
 .share-note {
   margin: 10px 0 0;
   max-width: 70ch;
-  font-size: 12.5px;
+  font-size: var(--text-label);
   line-height: 1.55;
   color: var(--ink-3);
 }
@@ -2199,16 +2374,24 @@ button {
   display: grid;
   place-items: center;
   padding: 24px;
-  background: rgb(21 24 28 / 44%);
+  background: var(--scrim);
+  -webkit-backdrop-filter: blur(2px);
   backdrop-filter: blur(2px);
 }
 
 .consent {
   width: min(440px, 100%);
   padding: 24px 26px 20px;
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-xl);
+  background-color: var(--glass-sheet);
+  background-image: linear-gradient(180deg, var(--sheen), transparent 40%);
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
+  backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
+  box-shadow:
+    inset 0 1px 0 var(--edge-top),
+    0 1px 2px var(--shadow-contact),
+    0 24px 60px -30px var(--shadow-ambient);
 }
 
 /* The address form is the same sheet with two fields, so it keeps the consent
@@ -2225,7 +2408,7 @@ button {
 .address-field > span {
   display: block;
   font-family: var(--sans);
-  font-size: 12.5px;
+  font-size: var(--text-label);
   font-weight: 600;
   color: var(--ink-2);
 }
@@ -2239,11 +2422,11 @@ button {
   border-radius: var(--r-sm);
   background: var(--surface-2);
   color: var(--ink);
-  font-size: 13.5px;
+  font-size: var(--text-footnote);
 }
 
 .address-field input.mono {
-  font-size: 12.5px;
+  font-size: var(--text-label);
   letter-spacing: 0;
 }
 
@@ -2256,7 +2439,7 @@ button {
 .address-field em {
   display: block;
   margin-top: 6px;
-  font-size: 12px;
+  font-size: var(--text-label);
   font-style: normal;
   line-height: 1.5;
   color: var(--ink-3);
@@ -2267,7 +2450,7 @@ button {
   padding: 9px 12px;
   border-radius: var(--r-sm);
   background: var(--danger-soft);
-  font-size: 12.5px;
+  font-size: var(--text-label);
   line-height: 1.45;
   color: var(--danger);
 }
@@ -2275,7 +2458,7 @@ button {
 .consent-kicker {
   margin: 0;
   font-family: var(--sans);
-  font-size: 11.5px;
+  font-size: var(--text-label);
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -2285,15 +2468,16 @@ button {
 .consent h2 {
   margin: 8px 0 0;
   font-family: var(--sans);
-  font-size: 19px;
+  font-size: var(--text-title);
   font-weight: 600;
-  line-height: 1.35;
+  line-height: var(--leading-title);
+  letter-spacing: -0.015em;
   color: var(--ink);
 }
 
 .consent-note {
   margin: 6px 0 0;
-  font-size: 13px;
+  font-size: var(--text-footnote);
   color: var(--ink-3);
 }
 
@@ -2301,7 +2485,7 @@ button {
  * the separators rather than running under the dialog's edge. */
 .consent-folder {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--text-label);
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }
@@ -2319,7 +2503,7 @@ button {
   align-items: baseline;
   padding: 8px 0;
   border-bottom: 1px solid var(--line);
-  font-size: 13px;
+  font-size: var(--text-footnote);
 }
 
 .consent-name {
@@ -2334,7 +2518,7 @@ button {
 .consent-size {
   flex: none;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--text-label);
   color: var(--ink-3);
 }
 
@@ -2368,7 +2552,7 @@ button {
 .consent-remember strong {
   display: block;
   font-family: var(--sans);
-  font-size: 13px;
+  font-size: var(--text-footnote);
   font-weight: 500;
   color: var(--ink);
 }
@@ -2379,13 +2563,13 @@ button {
   overflow-wrap: anywhere;
   font-family: var(--mono);
   font-style: normal;
-  font-size: 12px;
+  font-size: var(--text-label);
   color: var(--ink-3);
 }
 
 .consent-anon {
   margin: 16px 0 0;
-  font-size: 12.5px;
+  font-size: var(--text-label);
   line-height: 1.55;
   color: var(--ink-3);
 }
@@ -2410,14 +2594,14 @@ button {
   height: 6px;
   margin: 20px 0 10px;
   overflow: hidden;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--raised);
 }
 
 .receive-fill {
   position: absolute;
   inset: 0 auto 0 0;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--accent);
   transition: width 160ms linear;
 }
@@ -2454,7 +2638,7 @@ button {
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  font-size: 12.5px;
+  font-size: var(--text-label);
   color: var(--ink-3);
 }
 
@@ -2483,7 +2667,8 @@ button {
   z-index: 50;
   display: grid;
   place-items: center;
-  background: rgb(21 24 28 / 40%);
+  background: var(--scrim);
+  -webkit-backdrop-filter: blur(2px);
   backdrop-filter: blur(2px);
 }
 
@@ -2494,10 +2679,17 @@ button {
   width: min(520px, 82vw);
   padding: 46px 32px;
   border: 2px dashed var(--accent-line);
-  border-radius: 20px;
-  background: var(--surface);
+  border-radius: var(--r-xl);
+  background-color: var(--glass-sheet);
+  background-image: linear-gradient(180deg, var(--sheen), transparent 40%);
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
+  backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
+  box-shadow:
+    inset 0 1px 0 var(--edge-top),
+    0 1px 2px var(--shadow-contact),
+    0 24px 60px -30px var(--shadow-ambient);
   color: var(--ink-2);
-  font-size: 13.5px;
+  font-size: var(--text-footnote);
   line-height: 1.6;
   text-align: center;
 }
@@ -2510,7 +2702,7 @@ button {
   color: var(--ink);
   font-family: var(--sans);
   font-weight: 600;
-  font-size: 16px;
+  font-size: var(--text-headline);
 }
 
 .toast {
@@ -2523,11 +2715,25 @@ button {
   align-items: center;
   max-width: 540px;
   padding: 11px 15px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--edge);
   border-radius: var(--r-sm);
-  background: var(--surface);
-  font-size: 13.5px;
+  background-color: var(--glass-sheet);
+  background-image: linear-gradient(180deg, var(--sheen), transparent 40%);
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
+  backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
+  box-shadow:
+    inset 0 1px 0 var(--edge-top),
+    0 14px 34px -22px var(--shadow-ambient);
+  font-size: var(--text-footnote);
   color: var(--ink);
+  animation: toast-in 180ms var(--ease-out);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
 }
 
 .toast[data-tone="bad"] {
@@ -2536,13 +2742,37 @@ button {
   color: var(--danger);
 }
 
+/* Motion is a courtesy, not a requirement. The system setting and the
+ * renderer's reduce-motion class both drop every transition and animation to a
+ * single near-instant step, so events still complete instead of being cut. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
-    animation: none !important;
-    transition: none !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
   }
+
+  /* The indeterminate bar would finish off-screen in a single step; hold it
+   * at the start instead, still saying "working" without motion. */
+  .receive-track[data-indeterminate] .receive-fill {
+    left: 0 !important;
+    animation: none !important;
+  }
+}
+
+:root.reduce-motion *,
+:root.reduce-motion *::before,
+:root.reduce-motion *::after {
+  transition-duration: 0.01ms !important;
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+}
+
+:root.reduce-motion .receive-track[data-indeterminate] .receive-fill {
+  left: 0 !important;
+  animation: none !important;
 }
 
 @media (width < 1000px) {
@@ -2644,11 +2874,11 @@ button {
   .tab {
     gap: 6px;
     padding: 0 9px;
-    font-size: 13px;
+    font-size: var(--text-footnote);
   }
 
   .title-row h1 {
-    font-size: 19px;
+    font-size: var(--text-title);
   }
 
   .field {
@@ -2660,7 +2890,7 @@ button {
 
   .field-label {
     width: 100%;
-    font-size: 12px;
+    font-size: var(--text-label);
   }
 
   .field-value {
