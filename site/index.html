@@ -753,11 +753,17 @@
               <p class="faq-a">
                 Yes. The Android app does what the desktop does: nearby devices,
                 the consent question with a key it remembers, the same transfer
-                progress, and a browser share. It also appears in the system
-                share sheet, so a photo or a document from another app can land
-                in the tray without opening Flit first. The APK on this page is
-                signed with Flit's release key and sideloads; it is not in a
-                store.
+                progress, and a browser share. It opens on Receive, where one
+                beacon listens and becomes the progress arc of an arrival; what
+                has landed is in Recent behind the clock in the header. Send is
+                six intents — files, photos, paste, message, folder and app —
+                and the App tile is visibly still being built rather than a
+                button that pretends. It also appears in the system share sheet,
+                so a photo or a document from another app can land in the palette
+                without opening Flit first. The APK on this page is signed with
+                Flit's release key and sideloads; it is not in a store. It checks
+                for a newer version when it opens, verifies the download against
+                the manifest, and hands the APK to Android's installer.
               </p>
             </details>
 
@@ -782,45 +788,47 @@
         <div class="grid">
           <div class="col-1-7">
             <h2 class="section-head" id="get-title" data-reveal>
-              Download the 0.4.0 preview.
+              Download the 0.5.0 preview.
             </h2>
             <p class="get-body" data-reveal>
-              Flit is a preview and feature-complete for v1. 0.3 is the transfer
-              itself: the send bar becomes the lane, the phase is named while it
-              prepares or waits, and the receiver's screen moves at the same
-              time. A finished transfer stays until Done, a batch that lost an
-              item says "Partly sent", and a send that stops moving offers a
-              Retry that resumes from the bytes the other side already holds.
-              The Android app takes a file from any app's share sheet, and its
-              Design setting can borrow the wallpaper's colours on Android 12+.
-              It is also the first release that should arrive as an update: a
-              download checked against Flit's own key before it runs. The
-              Windows installer is still unsigned, so Windows will warn before
-              it runs; the Android APK is signed with Flit's release key and
-              sideloads like any other app. No email, no waitlist, no counter on
-              this page.
+              Flit is a preview and feature-complete for v1. 0.5 is the redesign:
+              the phone opens on Receive, where one beacon listens and then
+              becomes the progress of whatever is arriving, while Recent sits
+              behind the clock in the header with what has already landed. Send
+              is one palette of six intents — files, photos, a note, the
+              clipboard, a folder and an app — and the App tile says plainly
+              that apps are still being built. Settings is eight cards now,
+              because the identity and the network are things you check rather
+              than screens you work in. The desktop wears the same material and
+              keeps its tray, lanes and History. Both apps check for a new
+              version once when they open; the phone downloads the APK, checks
+              its hash against the manifest, and hands the verified file to
+              Android's own installer. The Windows installer is still unsigned,
+              so Windows will warn before it runs; the Android APK is signed
+              with Flit's release key and sideloads like any other app. No
+              email, no waitlist, no counter on this page.
             </p>
             <div class="get-actions" data-reveal>
               <a
                 class="btn btn-solid"
-                href="https://github.com/rudra-th/Flit/releases/download/v0.4.0/Flit-0.4.0-windows-x64-setup.exe"
+                href="https://github.com/rudra-th/Flit/releases/download/v0.5.0/Flit-0.5.0-windows-x64-setup.exe"
                 >Windows installer</a
               >
               <a
                 class="btn btn-line"
-                href="https://github.com/rudra-th/Flit/releases/download/v0.4.0/Flit-0.4.0-windows-x64.zip"
+                href="https://github.com/rudra-th/Flit/releases/download/v0.5.0/Flit-0.5.0-windows-x64.zip"
                 >Portable zip</a
               >
               <a
                 class="btn btn-line"
-                href="https://github.com/rudra-th/Flit/releases/download/v0.4.0/Flit-0.4.0-android.apk"
+                href="https://github.com/rudra-th/Flit/releases/download/v0.5.0/Flit-0.5.0-android.apk"
                 >Android APK</a
               >
             </div>
             <p class="get-small" data-reveal>
               <a
                 class="link"
-                href="https://github.com/rudra-th/Flit/releases/download/v0.4.0/SHA256SUMS.txt"
+                href="https://github.com/rudra-th/Flit/releases/download/v0.5.0/SHA256SUMS.txt"
                 >SHA256SUMS</a
               >
               · unreleased in any store · the source is on
@@ -848,7 +856,11 @@
               </li>
               <li data-reveal>
                 <span>Android</span>
-                <span class="status-state">signed APK, sideload, share target</span>
+                <span class="status-state">signed APK, sideload, beacon Receive, share target</span>
+              </li>
+              <li data-reveal>
+                <span>Updates</span>
+                <span class="status-state">one check at launch on both apps; the phone verifies the APK</span>
               </li>
               <li data-reveal>
                 <span>Accessibility</span>

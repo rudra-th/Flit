@@ -13,8 +13,8 @@
     <!-- A transfer outlives the screen going dark, so it runs as a dataSync
          foreground service. The service's own notification is the price of
          that and stays hidden; the visible ones are asked for separately, in
-         the Received list, on the versions of Android that have a runtime
-         permission for them. -->
+         Settings, on the versions of Android that have a runtime permission
+         for them. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

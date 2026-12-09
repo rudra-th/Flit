@@ -458,6 +458,67 @@ The release went out at the user's instruction with the accessibility and
 real-arrival checks above still open; they are recorded as open rather than
 assumed to have passed.
 
+## The 0.5 premium pass
+
+0.5 repaints both apps rather than rerouting them: the phone gets a beacon-only
+Receive, a Recent panel behind a header capsule, a six-intent Send palette and
+eight Settings categories on the hold-and-slide dock, while the desktop gets the
+same material, a Preferences window, intent chips above the tray and a launch
+update check. No device or emulator walk was run for this pass; the user asked
+for implementation without testing. Everything below is therefore the list to
+run, split into what a machine has already proved and what still needs eyes.
+
+Proven by machine:
+
+- The Kotlin debug build after each Android task and again at 0.5.0, with the
+  built APK reporting `versionCode 7` and `versionName 0.5.0` through `aapt`.
+- The desktop `tsc -b && vite build` after each desktop task.
+- `cargo check --workspace` and `cargo check` in `apps/desktop/src-tauri` after
+  the version bump.
+- The release manifest block: the same shell and Python run against the built
+  release APK read `versionCode 6` from the APK while the tag said 0.5.0, and
+  wrote the Windows and Android entries with the APK's size and SHA-256. The
+  workflow parses as YAML.
+- JVM tests exist for the manifest parser and for the dock and glass arithmetic,
+  but the suite was not run in this pass.
+
+Open on the phone (emulator or device):
+
+| # | Check | What to look for |
+|---|-------|------------------|
+| 1 | Split parity | Three tabs in the dock, Receive is the cold-start page, Recent is a pushed panel, and every old screen still reachable |
+| 2 | Beacon ladder | `starting` → `listening` → `offer` → `receiving` → `saved`/`failed` → `down`; one ring becomes one arc, "Receiving 2 of 5 · 42%", a 2.4 s "Saved · 3 files" hold, a failure with its reason and Open Recent, and one Retry when the receiver stops |
+| 3 | Recent | Clock capsule with no count, day headers that stay put, received lanes first, "Sent from this phone" second, the counts line, the empty sentence, and Back with a 48 dp target |
+| 4 | Dock gesture | Long-press lifts the lens, sliding changes the tab, letting go selects, dragging 48 dp up cancels, haptics fire once per step, reduced motion snaps without the lens |
+| 5 | Palette | Six tiles at 1:1.15, Photos opens the system picker, Paste maps an empty/file/text clipboard, Message stages a note, Folder stages a tree, and App says it is still being built without reading packages |
+| 6 | Mini player | The 56 dp strip above the dock shows the payload, then the same strip shows progress, completion and failure; the sheet expands from it and the completion mark is drawn once |
+| 7 | Settings | All eight cards and every row: the identity block, notification gate and refusal link, trusted devices, network facts, save-to, theme, haptics, confirm send, remember device, keep awake, updates and reset |
+| 8 | Settings migration | A v1 file keeps its old fields and gains the new defaults; a future version is quarantined; `updateDismissed` lasts only the session |
+| 9 | Update cases | The chip appears for Found, Downloading, Ready and Failed and stays silent for Checking, Newest and Idle; Not now dismisses for the session; Check now asks; a wrong hash installs nothing; a missing or older Android entry stays silent; a real install crosses Android's unknown-sources prompt |
+| 10 | Both exposures | Light and dark at 100% and 200% type, with the pixel layout intact; high contrast raises fills to 94%; animator scale zero changes state in one frame |
+| 11 | Material rules | Nothing large inverts, one material in three thicknesses, depth from light and shadow rather than borders, and the grain stays at 2.2% |
+
+Open on the desktop:
+
+| # | Check | What to look for |
+|---|-------|------------------|
+| 1 | Sizes | 1040x760 and 1440x900, both themes, with no clipped rail, tray or history column |
+| 2 | Preferences | Every one of the eight categories, focus trap, Escape, scrim close and the 160 ms exit |
+| 3 | Update chip | Found shows the version and opens Updates; a launch check runs once; a failure is quiet in the bar and named in Preferences |
+| 4 | Send | The four intent chips and the quiet Share fifth, the Message dialog, and no App tile |
+| 5 | History | The segmented filter, the 56 px rows, and the clear confirmation naming the row count while leaving files alone |
+| 6 | Demo routes | `?demo=lanes`, `?demo=offer`, `?demo=share` and `?demo=update` all render |
+| 7 | Reduced motion | Theme and motion follow the OS only while set to system, and every transition cuts rather than travels |
+
+The full gate is still open: `cargo fmt --check`,
+`cargo check --workspace --all-targets`, `cargo test --workspace`, both npm
+builds, and `:app:testDebugUnitTest :app:lintDebug :app:assembleRelease`. During
+the pass only the compile and bundle halves ran.
+
+The older open items — TalkBack, 200% zoom, high contrast and animator scale
+zero on the 0.4 surfaces — are not retired by this pass; they should be walked
+again because the surfaces they describe have moved.
+
 ## When the phone says the receiver did not start
 
 The phone failed on a build with `Error looking up function

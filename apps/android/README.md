@@ -1,20 +1,55 @@
 # Flit for Android
 
-The phone as a peer: it announces itself under its own name, and it appears on
-the computer with the fingerprint that key pins. Sending and receiving comes
-next; this build deliberately has no button that would do nothing.
+The phone as a peer. It opens on **Receive**, a beacon that listens and nothing
+else; what has crossed is one tap away in **Recent**, and sending is a palette of
+six intents. It announces itself under its own name, and it appears on the
+computer with the fingerprint that key pins.
 
 ## What is here
 
 | Path | What it is |
 | --- | --- |
-| `app/src/main/java/dev/flit/android/HomeViewModel.kt` | starts and stops the engine, holds the multicast lock, polls for peers |
-| `app/src/main/java/dev/flit/android/HomeScreen.kt` | the one screen: this phone, whoever is nearby |
+| `app/src/main/java/dev/flit/android/HomeViewModel.kt` | starts and stops the engine, holds the multicast lock, polls for peers, owns settings, transfers and update state |
+| `app/src/main/java/dev/flit/android/HomeScreen.kt` | the shell: three tabs, the top bar with the Recent capsule, the hold-and-slide dock and the update chip |
+| `app/src/main/java/dev/flit/android/screens/ReceiveScreen.kt` | the beacon and its state ladder |
+| `app/src/main/java/dev/flit/android/screens/RecentPanel.kt` | the ledger behind the capsule, grouped by day |
+| `app/src/main/java/dev/flit/android/screens/SendScreen.kt` | the six-intent palette and the destination rail |
+| `app/src/main/java/dev/flit/android/screens/TransferDock.kt` | the mini player, the payload tray and the transfer sheet |
+| `app/src/main/java/dev/flit/android/screens/SettingsScreen.kt` | the eight settings categories |
+| `app/src/main/java/dev/flit/android/screens/SettingsPanels.kt` | trusted devices, the network panel and the reset question |
+| `app/src/main/java/dev/flit/android/screens/UpdateSheet.kt` | the launch-check chip and its sheet |
+| `app/src/main/java/dev/flit/android/UpdateCheck.kt` | reads the shared release manifest, downloads and verifies an APK |
 | `app/src/main/java/dev/flit/android/ffi/` | **generated**, ignored by git — UniFFI's Kotlin for `crates/flit-mobile` |
 | `app/src/main/jniLibs/` | **generated**, ignored by git — `libflit_mobile.so` from `cargo ndk` |
 
 Everything below the UI is the same Rust that runs on the desktop. The Kotlin
 never sees a manifest, a socket or a certificate.
+
+## The screens
+
+Receive is the landing page and it is deliberately almost empty: one ring that
+breathes while the receiver listens, becomes the arc of whatever is arriving
+("Receiving 2 of 5 · 42%"), and holds "Saved · 3 files" for a moment when the
+last byte lands. A failure leaves the arc in the danger colour with its reason
+and a way into Recent; a stopped receiver says so in one sentence and offers one
+Retry. There is no count, no list and no card on the page — the ledger moved
+behind the clock capsule in the header, where it is grouped by day and followed
+by what this session sent.
+
+Send is a palette, not a form: Files, Photos, Paste, Message, Folder and App on
+one grid, then the devices, then the tray. The App tile is drawn at full weight
+with a lock badge and a struck-through glyph, and tapping it says apps are still
+being built. It does not read installed packages, ask for a permission or
+extract an APK; the tile is a promise with a date on it, not a feature that
+half-works. A payload rides in a mini player above the dock while the device is
+chosen, and the transfer sheet is the same player expanded.
+
+Settings is eight cards: This phone, Receiving, Sending, Appearance, Network,
+Updates, Privacy and About. Notifications are a gate rather than a row of
+suggestions: switching them on asks for the runtime permission, and refusing
+leaves the switch off. The network panel reports discovery as a fact because the
+engine cannot stop announcing without a restart; the update switch and Check now
+are in Updates; Trusted devices and the identity reset are in Privacy.
 
 ## Building
 
@@ -85,6 +120,73 @@ one. The key is base64 in the `ANDROID_KEYSTORE_BASE64` secret, with
 `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`
 beside it.
 
+## Version and the update path
+
+`versionName` is `0.5.0` and `versionCode` is `7`. Android compares only the
+integer: a release that renames itself without a code bump is not an update, and
+a code that jumps without a rename is. The code goes up by exactly one per
+release, and CI reads it back out of the built APK with `aapt` rather than
+guessing it from the tag.
+
+Both apps read one manifest, `latest.json`, from
+`https://github.com/rudra-th/Flit/releases/latest/download/latest.json`. The
+phone's entry looks like this:
+
+```json
+{
+  "version": "0.5.0",
+  "platforms": {
+    "android": {
+      "version": "0.5.0",
+      "versionCode": 7,
+      "size": 15319641,
+      "url": "https://github.com/rudra-th/Flit/releases/download/v0.5.0/Flit-0.5.0-android.apk",
+      "sha256": "…64 lowercase hex characters…"
+    }
+  }
+}
+```
+
+`UpdateManifest` rejects an entry rather than repairing it: a string
+`versionCode`, a code or size of zero, a malformed hash, or a URL that is not
+HTTPS. A missing or malformed `platforms.android` is not a broken file — it
+reads as "nothing for me" and the app stays quiet. The release build accepts
+HTTPS only; a `file:` URL is a debug-only convenience.
+
+The check runs once when the app opens, after the first frame. A failure stays
+quiet on the beacon and the reason is in Settings → Updates, where Check now can
+ask again. A download goes to
+`cache/updates/Flit-<version>.apk.part`, is hashed while it streams, and only a
+matching digest renames it to the file the installer sees. The verified APK is
+handed over through the FileProvider authority
+`dev.flit.android.fileprovider`, whose `updates` path is declared in
+`res/xml/file_paths.xml`; Android then asks once to allow installs from Flit,
+and the install remains a confirmation the person gives. A build distributed
+through Play would not be allowed to replace itself, so a store build would drop
+this path and keep only the check.
+
+### Testing the update path without publishing
+
+The manifest URL is a build field, not a setting. A debug build can be pointed at
+a file on the test phone:
+
+```sh
+./gradlew :app:assembleDebug -Pflit.updateManifest=file:///data/user/0/dev.flit.android/files/latest.json
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb push latest.json /data/local/tmp/latest.json
+adb push Flit-0.5.0-android.apk /data/local/tmp/Flit-0.5.0-android.apk
+adb shell run-as dev.flit.android sh -c \
+  'cat /data/local/tmp/latest.json > files/latest.json && cat /data/local/tmp/Flit-0.5.0-android.apk > files/Flit-0.5.0-android.apk'
+```
+
+Point the manifest's `url` at
+`file:///data/user/0/dev.flit.android/files/Flit-0.5.0-android.apk`, and make
+the phone's current code lower than the manifest's. The same setup proves the
+wrong-hash case by changing one character in `sha256`: the sheet must say the
+download did not match, and no installer may open. `file:` URLs are refused in a
+release build, so the published app can only be exercised against the real
+manifest.
+
 ## Installing
 
 ```sh
@@ -96,19 +198,28 @@ distribution. It carries `arm64-v8a` and `x86_64`; an old 32-bit phone will
 install and then fail to load the library.
 
 Every published build since 0.1.2 is signed with the release key, so it installs
-over the last one; the app itself never replaces its own APK, and Settings →
-Check for updates opens the release page. The 0.1.1 debug build has to be
-uninstalled once, because its signature came from CI's throwaway key.
+over the last one and keeps the identity, the trust list and the received files.
+The 0.1.1 debug build has to be uninstalled once, because its signature came
+from CI's throwaway key. From 0.5 an installed release can also replace itself:
+the launch check downloads, hashes and hands the verified APK to Android's
+installer. Settings → **Check for updates** asks immediately.
 
 ## What it asks for
 
-Four normal permissions, none of them prompted at runtime: `INTERNET` for the
-listener, `ACCESS_NETWORK_STATE` and `ACCESS_WIFI_STATE` to see the network, and
+Seven normal permissions, none prompted at runtime: `INTERNET` for the listener,
+`ACCESS_NETWORK_STATE` and `ACCESS_WIFI_STATE` to see the network,
 `CHANGE_WIFI_MULTICAST_STATE` so the Wi-Fi stack stops filtering other devices'
-announcements. No location permission, no storage permission: the identity lives
-in the app's own `filesDir`, and received files are copied into the public store
-(`Download/Flit`, `Pictures/Flit`, `Movies/Flit`) with MediaStore, which needs no
-permission for the app's own writes on Android 10 and later.
+announcements, `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_DATA_SYNC` so a
+transfer outlives the screen going dark, and `REQUEST_INSTALL_PACKAGES` so a
+verified update can open the installer. No location permission, no storage
+permission: the identity lives in the app's own `filesDir`, and received files
+are copied into the public store (`Download/Flit`, `Pictures/Flit`,
+`Movies/Flit`) with MediaStore, which needs no permission for the app's own
+writes on Android 10 and later.
+
+`POST_NOTIFICATIONS` is the one runtime permission. It is asked when notices are
+switched on in Settings, not at launch; declining leaves the switch off and
+changes nothing about receiving.
 
 Android hides multicast from apps unless a `MulticastLock` is held, so the app
 takes one while the screen is alive. Without it the phone announces but never
