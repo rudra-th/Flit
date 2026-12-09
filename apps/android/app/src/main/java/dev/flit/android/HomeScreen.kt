@@ -169,6 +169,11 @@ fun HomeScreen(
     onClearSentHistory: () -> Unit,
     onResetIdentity: () -> Unit,
     onCheckUpdate: () -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit,
+    onRetryUpdate: () -> Unit,
+    onDismissUpdate: () -> Unit,
+    onReadUpdateNotes: (AndroidRelease) -> Unit,
     onChooseReceiveTree: (Uri) -> Unit,
     onForgetReceiveTree: () -> Unit,
     onNoticesAsked: () -> Unit,
@@ -180,6 +185,8 @@ fun HomeScreen(
     var renaming by remember { mutableStateOf(false) }
     /** The record: everything that crossed, both directions, over the tabs. */
     var recentOpen by rememberSaveable { mutableStateOf(false) }
+    /** The update sheet, which only exists while there is an update to discuss. */
+    var updateOpen by rememberSaveable { mutableStateOf(false) }
     /**
      * The receive lane whose landing has already been held on the beacon. It
      * lives above the tab content so leaving Receive mid-hold does not make the
@@ -347,6 +354,28 @@ fun HomeScreen(
         label = "strip-lift",
     )
 
+    // The update notice is a lane of its own, above the strip. It is absent
+    // while the app is asking or already current: a background check that
+    // found nothing is not news. A dismissed notice stays away for this
+    // session; Settings can always ask again.
+    val chipUpdate = state.update.takeIf {
+        !state.updateDismissed &&
+            it !is UpdateUi.Idle &&
+            it !is UpdateUi.Checking &&
+            it !is UpdateUi.Newest
+    }
+    val updateLift by animateDpAsState(
+        targetValue = if (chipUpdate != null) 52.dp else 0.dp,
+        animationSpec = if (stripReduceMotion) snap() else tween(180),
+        label = "update-lift",
+    )
+
+    // A hand-off to the installer empties the update state. The sheet can only
+    // say something true while there is something to say, so it leaves then.
+    LaunchedEffect(state.update) {
+        if (state.update is UpdateUi.Idle) updateOpen = false
+    }
+
     // A sent strip holds for 2.4 seconds and then leaves. The lane itself
     // stays: Recent still has the row, and the outbox is not read again.
     LaunchedEffect(visibleSend?.id, visibleSend?.finished) {
@@ -389,10 +418,11 @@ fun HomeScreen(
                 modifier = Modifier
                     .weight(1f)
                     // The strip floats over the page, so the page gives it the
-                    // same room the dock already has. The 64 dp is the strip
-                    // (56) and its 8 dp gap, so nothing is ever hidden behind
-                    // it while a payload is staged.
-                    .padding(bottom = stripLift),
+                    // same room the dock already has: 64 dp is the strip (56)
+                    // and its 8 dp gap, and the update chip adds its own 52.
+                    // Nothing is ever hidden behind the floating stack while
+                    // a payload or an update is present.
+                    .padding(bottom = stripLift + updateLift),
             ) {
                 // A tab change is a move, not a swap: the outgoing screen fades
                 // and the incoming one follows the direction of travel, while
@@ -480,7 +510,10 @@ fun HomeScreen(
                             onForgetAllTrusted = onForgetAllTrusted,
                             onClearSentHistory = onClearSentHistory,
                             onResetIdentity = onResetIdentity,
-                            onCheckUpdate = onCheckUpdate,
+                            onCheckUpdate = {
+                                updateOpen = true
+                                onCheckUpdate()
+                            },
                             onAskNotifications = askNotifications,
                             onSay = onSay,
                         )
@@ -492,7 +525,7 @@ fun HomeScreen(
                 hostState = snacks,
                 modifier = Modifier
                     .padding(horizontal = 12.dp)
-                    .padding(bottom = FlitInsets.BarClearance + stripLift),
+                    .padding(bottom = FlitInsets.BarClearance + stripLift + updateLift),
             )
         }
 
@@ -508,6 +541,35 @@ fun HomeScreen(
                 .padding(bottom = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            // The notice remembers its last sentence through the exit, so the
+            // chip fades as a whole instead of emptying before it leaves.
+            var chipShown by remember { mutableStateOf<UpdateUi?>(null) }
+            LaunchedEffect(chipUpdate) {
+                if (chipUpdate != null) chipShown = chipUpdate
+            }
+            AnimatedVisibility(
+                visible = chipUpdate != null,
+                enter = if (stripReduceMotion) {
+                    fadeIn(tween(120))
+                } else {
+                    fadeIn(tween(160)) + slideInVertically(tween(180)) { it / 3 }
+                },
+                exit = if (stripReduceMotion) {
+                    fadeOut(tween(100))
+                } else {
+                    fadeOut(tween(120)) + slideOutVertically(tween(140)) { it / 3 }
+                },
+            ) {
+                chipShown?.let { update ->
+                    Box(modifier = Modifier.padding(bottom = 8.dp)) {
+                        UpdateChip(
+                            update = update,
+                            onOpen = { updateOpen = true },
+                        )
+                    }
+                }
+            }
+
             AnimatedVisibility(
                 visible = showStrip,
                 enter = if (stripReduceMotion) {
@@ -608,6 +670,21 @@ fun HomeScreen(
                 pending = pending,
                 onConfirm = onConfirmSend,
                 onCancel = onCancelPendingSend,
+            )
+        }
+
+        if (updateOpen && state.update !is UpdateUi.Idle) {
+            UpdateSheet(
+                update = state.update,
+                onDownload = onDownloadUpdate,
+                onInstall = onInstallUpdate,
+                onRetry = onRetryUpdate,
+                onNotNow = {
+                    updateOpen = false
+                    onDismissUpdate()
+                },
+                onReadNotes = onReadUpdateNotes,
+                onDismiss = { updateOpen = false },
             )
         }
 

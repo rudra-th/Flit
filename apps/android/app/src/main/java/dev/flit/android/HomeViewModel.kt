@@ -8,6 +8,7 @@ import android.net.Uri
 import android.net.wifi.WifiManager
 import android.provider.OpenableColumns
 import android.text.format.Formatter
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -138,7 +139,31 @@ data class HomeState(
     val lastError: String? = null,
     /** The send waiting behind the confirmation sheet, if one is up. */
     val pendingSend: PendingSend? = null,
+    /** The update path's shared state: the chip, the sheet and Settings. */
+    val update: UpdateUi = UpdateUi.Idle,
+    /**
+     * Not now, for this session. The next launch checks again; Settings still
+     * shows the release that was found.
+     */
+    val updateDismissed: Boolean = false,
 )
+
+/**
+ * What the update path is doing.
+ *
+ * The states are the grammar of one sentence: quiet, asking, current, found,
+ * moving, ready, failed. Nothing here decides what the UI draws; the chip and
+ * the sheet read the same value, so they can never tell two stories.
+ */
+sealed interface UpdateUi {
+    data object Idle : UpdateUi
+    data object Checking : UpdateUi
+    data object Newest : UpdateUi
+    data class Found(val release: AndroidRelease) : UpdateUi
+    data class Downloading(val downloaded: Long, val total: Long?) : UpdateUi
+    data class Ready(val path: String, val release: AndroidRelease) : UpdateUi
+    data class Failed(val reason: String) : UpdateUi
+}
 
 /** What the confirmation sheet says about the send it is holding. */
 data class PendingSend(
@@ -307,6 +332,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
      * app never recovers from.
      */
     private var seenReceived: Set<String>? = null
+    /** Whether this run has already spent its one launch check. */
+    private var launchCheckDone = false
+    /** The release a failed download belongs to, so Retry fetches the same one. */
+    private var failedRelease: AndroidRelease? = null
 
     init {
         // A send that was in flight when the process died left its copies
@@ -338,6 +367,13 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             // even if the engine fails to start, so the app never opens in a
             // look the person did not choose.
             _state.update { it.withSettings(settings) }
+            // One silent check per launch, after the saved answer is known.
+            // It runs on its own coroutine, so the receiver never waits for
+            // GitHub to answer before it starts hearing the network.
+            if (!launchCheckDone) {
+                launchCheckDone = true
+                if (settings.checkUpdates) checkForUpdates()
+            }
             val started = withContext(Dispatchers.IO) {
                 runCatching {
                     // Multicast is filtered by the Wi-Fi stack unless a lock is
@@ -876,6 +912,189 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(checkUpdates = enabled) }
         saveSettings { it.copy(checkUpdates = enabled) }
     }
+
+    // ---------------------------------------------------------------- update --
+
+    /**
+     * Ask the release manifest for a newer build.
+     *
+     * A launch check is silent in both directions: a network that is down or a
+     * manifest that will not parse leaves the app on [UpdateUi.Idle], because a
+     * failed background check is not news. A check the person asked for is the
+     * other way round: it clears Not now, reports the failure in the sheet, and
+     * says "up to date" when that is the answer.
+     */
+    fun checkForUpdates(userAsked: Boolean = false) {
+        val current = _state.value.update
+        if (current is UpdateUi.Checking || current is UpdateUi.Downloading) return
+        val code = currentVersionCode()
+        if (code <= 0L) {
+            if (userAsked) say("This build's version could not be read.")
+            return
+        }
+        if (userAsked) failedRelease = null
+        _state.update {
+            it.copy(
+                update = UpdateUi.Checking,
+                updateDismissed = if (userAsked) false else it.updateDismissed,
+            )
+        }
+
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching { UpdateCheck.check(code) }
+            }
+            outcome.onSuccess { release ->
+                if (release == null) {
+                    _state.update { it.copy(update = UpdateUi.Newest) }
+                    if (userAsked) say("Flit is up to date.")
+                } else {
+                    failedRelease = null
+                    _state.update {
+                        it.copy(update = UpdateUi.Found(release), updateDismissed = false)
+                    }
+                }
+            }.onFailure { err ->
+                if (userAsked) {
+                    failedRelease = null
+                    _state.update { it.copy(update = UpdateUi.Failed(updateReason(err))) }
+                } else {
+                    _state.update { it.copy(update = UpdateUi.Idle) }
+                }
+            }
+        }
+    }
+
+    /** Fetch the found release, verify it, and hand it to the installer. */
+    fun downloadUpdate() {
+        val release = (_state.value.update as? UpdateUi.Found)?.release
+            ?: failedRelease
+            ?: return
+        failedRelease = release
+        val app = getApplication<Application>()
+        _state.update { it.copy(update = UpdateUi.Downloading(0L, release.size)) }
+
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    UpdateCheck.download(
+                        release = release,
+                        dir = File(app.cacheDir, "updates"),
+                    ) { done, total ->
+                        _state.update {
+                            it.copy(
+                                update = UpdateUi.Downloading(
+                                    done,
+                                    total ?: release.size,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            outcome.onSuccess { file ->
+                _state.update {
+                    it.copy(update = UpdateUi.Ready(file.absolutePath, release))
+                }
+                // Download and install is one button, so the verified file goes
+                // straight to Android. If the permission is missing, the allow
+                // screen opens and the sheet stays on Ready for the next tap.
+                installUpdate()
+            }.onFailure { err ->
+                _state.update { it.copy(update = UpdateUi.Failed(updateReason(err))) }
+            }
+        }
+    }
+
+    /** Try the same step again, whichever one failed. */
+    fun retryUpdate() {
+        val release = failedRelease
+        if (release != null) {
+            _state.update { it.copy(update = UpdateUi.Found(release)) }
+            downloadUpdate()
+        } else {
+            checkForUpdates(userAsked = true)
+        }
+    }
+
+    /** Hide the chip for this session; the next launch asks again. */
+    fun dismissUpdate() {
+        _state.update { it.copy(updateDismissed = true) }
+    }
+
+    /**
+     * Hand the verified file to the system installer.
+     *
+     * Android checks the signing key itself, so a tampered APK cannot replace
+     * Flit even if it reached this line. The provider URI points at the final
+     * name only: a `.part` file is never handed out.
+     */
+    fun installUpdate() {
+        val ready = _state.value.update as? UpdateUi.Ready ?: return
+        val app = getApplication<Application>()
+        if (!canInstallPackages()) {
+            openInstallSettings()
+            return
+        }
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(
+                sharedUri(app, File(ready.path)),
+                "application/vnd.android.package-archive",
+            )
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { app.startActivity(intent) }
+            .onSuccess {
+                // The installer owns the file now. A return to Flit must not
+                // launch the same update a second time.
+                _state.update { it.copy(update = UpdateUi.Idle, updateDismissed = true) }
+            }
+            .onFailure {
+                _state.update {
+                    it.copy(update = UpdateUi.Failed("The installer could not be opened."))
+                }
+            }
+    }
+
+    /**
+     * Android's per-app "install unknown apps" screen.
+     *
+     * The first install from a sideloaded app always passes through this
+     * switch. It is Android's gate, not Flit's, and the sheet says so before
+     * the button is pressed.
+     */
+    fun openInstallSettings() {
+        val app = getApplication<Application>()
+        val intent = Intent(
+            android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:" + app.packageName),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { app.startActivity(intent) }
+            .onFailure {
+                _state.update {
+                    it.copy(
+                        update = UpdateUi.Failed(
+                            "Android's install settings could not be opened.",
+                        ),
+                    )
+                }
+            }
+    }
+
+    private fun canInstallPackages(): Boolean = runCatching {
+        getApplication<Application>().packageManager.canRequestPackageInstalls()
+    }.getOrDefault(false)
+
+    private fun currentVersionCode(): Long = runCatching {
+        val app = getApplication<Application>()
+        PackageInfoCompat.getLongVersionCode(
+            app.packageManager.getPackageInfo(app.packageName, 0),
+        )
+    }.getOrDefault(0L)
+
+    private fun updateReason(err: Throwable): String =
+        (err as? UpdateProblem)?.message
+            ?: "The update could not be reached, so nothing was changed."
 
     /**
      * Write down the device last sent to, or forget it.

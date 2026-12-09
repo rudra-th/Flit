@@ -25,6 +25,18 @@ val hasReleaseKey = listOf(
 // them would claim an install the engine cannot serve.
 val shippedAbis = listOf("arm64-v8a", "x86_64")
 
+// Where the phone reads the shared release manifest. The default is the same
+// file the desktop updater reads; `-Pflit.updateManifest=file:///…` points a
+// debug build at a manifest on the test phone, which is how the checksum, the
+// missing-Android case and the installer hand-off are proved without
+// publishing anything. It is a build field, never a setting a person edits,
+// and only the debug build type reads the override; a release always asks the
+// published file.
+val updateManifestUrl =
+    "https://github.com/rudra-th/Flit/releases/latest/download/latest.json"
+val updateManifestOverride = providers.gradleProperty("flit.updateManifest").orNull
+    ?.takeIf { it.isNotBlank() }
+
 // The Kotlin bindings and the libraries are both generated, both git-ignored,
 // and only consistent with each other when they were produced by the same
 // build. A stale pair compiles happily and then dies on the phone with
@@ -111,6 +123,8 @@ android {
         ndk {
             abiFilters += shippedAbis
         }
+
+        buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$updateManifestUrl\"")
     }
 
     signingConfigs {
@@ -125,6 +139,17 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Only a debug build may point its update check at a local file.
+            // Release builds take the default field and nothing else.
+            if (updateManifestOverride != null) {
+                buildConfigField(
+                    "String",
+                    "UPDATE_MANIFEST_URL",
+                    "\"$updateManifestOverride\"",
+                )
+            }
+        }
         release {
             // The APK is an unsigned test artifact unless the release key is
             // present. A tag run always supplies it, so the published APK keeps
@@ -138,6 +163,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {

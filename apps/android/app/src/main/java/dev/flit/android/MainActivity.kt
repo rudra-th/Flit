@@ -105,17 +105,22 @@ class MainActivity : ComponentActivity() {
                     onForgetAllTrusted = home::forgetAllTrusted,
                     onClearSentHistory = home::clearSentHistory,
                     onResetIdentity = home::resetIdentity,
-                    // Task 13 replaces this with the in-app check. Until the
-                    // manifest fetch exists, the row is honest about where the
-                    // releases actually are.
-                    onCheckUpdate = {
+                    onCheckUpdate = { home.checkForUpdates(userAsked = true) },
+                    onDownloadUpdate = home::downloadUpdate,
+                    onInstallUpdate = home::installUpdate,
+                    onRetryUpdate = home::retryUpdate,
+                    onDismissUpdate = home::dismissUpdate,
+                    onReadUpdateNotes = { release ->
                         val opened = runCatching {
                             startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(RELEASES)),
+                                Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse("$RELEASES/tag/v${release.version}"),
+                                ),
                             )
                         }.isSuccess
                         if (!opened) {
-                            home.say("No browser is available to open the release page.")
+                            home.say("No browser is available to open the release notes.")
                         }
                     },
                     onChooseReceiveTree = home::chooseReceiveTree,
@@ -280,4 +285,4 @@ internal fun mergeShared(first: List<String>, second: List<String>): List<String
 }
 
 /** Where the releases live. The desktop updater reads the same page. */
-private const val RELEASES = "https://github.com/rudra-th/Flit/releases/latest"
+private const val RELEASES = "https://github.com/rudra-th/Flit/releases"

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- What the provider may hand out. Only the two folders the app itself
-     writes: what landed over the network, and the outbox used to send. -->
+<!-- What the provider may hand out. Only the folders the app itself writes:
+     what landed over the network, the outbox used to send, and the verified
+     update waiting for the package installer. -->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <files-path
         name="received"
@@ -8,4 +9,7 @@
     <cache-path
         name="outbox"
         path="outbox/" />
+    <cache-path
+        name="updates"
+        path="updates/" />
 </paths>

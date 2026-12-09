@@ -517,7 +517,7 @@ private const val LANES_SHOWN = 3
  * the plate is the flattened glass every dialog already uses.
  */
 @Composable
-private fun SheetShell(
+internal fun SheetShell(
     onDismiss: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
