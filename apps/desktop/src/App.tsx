@@ -11,8 +11,8 @@ import {
   watchDrag,
   type FlitBridge,
 } from "./lib/bridge";
-import { hostPart, percent } from "./lib/format";
-import { loadPrefs } from "./lib/prefs";
+import { hostPart, percent, bytes } from "./lib/format";
+import { loadPrefs, updatePrefs, type Prefs } from "./lib/prefs";
 import { applyReduceMotion, applyTheme } from "./lib/theme";
 import type {
   Doctor,
@@ -33,7 +33,7 @@ import type {
   UpdateState,
 } from "./lib/types";
 import { HistoryView } from "./views/HistoryView";
-import { IdentitySheet } from "./views/IdentitySheet";
+import { Preferences, type Category } from "./views/Preferences";
 import { SendView } from "./views/SendView";
 
 interface Toast {
@@ -49,6 +49,14 @@ interface Toast {
 interface Incoming {
   offer: Offer;
   accepted: boolean;
+}
+
+/** What the confirmation says before anything leaves the machine: the items,
+ * where they are going and how much is moving. */
+interface SendSummary {
+  items: TrayEntry[];
+  destinations: string[];
+  bytes: number;
 }
 
 /** The receiving policy is two calls on the bridge; read them together so a
@@ -71,6 +79,10 @@ export default function App() {
   const [transfers, setTransfers] = useState<Record<number, Transfer>>({});
   const [tray, setTray] = useState<TrayEntry[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
+  /** The question "send this?" is up, and what it is asking about. */
+  const [confirmingSend, setConfirmingSend] = useState<SendSummary | null>(
+    null,
+  );
   /** A destination typed in while discovery had nothing to offer. It replaces
    * the selection: one send has one set of targets, chosen one way or another. */
   const [manual, setManual] = useState<AddressTarget | null>(null);
@@ -79,9 +91,9 @@ export default function App() {
   const [view, setView] = useState<View>(viewFromHash);
   /** The page title has scrolled under the bar, so the bar carries it. */
   const [collapsed, setCollapsed] = useState(false);
-  /** Which pane of the identity sheet is open, if any. It is not part of the
-   * URL: the sheet is a detail, not a destination. */
-  const [sheet, setSheet] = useState<"identity" | "network" | null>(null);
+  /** Which category of Preferences is open, if any. It is not part of the URL:
+   * the window is a detail, not a destination. */
+  const [sheet, setSheet] = useState<Category | null>(null);
   const [dragging, setDragging] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
   /** The sheet on screen: a question, or the progress of the transfer it
@@ -108,7 +120,10 @@ export default function App() {
   /** The renderer's own preferences: theme, motion and the conveniences the
    * window keeps for itself. They never cross the bridge, because the shell
    * has no opinion about how the window looks. */
-  const [prefs] = useState(loadPrefs);
+  const [prefs, setPrefs] = useState(loadPrefs);
+  const editPrefs = useCallback((patch: Partial<Prefs>) => {
+    setPrefs(updatePrefs(patch));
+  }, []);
 
   useEffect(() => applyTheme(prefs.theme), [prefs.theme]);
   useEffect(() => applyReduceMotion(prefs.reduceMotion), [prefs.reduceMotion]);
@@ -133,6 +148,8 @@ export default function App() {
   manualRef.current = manual;
   const trayRef = useRef(tray);
   trayRef.current = tray;
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
   const statusRef = useRef(status);
   statusRef.current = status;
   /** The sheet on screen, for the notification handler: a click that lands
@@ -795,6 +812,14 @@ export default function App() {
               "bad",
             );
           }
+          if (
+            transfersRef.current[event.id]?.direction === "receive" &&
+            prefsRef.current.openFolderAfterReceive
+          ) {
+            void bridgeRef.current
+              ?.openReceiveFolder()
+              .catch(() => undefined);
+          }
           void reload();
           return;
         }
@@ -972,8 +997,9 @@ export default function App() {
   );
 
   // Progressive disclosure: with one device there is nothing to choose, so
-  // choosing it is not a step the user should have to take. A typed address is
-  // already the target, so it is left alone.
+  // choosing it is not a step the user should have to take. A remembered
+  // device is chosen first, because that is what remembering is for. A typed
+  // address is already the target, so it is left alone.
   useEffect(() => {
     if (manual !== null) return;
     setSelected((current) => {
@@ -981,6 +1007,15 @@ export default function App() {
       // The same selection must keep its identity, or every announce would
       // re-render the device list for nothing.
       if (alive.length === current.length && alive.length > 0) return current;
+      const remembered = prefsRef.current;
+      if (remembered.rememberDevice && remembered.lastDevice !== null) {
+        const last = peerList.find(
+          (peer) =>
+            peer.fingerprint.toLowerCase() ===
+            remembered.lastDevice?.toLowerCase(),
+        );
+        if (last !== undefined) return [last.deviceId];
+      }
       return peerList.length === 1 ? [peerList[0].deviceId] : alive;
     });
   }, [manual, peerList, peers]);
@@ -994,22 +1029,36 @@ export default function App() {
     setAskingAddress(false);
   }, []);
 
-  // Choosing is a toggle, because one send can go to several devices.
-  const toggle = useCallback((device: Device) => {
-    const id = device.deviceId;
-    if (id === null) return;
-    setManual(null);
-    setSelected((current) =>
-      current.includes(id)
-        ? current.filter((known) => known !== id)
-        : [...current, id],
-    );
-  }, []);
+  // Choosing is a toggle, because one send can go to several devices. The
+  // last one chosen is also remembered, as a fingerprint: a name is a claim.
+  const toggle = useCallback(
+    (device: Device) => {
+      const id = device.deviceId;
+      if (id === null) return;
+      setManual(null);
+      const had = selectedRef.current.includes(id);
+      setSelected((current) =>
+        current.includes(id)
+          ? current.filter((known) => known !== id)
+          : [...current, id],
+      );
+      if (!had) {
+        editPrefs({ lastDevice: device.fingerprint });
+      } else if (
+        prefsRef.current.lastDevice?.toLowerCase() ===
+        device.fingerprint.toLowerCase()
+      ) {
+        editPrefs({ lastDevice: null });
+      }
+    },
+    [editPrefs],
+  );
 
   // An offline pin is the same decision as a typed address, already filled in:
   // the saved address, and the key that was pinned.
   const selectByAddress = useCallback(
     (device: Device) => {
+      editPrefs({ lastDevice: device.fingerprint });
       useAddress({
         addr: device.lastAddr || device.addr,
         fingerprint: device.fingerprint,
@@ -1017,10 +1066,10 @@ export default function App() {
         pinned: true,
       });
     },
-    [useAddress],
+    [editPrefs, useAddress],
   );
 
-  const send = useCallback(async () => {
+  const performSend = useCallback(async () => {
     const live = bridgeRef.current;
     if (!live) return;
     // A typed address wins over ticked devices that happen to still be on
@@ -1167,6 +1216,48 @@ export default function App() {
       "bad",
     );
   }, [say]);
+
+  /**
+   * The Send button's one decision.
+   *
+   * When asking is on, the same validation the send body would do happens
+   * here first, so an empty tray gets its toast instead of a confirmation of
+   * nothing. The summary is a snapshot; the confirmation is the only thing
+   * that calls the body, and Cancel leaves the tray exactly as it was.
+   */
+  const send = useCallback(() => {
+    if (!prefsRef.current.askBeforeSending) {
+      void performSend();
+      return;
+    }
+
+    const typed = manualRef.current;
+    const items = trayRef.current;
+    const targets =
+      typed === null
+        ? selectedRef.current.filter(
+            (id) => peersRef.current[id] !== undefined,
+          )
+        : [];
+    if (typed === null && targets.length === 0) {
+      void performSend();
+      return;
+    }
+    if (items.length === 0) {
+      void performSend();
+      return;
+    }
+
+    const destinations =
+      typed === null
+        ? targets.map((id) => peersRef.current[id]?.alias ?? id)
+        : [typed.label ?? typed.addr];
+    setConfirmingSend({
+      items,
+      destinations,
+      bytes: items.reduce((sum, entry) => sum + entry.bytes, 0),
+    });
+  }, [performSend]);
 
   /**
    * Start a failed lane again, in the slot it failed in.
@@ -1496,8 +1587,8 @@ export default function App() {
         sheetOpen={sheet !== null}
         update={update}
         onChange={go}
-        onOpenUpdate={() => setSheet("identity")}
-        onOpenIdentity={() => setSheet("identity")}
+        onOpenUpdate={() => setSheet("updates")}
+        onOpenIdentity={() => setSheet("device")}
       />
 
       <main
@@ -1589,13 +1680,15 @@ export default function App() {
       </main>
 
       {sheet !== null ? (
-        <IdentitySheet
+        <Preferences
           status={status}
           policy={policy}
           devices={devices}
           settings={settings}
           doctor={doctor}
-          initialPane={sheet === "network" ? "network" : "identity"}
+          prefs={prefs}
+          update={update}
+          initialCategory={sheet}
           onRefreshDoctor={refreshDoctor}
           onRename={rename}
           onAutoAccept={setAutoAccept}
@@ -1605,7 +1698,7 @@ export default function App() {
           onPorts={savePorts}
           onNotifications={toggleNotifications}
           onUpdates={toggleUpdates}
-          update={update}
+          onEditPrefs={editPrefs}
           onCheckUpdate={() => {
             void checkForUpdate();
           }}
@@ -1620,7 +1713,21 @@ export default function App() {
           onChangeFolder={() => {
             void chooseReceiveFolder();
           }}
+          onClearHistory={() => {
+            void clearHistory();
+          }}
           onClose={() => setSheet(null)}
+        />
+      ) : null}
+
+      {confirmingSend !== null ? (
+        <SendConfirm
+          summary={confirmingSend}
+          onCancel={() => setConfirmingSend(null)}
+          onConfirm={() => {
+            setConfirmingSend(null);
+            void performSend();
+          }}
         />
       ) : null}
 
@@ -1670,6 +1777,90 @@ export default function App() {
           onUse={useAddress}
         />
       ) : null}
+    </div>
+  );
+}
+
+/** The one question between a person and the wire when asking is on.
+ *
+ * It repeats back exactly what will move and where, and the only control that
+ * sends is its own. Escape and the scrim both cancel, leaving the tray as it
+ * was. */
+function SendConfirm({
+  summary,
+  onCancel,
+  onConfirm,
+}: {
+  summary: SendSummary;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  const cancelRef = useRef(onCancel);
+  cancelRef.current = onCancel;
+
+  useEffect(() => {
+    panel.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") cancelRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const shown = summary.items.slice(0, 5);
+  const more = summary.items.length - shown.length;
+
+  return (
+    <div
+      className="consent-veil"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onCancel();
+      }}
+    >
+      <div
+        ref={panel}
+        className="consent"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="send-confirm-title"
+        tabIndex={-1}
+      >
+        <p className="consent-kicker">Send</p>
+        <h2 id="send-confirm-title">Send these items?</h2>
+        <p className="consent-note">
+          To {summary.destinations.join(", ")}.
+        </p>
+
+        <ul className="consent-files">
+          {shown.map((entry, index) => (
+            <li key={`${entry.path}-${index}`}>
+              <span className="consent-name">{entry.name}</span>
+              <span className="consent-size">
+                {entry.text === undefined ? bytes(entry.bytes) : "Message"}
+              </span>
+            </li>
+          ))}
+        </ul>
+        {more > 0 ? (
+          <p className="consent-more">
+            and {more} more {more === 1 ? "item" : "items"}
+          </p>
+        ) : null}
+        {summary.bytes > 0 ? (
+          <p className="consent-more">{bytes(summary.bytes)} in total.</p>
+        ) : null}
+
+        <div className="consent-actions">
+          <button type="button" className="btn btn-quiet" onClick={onCancel}>
+            Cancel
+          </button>
+          <button type="button" className="btn btn-accent" onClick={onConfirm}>
+            Send
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

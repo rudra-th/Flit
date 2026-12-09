@@ -1819,101 +1819,10 @@ button {
   color: var(--ink-3);
 }
 
-/* ----------------------------------------------------------------- sheet -- */
+/* ----------------------------------------------------------------- scrim -- */
 
-/* One raised surface at a time, drawn from the end edge. The scrim separates
-   it from the page without dimming the page to black: the window stays
-   legible behind it. */
-.sheet-scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-  display: flex;
-  justify-content: flex-end;
-  background: var(--scrim);
-  animation: scrim-in 160ms var(--ease-out);
-}
-
-/* The sheet is the thickest glass: the page stays legible through it, but the
- * panel is unmistakably in front. Its shadow is cast to the start edge, where
- * the window opens. */
-.sheet {
-  width: min(460px, 100%);
-  height: 100%;
-  overflow: auto;
-  padding: var(--space-5) var(--space-5) var(--space-6);
-  border-inline-start: 1px solid var(--edge);
-  background-color: var(--glass-sheet);
-  background-image: linear-gradient(180deg, var(--sheen), transparent 40%);
-  -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
-  backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
-  box-shadow:
-    inset 0 1px 0 var(--edge-top),
-    inset 1px 0 0 var(--edge-top),
-    -24px 0 60px -36px var(--shadow-ambient);
-  animation: sheet-in 240ms var(--ease-out);
-  scrollbar-gutter: stable;
-}
-
-/* The panel takes focus when it opens so Escape and the tab trap work from
-   the keyboard; the ring belongs on the controls inside it, not on the
-   surface. */
-.sheet:focus {
-  outline: none;
-}
-
-.sheet[data-closing="true"] {
-  animation: sheet-out 180ms var(--ease-in) forwards;
-}
-
-.sheet-scrim:has(.sheet[data-closing="true"]) {
-  animation: scrim-out 180ms ease-in forwards;
-}
-
-.sheet-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-bottom: var(--space-5);
-}
-
-.sheet-head h2 {
-  margin: 0;
-  font-size: var(--text-title);
-  line-height: var(--leading-title);
-  font-weight: 600;
-}
-
-.sheet-section + .sheet-section {
-  margin-top: var(--space-5);
-  padding-top: var(--space-5);
-  border-top: 1px solid var(--line);
-}
-
-.sheet-section-title {
-  margin: 0 0 var(--space-2);
-  font-size: var(--text-small);
-  font-weight: 500;
-  color: var(--ink-3);
-}
-
-.sheet-subhead {
-  margin: var(--space-5) 0 var(--space-1);
-  font-size: var(--text-small);
-  font-weight: 500;
-  color: var(--ink);
-}
-
-.sheet-foot {
-  margin: var(--space-5) 0 0;
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--line);
-  font-size: var(--text-small);
-  line-height: var(--leading-footnote);
-  color: var(--ink-3);
-}
-
+/* Every raised surface shares one entrance: the page stays legible behind it,
+ * and the dim arrives without a black flash. */
 @keyframes scrim-in {
   from {
     opacity: 0;
@@ -1926,24 +1835,272 @@ button {
   }
 }
 
-@keyframes sheet-in {
+/* ---------------------------------------------------------- preferences -- */
+
+/* Preferences is a window inside the window: centred, one fixed size, with a
+ * rail that never scrolls away from the pane it changes. The scrim is the same
+ * 34% as every other raised surface, so a dialog never darkens the page twice
+ * as much as the one before it. */
+.prefs-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--scrim);
+  animation: scrim-in 160ms var(--ease-out);
+}
+
+.prefs {
+  display: flex;
+  flex-direction: column;
+  width: min(780px, calc(100vw - 48px));
+  height: min(560px, calc(100vh - 48px));
+  overflow: hidden;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-sheet);
+  background-color: var(--glass-sheet);
+  background-image: linear-gradient(180deg, var(--sheen), transparent 36%);
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
+  backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
+  box-shadow:
+    inset 0 1px 0 var(--edge-top),
+    0 1px 2px var(--shadow-contact),
+    0 36px 90px -40px var(--shadow-ambient);
+  animation: prefs-in 220ms var(--ease-out);
+}
+
+.prefs:focus {
+  outline: none;
+}
+
+.prefs[data-closing="true"] {
+  animation: prefs-out 160ms var(--ease-in) forwards;
+}
+
+.prefs-scrim:has(.prefs[data-closing="true"]) {
+  animation: scrim-out 160ms ease-in forwards;
+}
+
+@keyframes prefs-in {
   from {
-    transform: translateX(24px);
     opacity: 0;
+    transform: translateY(10px) scale(0.985);
   }
 }
 
-@keyframes sheet-out {
+@keyframes prefs-out {
   to {
-    transform: translateX(24px);
     opacity: 0;
+    transform: translateY(6px) scale(0.99);
   }
 }
 
-@media (max-width: 560px) {
-  .sheet {
+.prefs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex: none;
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.prefs-head h2 {
+  margin: 0;
+  font-size: var(--text-title);
+  font-weight: 600;
+  line-height: var(--leading-title);
+  letter-spacing: -0.015em;
+}
+
+.prefs-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.prefs-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: none;
+  width: 210px;
+  padding: 10px 12px 18px;
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+}
+
+.prefs-tab {
+  position: relative;
+  flex: none;
+  width: 100%;
+  height: 38px;
+  padding: 0 12px 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--sans);
+  font-size: var(--text-footnote);
+  font-weight: 500;
+  text-align: start;
+  transition:
+    background-color 140ms var(--ease-out),
+    color 140ms var(--ease-out);
+}
+
+.prefs-tab:hover {
+  color: var(--ink);
+  background: var(--raised);
+}
+
+.prefs-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.prefs-tab[aria-current="page"] {
+  background: var(--raised);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.prefs-tab[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 3px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--accent);
+  transform: translateY(-50%);
+}
+
+.prefs-pane {
+  flex: 1;
+  min-width: 0;
+  padding: 20px 26px 28px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.prefs-pane-title {
+  margin: 0 0 14px;
+  font-size: var(--text-headline);
+  font-weight: 600;
+  line-height: var(--leading-headline);
+  letter-spacing: -0.01em;
+}
+
+.prefs-pane .identity-display {
+  font-size: var(--text-title);
+  line-height: var(--leading-title);
+}
+
+.prefs-pane .setting-row {
+  min-height: 56px;
+}
+
+.prefs-subhead {
+  margin: 18px 0 2px;
+  font-size: var(--text-label);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.prefs-sep {
+  margin: 18px 0;
+  border-top: 1px solid var(--line);
+}
+
+.prefs-pane::-webkit-scrollbar,
+.prefs-rail::-webkit-scrollbar {
+  width: 10px;
+}
+
+.prefs-pane::-webkit-scrollbar-thumb,
+.prefs-rail::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: var(--r-pill);
+  background: var(--line-strong);
+  background-clip: padding-box;
+}
+
+.confirm-row {
+  margin: 8px 0 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--danger-soft);
+}
+
+.confirm-row p {
+  margin: 0;
+  font-size: var(--text-footnote);
+  line-height: var(--leading-footnote);
+  color: var(--ink);
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: 12px;
+}
+
+.btn-danger {
+  background: var(--danger);
+  color: var(--on-danger);
+}
+
+.btn-danger:hover {
+  filter: brightness(0.94);
+}
+
+.btn-danger:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Below the window's full width the rail lies down: eight chips above the
+ * pane, scrolling sideways rather than squeezing the labels. */
+@media (max-width: 720px) {
+  .prefs {
+    width: calc(100vw - 48px);
+    height: calc(100vh - 48px);
+  }
+
+  .prefs-body {
+    flex-direction: column;
+  }
+
+  .prefs-rail {
+    flex-direction: row;
     width: 100%;
-    border-inline-start: 0;
+    padding: 10px 14px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .prefs-tab {
+    width: auto;
+    height: 30px;
+    padding: 0 12px;
+    border-radius: var(--r-pill);
+    white-space: nowrap;
+  }
+
+  .prefs-tab[aria-current="page"]::before {
+    display: none;
+  }
+
+  .prefs-pane {
+    padding: 16px 18px 24px;
   }
 }
 
