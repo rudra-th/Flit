@@ -430,7 +430,9 @@ jobs:
 
       # The manifest the updater reads. Its absence, or a signature that is not
       # there, fails the release rather than shipping an app that can never
-      # update itself.
+      # update itself. The Android entry carries facts read out of the APK: a
+      # version code guessed from the tag is how a phone gets offered a file it
+      # refuses to install.
       - name: Updater manifest
         shell: bash
         env:
@@ -438,6 +440,24 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          version="${TAG#v}"
+          apk="out/Flit-$version-android.apk"
+          if [ ! -f "$apk" ]; then
+            echo "::error::The Android APK is missing at $apk, so the manifest cannot name its versionCode."
+            exit 1
+          fi
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          aapt="$(ls -1 "$sdk"/build-tools/*/aapt 2>/dev/null | sort -V | tail -n1 || true)"
+          if [ -z "$sdk" ] || [ -z "$aapt" ] || [ ! -x "$aapt" ]; then
+            echo "::error::No aapt under \$ANDROID_HOME/build-tools, so the APK's versionCode cannot be read."
+            exit 1
+          fi
+          version_code="$("$aapt" dump badging "$apk" | sed -n "s/^package:.*versionCode='\([0-9]\+\)'.*/\1/p" | head -n1)"
+          if [ -z "$version_code" ]; then
+            echo "::error::aapt reported no versionCode for $apk."
+            exit 1
+          fi
+          export APK_PATH="$apk" APK_VERSION_CODE="$version_code"
           signature_file="$(ls dist/bundle/nsis/*-setup.exe.sig 2>/dev/null | head -n1 || true)"
           if [ -z "$signature_file" ]; then
             echo "::error::No updater signature was produced. TAURI_SIGNING_PRIVATE_KEY must be set for a tag."
@@ -446,6 +466,7 @@ jobs:
           cp "$signature_file" /tmp/signature.txt
           python3 - <<'PY'
           import datetime
+          import hashlib
           import json
           import os
           import pathlib
@@ -455,6 +476,7 @@ jobs:
           signature = pathlib.Path("/tmp/signature.txt").read_text().strip()
           if not signature:
               sys.exit("::error::The updater signature is empty.")
+          apk = pathlib.Path(os.environ["APK_PATH"])
 
           manifest = {
               "version": version,
@@ -466,7 +488,17 @@ jobs:
                           f"https://github.com/{os.environ['REPO']}/releases/download/"
                           f"{os.environ['TAG']}/Flit-{version}-windows-x64-setup.exe"
                       ),
-                  }
+                  },
+                  "android": {
+                      "version": version,
+                      "versionCode": int(os.environ["APK_VERSION_CODE"]),
+                      "size": apk.stat().st_size,
+                      "url": (
+                          f"https://github.com/{os.environ['REPO']}/releases/download/"
+                          f"{os.environ['TAG']}/{apk.name}"
+                      ),
+                      "sha256": hashlib.sha256(apk.read_bytes()).hexdigest(),
+                  },
               },
           }
           pathlib.Path("out/latest.json").write_text(json.dumps(manifest, indent=2) + "\n")
