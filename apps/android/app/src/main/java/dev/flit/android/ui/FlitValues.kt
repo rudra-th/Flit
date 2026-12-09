@@ -88,6 +88,9 @@ object FlitValues {
     const val HighContrastFillAlpha = 0.94f
     const val HighContrastBloomScale = 0.5f
 
+    /** The dim behind a floating plate: enough to hold it, never enough to hide the app. */
+    const val ScrimAlpha = 0.34f
+
     // The beacon. The disc is the lens; the square is the room its rings need,
     // and the numbers live here so the geometry is provable in a JVM test
     // rather than tuned by eye.

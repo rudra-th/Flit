@@ -528,19 +528,24 @@ private fun SheetShell(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        DialogDim()
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
             // The space above the sheet is a door out, not a dead area.
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .clickable(interactionSource = scrim, indication = null) {
+                    .clickable(
+                        interactionSource = scrim,
+                        indication = null,
+                        onClickLabel = "Close",
+                    ) {
                         onDismiss()
                     },
             )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
+                    .clip(RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp))
                     .background(dialogPlate())
                     .navigationBarsPadding()
                     .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 18.dp),
@@ -603,9 +608,11 @@ private fun PayloadRow(item: PayloadItem, onRemove: () -> Unit) {
 // -------------------------------------------------------------- transfer --
 
 /**
- * The transfer in flight, or the one that just ended. A send and an arrival
- * are the same row: the direction changes the words, not the shape. Only a
- * send can be stopped from here; a receive was already answered on its sheet.
+ * The transfer in flight, or the one that just ended, as the mini player with
+ * its room expanded. It carries sends only: an arrival is already the beacon.
+ * The same two-pixel track sits at the same top edge, the same phase sentence
+ * names what is happening and the same tabular percentage sits at the end of
+ * the row, so opening the strip does not change the story, only the space.
  */
 @Composable
 private fun TransferPanel(
@@ -623,41 +630,37 @@ private fun TransferPanel(
     val danger = MaterialTheme.colorScheme.error
     val accent = MaterialTheme.colorScheme.primary
 
-    val receiving = transfer.direction == "receive"
-    val headline = when {
-        transfer.problem != null && transfer.finished ->
-            if (receiving) "Partly received" else "Partly sent"
-        transfer.problem != null -> "Failed"
-        transfer.cancelled -> "Cancelled"
-        transfer.finished -> if (receiving) "Received" else "Sent"
-        receiving -> "Receiving"
-        else -> "Sending"
-    }
+    val percent = (transfer.fraction * 100f).roundToInt().coerceIn(0, 100)
+    val files = if (transfer.files == 1) "1 file" else "${transfer.files} files"
+    val settled = transfer.done
 
+    val headline = when {
+        transfer.problem != null && transfer.finished -> "Partly sent"
+        transfer.problem != null -> "Didn't send"
+        transfer.cancelled -> "Cancelled"
+        transfer.finished -> "Sent"
+        else -> transfer.label
+    }
     val phase = when (transfer.phase) {
-        "waiting" ->
-            if (receiving) "The sender is starting\u2026"
-            else "Waiting for the other device to accept\u2026"
-        "finishing" ->
-            if (receiving) "Saving and checking\u2026" else "Checking what arrived\u2026"
-        "streaming" -> null
+        "waiting" -> "Waiting for the other device to accept\u2026"
+        "finishing" -> "Checking what arrived\u2026"
+        "streaming" -> if (transfer.files > 0) {
+            "Sending \u00b7 ${transfer.filesDone} of ${transfer.files} files"
+        } else {
+            "Sending"
+        }
         else -> "Getting ready\u2026"
     }
-    val moving = if (transfer.rate > 0L) " \u00b7 ${size(transfer.rate)}/s" else ""
-    val counts = "${transfer.filesDone} of ${transfer.files} files"
-
     val detail = when {
-        transfer.problem != null && transfer.finished -> "$counts made it."
         transfer.problem != null -> transfer.problem.orEmpty()
             .replaceFirstChar { it.uppercaseChar() }
-        transfer.cancelled ->
-            if (receiving) "Stopped. What arrived is in Received." else "Stopped. Nothing else was sent."
-        transfer.finished ->
-            "$counts \u00b7 ${size(transfer.total)}"
-        phase != null -> phase
-        transfer.total > 0L ->
-            "${size(transfer.sent)} of ${size(transfer.total)} \u00b7 $counts$moving"
-        else -> "Getting ready\u2026"
+        transfer.cancelled -> "Stopped. Nothing else was sent."
+        transfer.finished -> if (transfer.total > 0L) {
+            "$files \u00b7 ${size(transfer.total)}"
+        } else {
+            files
+        }
+        else -> phase
     }
 
     GlassSurface(
@@ -665,77 +668,84 @@ private fun TransferPanel(
             .fillMaxWidth()
             .padding(top = 18.dp, bottom = 4.dp),
         thickness = GlassThickness.Panel,
+        // The sheet is 36 dp at its top; an 8 dp gap gives the card its 28,
+        // one step in so the two corners never share a radius.
         shape = RoundedCornerShape(28.dp),
     ) {
-        Column(modifier = Modifier.padding(start = 20.dp, end = 12.dp, top = 18.dp, bottom = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = headline,
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = if (transfer.problem != null) danger else onGlass,
-                    modifier = Modifier.weight(1f),
+        if (!settled) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(accent.copy(alpha = 0.14f)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(transfer.fraction.coerceIn(0f, 1f))
+                        .height(2.dp)
+                        .background(accent),
                 )
-                if (transfer.finished && transfer.problem == null) {
-                    CompletionMark(
+            }
+        }
+
+        Column(modifier = Modifier.padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                when {
+                    transfer.finished && transfer.problem == null -> CompletionMark(
                         id = transfer.id,
                         celebrated = celebrated,
                         onCelebrated = onCelebrated,
                     )
+                    transfer.problem != null || transfer.cancelled ->
+                        CloseGlyph(tint = danger)
+                    else -> SendGlyph(tint = accent)
                 }
-            }
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.Top) {
-                Text(
-                    text = detail,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                    color = if (transfer.problem != null && !transfer.finished) {
-                        danger
-                    } else {
-                        colors.ink2
-                    },
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (!transfer.done && transfer.total > 0L) {
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = headline,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (transfer.problem != null) danger else onGlass,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = detail,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = if (transfer.problem != null) danger else colors.ink3,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (!settled && transfer.total > 0L) {
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "${(transfer.fraction * 100f).roundToInt()}%",
-                        style = MaterialTheme.typography.bodySmall
-                            .copy(fontFeatureSettings = "tnum"),
-                        color = colors.ink3,
+                        text = "$percent%",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = colors.ink2,
                     )
                 }
             }
 
-            if (!transfer.done) {
-                Spacer(Modifier.height(16.dp))
-                SheenBar(
-                    fraction = transfer.fraction,
-                    active = transfer.phase == "streaming",
-                    label = detail,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(end = 8.dp),
-                )
-            }
-
-            if (transfer.done || !receiving) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    if (!receiving && transfer.problem != null && !transfer.finished) {
-                        TextButton(onClick = onRetry) {
-                            Text(text = "Retry", color = danger)
-                        }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                if (transfer.problem != null && !transfer.finished) {
+                    TextButton(onClick = onRetry) {
+                        Text(text = "Retry", color = danger)
                     }
-                    TextButton(onClick = if (transfer.done) onDismiss else onCancel) {
-                        Text(
-                            text = if (transfer.done) "Done" else "Cancel",
-                            color = if (transfer.done) accent else colors.ink2,
-                        )
-                    }
+                }
+                TextButton(onClick = if (settled) onDismiss else onCancel) {
+                    Text(
+                        text = if (settled) "Done" else "Cancel",
+                        color = if (settled) accent else colors.ink2,
+                    )
                 }
             }
         }

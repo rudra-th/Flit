@@ -1,38 +1,179 @@
 package dev.flit.android.screens
 
 import android.text.format.Formatter
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import dev.flit.android.*
 import dev.flit.android.ffi.ReceivedFile
 import dev.flit.android.ui.*
-import java.io.File
 
 // -------------------------------------------------------------- dialogs --
 
+/**
+ * The plate every question shares. A 30 dp radius on the material's solid
+ * dialog fill, a 34% dim on the window behind it, and one entrance: 0.97 to 1
+ * and clear over 200 ms. It does not drag, because a question is not a sheet
+ * that can be half-answered by accident, and the space around it is a door out.
+ */
+@Composable
+internal fun FlitDialog(
+    onDismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val reduceMotion = rememberReduceMotion()
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered = true }
+    val reveal by animateFloatAsState(
+        targetValue = if (entered || reduceMotion) 1f else 0f,
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 200),
+        label = "dialog-in",
+    )
+    val scrim = remember { MutableInteractionSource() }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        DialogDim()
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clickable(
+                        interactionSource = scrim,
+                        indication = null,
+                        onClickLabel = "Close",
+                    ) {
+                        onDismiss()
+                    },
+            )
+            Column(
+                modifier = Modifier
+                    .padding(horizontal = 24.dp)
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        alpha = reveal
+                        scaleX = 0.97f + 0.03f * reveal
+                        scaleY = 0.97f + 0.03f * reveal
+                    }
+                    .clip(RoundedCornerShape(30.dp))
+                    .background(dialogPlate())
+                    .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 20.dp),
+                content = content,
+            )
+        }
+    }
+}
+
+/** The one title size on a plate, so every question opens the same way. */
+@Composable
+internal fun DialogTitle(text: String, maxLines: Int = 2) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleLarge,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/**
+ * A capsule on a plate. The filled one is the answer the dialog exists for;
+ * the quiet one is the way back; danger is the filled one in the error tone.
+ * All three are 48 dp and share the capsule, so a destructive action is never
+ * a smaller target than a safe one.
+ */
+@Composable
+internal fun RowScope.DialogButton(
+    label: String,
+    filled: Boolean,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    danger: Boolean = false,
+) {
+    val colors = FlitPalette.colors
+    val view = LocalView.current
+    val fill = when {
+        !enabled -> colors.ink3.copy(alpha = 0.06f)
+        danger -> MaterialTheme.colorScheme.error
+        filled -> MaterialTheme.colorScheme.primary
+        else -> Color.Transparent
+    }
+    val labelColor = when {
+        !enabled -> colors.ink3
+        danger -> MaterialTheme.colorScheme.onError
+        filled -> MaterialTheme.colorScheme.onPrimary
+        else -> colors.ink2
+    }
+
+    Box(
+        modifier = Modifier
+            .weight(1f)
+            .height(48.dp)
+            .clip(CircleShape)
+            .background(fill)
+            .then(
+                if (!filled && !danger) {
+                    Modifier.border(1.dp, colors.line.copy(alpha = 0.8f), CircleShape)
+                } else {
+                    Modifier
+                },
+            )
+            .pressClick(
+                enabled = enabled,
+                role = Role.Button,
+                onClick = {
+                    if (filled || danger) FlitHaptics.confirm(view) else FlitHaptics.tick(view)
+                    onClick()
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = labelColor,
+        )
+    }
+}
 
 /** Editing the name is a label change, not an identity change: say so once. */
 @Composable
@@ -44,44 +185,34 @@ internal fun RenameDialog(
     var draft by remember(current) { mutableStateOf(current) }
     val cleaned = draft.trim().split(Regex("\\s+")).joinToString(" ")
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(28.dp),
-        containerColor = dialogPlate(),
-        tonalElevation = 0.dp,
-        titleContentColor = MaterialTheme.colorScheme.onBackground,
-        textContentColor = MaterialTheme.colorScheme.onBackground,
-        title = { Text("Name this phone") },
-        text = {
-            Column {
-                Text(
-                    text = "Other devices show this name. Anyone can type any name, so " +
-                        "Flit pins the fingerprint, not the name.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = FlitPalette.colors.ink2,
-                )
-                Spacer(Modifier.height(14.dp))
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { if (it.length <= MAX_NAME_CHARS) draft = it },
-                    singleLine = true,
-                    label = { Text("Name") },
-                    supportingText = { Text("${cleaned.length}/$MAX_NAME_CHARS") },
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
+    FlitDialog(onDismiss = onDismiss) {
+        DialogTitle("Name this phone")
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "Other devices show this name. Anyone can type any name, so " +
+                "Flit pins the fingerprint, not the name.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = FlitPalette.colors.ink2,
+        )
+        Spacer(Modifier.height(14.dp))
+        OutlinedTextField(
+            value = draft,
+            onValueChange = { if (it.length <= MAX_NAME_CHARS) draft = it },
+            singleLine = true,
+            label = { Text("Name") },
+            supportingText = { Text("${cleaned.length}/$MAX_NAME_CHARS") },
+        )
+        Spacer(Modifier.height(20.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            DialogButton(label = "Cancel", filled = false, onClick = onDismiss)
+            DialogButton(
+                label = "Save",
+                filled = true,
                 enabled = cleaned.isNotEmpty(),
                 onClick = { onSave(cleaned) },
-            ) {
-                Text("Save")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
+            )
+        }
+    }
 }
 
 /** Longest name the engine will announce. */
@@ -89,7 +220,9 @@ private const val MAX_NAME_CHARS = 32
 
 /**
  * What can be done with a received file. The name is the title; the actions
- * are two quiet rows, and the destructive one wears the error colour.
+ * are full-width capsules, and the destructive one wears the error colour.
+ * Cancel stays visible: a plate with a delete on it should not depend on the
+ * person knowing that the space around it is a door.
  */
 @Composable
 internal fun FileActionsDialog(
@@ -102,53 +235,34 @@ internal fun FileActionsDialog(
     val context = LocalContext.current
     val size = Formatter.formatShortFileSize(context, file.bytes.toLong())
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(28.dp),
-        containerColor = dialogPlate(),
-        tonalElevation = 0.dp,
-        titleContentColor = MaterialTheme.colorScheme.onBackground,
-        textContentColor = MaterialTheme.colorScheme.onBackground,
-        title = {
-            Text(
-                text = file.name,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        text = {
-            Column {
-                Text(
-                    text = "$size · received " + whenChanged(file.modified.toLong()),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.ink3,
-                )
-                Spacer(Modifier.height(10.dp))
-                if (!file.folder) {
-                    TextButton(
-                        onClick = onShare,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Share", modifier = Modifier.fillMaxWidth())
-                    }
-                }
-                TextButton(
-                    onClick = onDelete,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = if (file.folder) "Delete folder" else "Delete",
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+    FlitDialog(onDismiss = onDismiss) {
+        DialogTitle(file.name, maxLines = 1)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "$size \u00b7 received " + whenChanged(file.modified.toLong()),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.ink3,
+        )
+        Spacer(Modifier.height(18.dp))
+        if (!file.folder) {
+            Row {
+                DialogButton(label = "Share", filled = false, onClick = onShare)
             }
-        },
-        confirmButton = {},
-        dismissButton = {},
-    )
+            Spacer(Modifier.height(10.dp))
+        }
+        Row {
+            DialogButton(
+                label = if (file.folder) "Delete folder" else "Delete",
+                filled = true,
+                danger = true,
+                onClick = onDelete,
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row {
+            DialogButton(label = "Cancel", filled = false, onClick = onDismiss)
+        }
+    }
 }
 
 /**
@@ -165,45 +279,35 @@ internal fun MessageDialog(
 ) {
     var draft by remember { mutableStateOf("") }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(28.dp),
-        containerColor = dialogPlate(),
-        tonalElevation = 0.dp,
-        titleContentColor = MaterialTheme.colorScheme.onBackground,
-        textContentColor = MaterialTheme.colorScheme.onBackground,
-        title = { Text("Write a message") },
-        text = {
-            Column {
-                Text(
-                    text = "The other device saves it as message.txt. A link, an " +
-                        "address, a note — it arrives as text.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = FlitPalette.colors.ink2,
-                )
-                Spacer(Modifier.height(14.dp))
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    label = { Text("Message") },
-                    minLines = 4,
-                    maxLines = 8,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
+    FlitDialog(onDismiss = onDismiss) {
+        DialogTitle("Write a message")
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "The other device saves it as message.txt. A link, an " +
+                "address, a note \u2014 it arrives as text.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = FlitPalette.colors.ink2,
+        )
+        Spacer(Modifier.height(14.dp))
+        OutlinedTextField(
+            value = draft,
+            onValueChange = { draft = it },
+            label = { Text("Message") },
+            minLines = 4,
+            maxLines = 8,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(20.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            DialogButton(label = "Cancel", filled = false, onClick = onDismiss)
+            DialogButton(
+                label = "Add",
+                filled = true,
                 enabled = draft.isNotBlank(),
                 onClick = { onAdd(draft) },
-            ) {
-                Text("Add")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
+            )
+        }
+    }
 }
 
 /** The way to reach a device whose announcement never arrived. */
@@ -218,63 +322,58 @@ internal fun AddressDialog(
     val cleanAddr = addr.trim()
     val cleanFingerprint = fingerprint.trim()
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(28.dp),
-        containerColor = dialogPlate(),
-        tonalElevation = 0.dp,
-        titleContentColor = MaterialTheme.colorScheme.onBackground,
-        textContentColor = MaterialTheme.colorScheme.onBackground,
-        title = { Text("Send to an address") },
-        text = {
-            Column {
-                Text(
-                    text = "For a device on another network, or one whose announcement " +
-                        "did not arrive. The fingerprint is still what proves who answers. " +
-                        "On the other device, both are on its identity screen: Settings on " +
-                        "Android, This device on desktop.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = FlitPalette.colors.ink2,
-                )
-                Spacer(Modifier.height(14.dp))
-                OutlinedTextField(
-                    value = addr,
-                    onValueChange = {
-                        addr = it
-                        error = null
-                    },
-                    singleLine = true,
-                    label = { Text("Address") },
-                    placeholder = { Text("192.168.1.20:47821") },
-                    isError = error != null && addressProblem(cleanAddr) != null,
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = fingerprint,
-                    onValueChange = {
-                        fingerprint = it
-                        error = null
-                    },
-                    singleLine = true,
-                    label = { Text("Fingerprint") },
-                    placeholder = { Text("64 hex characters") },
-                    textStyle = MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                    ),
-                    isError = error != null && !FINGERPRINT_SHAPE.matches(cleanFingerprint),
-                )
-                if (error != null) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = error.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
+    FlitDialog(onDismiss = onDismiss) {
+        DialogTitle("Send to an address")
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "For a device on another network, or one whose announcement " +
+                "did not arrive. The fingerprint is still what proves who answers. " +
+                "On the other device, both are on its identity screen: Settings on " +
+                "Android, This device on desktop.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = FlitPalette.colors.ink2,
+        )
+        Spacer(Modifier.height(14.dp))
+        OutlinedTextField(
+            value = addr,
+            onValueChange = {
+                addr = it
+                error = null
+            },
+            singleLine = true,
+            label = { Text("Address") },
+            placeholder = { Text("192.168.1.20:47821") },
+            isError = error != null && addressProblem(cleanAddr) != null,
+        )
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = fingerprint,
+            onValueChange = {
+                fingerprint = it
+                error = null
+            },
+            singleLine = true,
+            label = { Text("Fingerprint") },
+            placeholder = { Text("64 hex characters") },
+            textStyle = MaterialTheme.typography.bodySmall.copy(
+                fontFamily = FontFamily.Monospace,
+            ),
+            isError = error != null && !FINGERPRINT_SHAPE.matches(cleanFingerprint),
+        )
+        if (error != null) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = error.orEmpty(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        Spacer(Modifier.height(20.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            DialogButton(label = "Cancel", filled = false, onClick = onDismiss)
+            DialogButton(
+                label = "Use",
+                filled = true,
                 enabled = cleanAddr.isNotEmpty() && cleanFingerprint.isNotEmpty(),
                 onClick = {
                     // The same two checks the desktop form makes, so a typo is
@@ -291,14 +390,9 @@ internal fun AddressDialog(
                         error = problem
                     }
                 },
-            ) {
-                Text("Use")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
+            )
+        }
+    }
 }
 
 /** 0-255 per octet, no leading zeros: what the engine's own parser accepts. */
@@ -327,4 +421,3 @@ private fun addressProblem(text: String): String? {
     }
     return null
 }
-

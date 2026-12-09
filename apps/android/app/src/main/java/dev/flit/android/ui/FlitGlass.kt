@@ -36,6 +36,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,11 +60,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 
@@ -95,6 +98,8 @@ data class GlassColors(
     val edgeBottom: Color,
     val shadowContact: Color,
     val shadowAmbient: Color,
+    /** The window dim behind a dialog or a sheet. */
+    val scrim: Color,
 )
 
 /**
@@ -262,6 +267,26 @@ fun GlassSurface(
                 ),
             content = content,
         )
+    }
+}
+
+// ------------------------------------------------------------------ dialog --
+
+/**
+ * The 34% window dim behind a plate. Compose's dialog window carries its own
+ * dim, but the platform default is a different darkness on every version; a
+ * dialog and a sheet should dim the app by the same amount of the same black.
+ * The dialog's own view is the DialogWindowProvider, and a wrapper view is
+ * accepted too so this keeps working if the composition host moves.
+ */
+@Composable
+fun DialogDim() {
+    val view = LocalView.current
+    val alpha = FlitGlassPalette.colors.scrim.alpha
+    SideEffect {
+        val provider = view as? DialogWindowProvider
+            ?: view.parent as? DialogWindowProvider
+        provider?.window?.setDimAmount(alpha)
     }
 }
 

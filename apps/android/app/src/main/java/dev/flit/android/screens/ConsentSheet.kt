@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.flit.android.*
@@ -127,6 +128,13 @@ internal fun OfferSheet(
         animationSpec = FlitSpring.sheet,
         label = "consent-in",
     )
+    // One step above the dialog title: this is a question from a person, not a
+    // label on a form, so the name gets a little more air than a plate's title.
+    val sheetTitle = MaterialTheme.typography.titleLarge.copy(
+        fontSize = 26.sp,
+        lineHeight = 32.sp,
+        letterSpacing = (-0.6).sp,
+    )
 
     Dialog(
         // A question about accepting files is not something a stray back press
@@ -138,6 +146,7 @@ internal fun OfferSheet(
             usePlatformDefaultWidth = false,
         ),
     ) {
+        DialogDim()
         Box(
             modifier = Modifier
                 .padding(horizontal = 20.dp)
@@ -151,7 +160,12 @@ internal fun OfferSheet(
             GlassSurface(
                 modifier = Modifier.fillMaxWidth(),
                 thickness = GlassThickness.Sheet,
-                shape = RoundedCornerShape(32.dp),
+                shape = RoundedCornerShape(
+                    topStart = 36.dp,
+                    topEnd = 36.dp,
+                    bottomStart = 30.dp,
+                    bottomEnd = 30.dp,
+                ),
             ) {
                 if (question != null) OfferCountdown(key = question.id)
                 Column(
@@ -178,7 +192,7 @@ internal fun OfferSheet(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = question.alias,
-                                    style = MaterialTheme.typography.titleLarge,
+                                    style = sheetTitle,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -208,7 +222,7 @@ internal fun OfferSheet(
                                 finished -> "$count from $alias"
                                 else -> "Receiving from $alias stopped"
                             },
-                            style = MaterialTheme.typography.titleLarge,
+                            style = sheetTitle,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )

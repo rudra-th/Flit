@@ -170,6 +170,7 @@ private fun glassColors(
     shadowAmbient = Color.Black.copy(
         alpha = if (dark) FlitValues.NightShadowAmbientAlpha else FlitValues.ShadowAmbientAlpha,
     ),
+    scrim = Color.Black.copy(alpha = FlitValues.ScrimAlpha),
 )
 
 @Composable

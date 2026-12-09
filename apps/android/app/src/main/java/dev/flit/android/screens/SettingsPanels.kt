@@ -3,6 +3,7 @@ package dev.flit.android.screens
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -17,7 +18,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,7 +39,6 @@ import dev.flit.android.ui.FlitGlassPalette
 import dev.flit.android.ui.FlitPalette
 import dev.flit.android.ui.IconTap
 import dev.flit.android.ui.Monogram
-import dev.flit.android.ui.dialogPlate
 import dev.flit.android.ui.shortFingerprint
 
 // ---------------------------------------------------------------- panels --
@@ -350,44 +349,34 @@ internal fun ResetIdentityDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
-        containerColor = dialogPlate(),
-        tonalElevation = 0.dp,
-        titleContentColor = MaterialTheme.colorScheme.onBackground,
-        textContentColor = MaterialTheme.colorScheme.onBackground,
-        title = { Text("Reset this phone's identity?") },
-        text = {
-            Column {
-                Text(
-                    text = "The key that proves who this phone is will be deleted, " +
-                        "every trusted device will be forgotten, and the receiver will " +
-                        "restart with a new fingerprint.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = FlitPalette.colors.ink2,
-                )
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "Every other device will meet a stranger and must be " +
-                        "trusted again. Files already received stay where they are.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = FlitPalette.colors.ink2,
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(
-                    text = "Reset identity",
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
+    FlitDialog(onDismiss = onDismiss) {
+        DialogTitle("Reset this phone's identity?")
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "The key that proves who this phone is will be deleted, " +
+                "every trusted device will be forgotten, and the receiver will " +
+                "restart with a new fingerprint.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = FlitPalette.colors.ink2,
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "Every other device will meet a stranger and must be " +
+                "trusted again. Files already received stay where they are.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = FlitPalette.colors.ink2,
+        )
+        Spacer(Modifier.height(20.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            DialogButton(label = "Cancel", filled = false, onClick = onDismiss)
+            DialogButton(
+                label = "Reset identity",
+                filled = true,
+                danger = true,
+                onClick = onConfirm,
+            )
+        }
+    }
 }
 
 /** A destructive choice with room for a sentence about what it really does. */
@@ -399,31 +388,23 @@ internal fun ConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
-        containerColor = dialogPlate(),
-        tonalElevation = 0.dp,
-        titleContentColor = MaterialTheme.colorScheme.onBackground,
-        textContentColor = MaterialTheme.colorScheme.onBackground,
-        title = { Text(title) },
-        text = {
-            Text(
-                text = body,
-                style = MaterialTheme.typography.bodyMedium,
-                color = FlitPalette.colors.ink2,
+    FlitDialog(onDismiss = onDismiss) {
+        DialogTitle(title)
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = body,
+            style = MaterialTheme.typography.bodyMedium,
+            color = FlitPalette.colors.ink2,
+        )
+        Spacer(Modifier.height(20.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            DialogButton(label = "Cancel", filled = false, onClick = onDismiss)
+            DialogButton(
+                label = confirmLabel,
+                filled = true,
+                danger = true,
+                onClick = onConfirm,
             )
-        },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(
-                    text = confirmLabel,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
+        }
+    }
 }
