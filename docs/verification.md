@@ -546,9 +546,11 @@ not the one on this machine. Both verify against the same certificate.
 `releases/latest/download/latest.json` redirects to the tag's copy and is
 byte-identical to it: it names 0.5.0, carries `versionCode 7`, the APK's size and
 that hash, and a Tauri signature for the setup executable. The four download
-links on the landing page were checked and return the asset sizes above.
-`getflit.surge.sh` was republished before the tag existed and already names
-0.5.0; its downloads only became real when the tag landed.
+links on the landing page were checked and return the asset sizes above. The
+site was republished from the working tree before the tag existed, and the
+release job's own *Publish the site* step then republished it from the tagged
+commit once the assets were uploaded — so the deploy is automated now, unlike
+the 0.4.0 release where the credentials were missing.
 
 None of the device checks above were retired by publishing. The release went out
 at the user's instruction with the whole phone and desktop checklist still open,
