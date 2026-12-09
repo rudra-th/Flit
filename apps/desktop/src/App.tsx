@@ -969,23 +969,26 @@ export default function App() {
   /**
    * One check on start, when the person asked for them.
    *
-   * Delayed so it does not compete with the first paint or an arrival already
-   * in flight, and once per session: a window that reopened from the tray is
-   * not a new session, and a check every time would be a poll.
+   * Waits for the first frame rather than the first paint: the window should
+   * look finished before anything reaches the network, and a check fired
+   * before layout can race the material in. Once per session, because a window
+   * reopened from the tray is not a new session and a check every time would
+   * be a poll.
    *
    * The flag is spent the moment the stored preferences arrive, whether or not
    * checks are on. Turning the switch on later already checks at once, so a
-   * second run here would be two requests for one decision. The timer is also
-   * left to run rather than torn down with the effect: changing any other
-   * preference inside those four seconds would otherwise cancel the check that
-   * launch had already decided on.
+   * second run here would be two requests for one decision. A failed check
+   * stays quiet in the bar; the reason is in Preferences, where the switch is.
    */
   const checkedOnStart = useRef(false);
   useEffect(() => {
     if (settings === null || checkedOnStart.current) return;
     checkedOnStart.current = true;
     if (!settings.updates) return;
-    window.setTimeout(() => void checkForUpdate(), 4000);
+    // The frame is left to run rather than cancelled with the effect: toggling
+    // any other preference inside those 16 ms would otherwise cancel the check
+    // that launch had already decided on.
+    requestAnimationFrame(() => void checkForUpdate());
   }, [settings, checkForUpdate]);
 
   const peerList = useMemo(

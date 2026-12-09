@@ -92,7 +92,7 @@ const DEFAULT_SETTINGS: Settings = {
   discovery: true,
   notifications: true,
   autostart: false,
-  updates: false,
+  updates: true,
 };
 
 const FILES: Record<string, { bytes: number; files: number; isDir: boolean }> = {

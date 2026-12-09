@@ -913,11 +913,11 @@ export function Preferences({
                 <SwitchRow
                   label="Look for new versions"
                   detail={
-                    settings?.updates
+                    settings === null || settings.updates
                       ? "On"
                       : "Off \u2014 check yourself when you like"
                   }
-                  checked={settings?.updates ?? false}
+                  checked={settings?.updates ?? true}
                   onChange={(enabled) => onUpdates(enabled)}
                 />
                 <p className="setting-note">

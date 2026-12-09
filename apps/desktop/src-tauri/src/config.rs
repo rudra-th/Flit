@@ -47,7 +47,8 @@ pub struct Settings {
     pub notifications: bool,
     /// Whether Flit starts with the desktop.
     pub autostart: bool,
-    /// Whether to check for updates. Off until the first check asks.
+    /// Whether to check for updates. On by default, and the one preference
+    /// here that reaches the network; Preferences can turn it off.
     pub updates: bool,
 }
 
@@ -63,7 +64,7 @@ impl Default for Settings {
             discovery: true,
             notifications: true,
             autostart: false,
-            updates: false,
+            updates: true,
         }
     }
 }
@@ -591,6 +592,9 @@ mod tests {
         assert_eq!(settings.control_port, Settings::default().control_port);
         assert_eq!(settings.discovery_port, DISCOVERY_PORT);
         assert!(settings.discovery);
+        // A file written before the check was on gains the new default rather
+        // than inheriting an off switch nobody set.
+        assert!(settings.updates);
         assert_eq!(settings.receive_dir, None);
         assert_eq!(settings.version, SETTINGS_VERSION);
         std::fs::remove_dir_all(&dir).ok();

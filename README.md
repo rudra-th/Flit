@@ -169,10 +169,11 @@ executable; Flit reads it, and **Install and restart** downloads that file,
 checks it against Flit's own key and swaps itself in. That signature is not a
 Windows certificate and does not stop SmartScreen warning on a first install —
 it proves the download is the file this project published, which is the part a
-person cannot check by eye. Automatic checks are off until you turn them on in
-the identity sheet; **Check now** works either way and does not opt you in. The
-request carries nothing about the machine, and it is the only thing Flit does
-that reaches outside your network.
+person cannot check by eye. Checks are on by default: once after the window
+opens, Flit makes one HTTPS GET for `latest.json`, which carries no identifier
+and says nothing about the machine. That request is the only thing Flit does
+that reaches outside your network, and Preferences can turn it off. **Check
+now** works either way.
 
 The installer fetches the WebView2 runtime if Windows 10 does not have it yet,
 so that first install needs a network connection. Windows 11 and an up-to-date
