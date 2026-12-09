@@ -3,12 +3,14 @@ package dev.flit.android.screens
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,17 +20,23 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -36,6 +44,7 @@ import dev.flit.android.*
 import dev.flit.android.ffi.ReceivedFile
 import dev.flit.android.ui.*
 import java.io.File
+import kotlin.math.roundToInt
 
 // ----------------------------------------------------------------- Recent --
 
@@ -49,6 +58,7 @@ import java.io.File
  * half a header showing above it. This arrives like the next screen and leaves
  * the same way, over the dock.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun RecentPanel(
     state: HomeState,
@@ -56,38 +66,95 @@ internal fun RecentPanel(
     onFileActions: (ReceivedFile) -> Unit,
 ) {
     val colors = FlitPalette.colors
-    val sends = state.transfers.filter { it.direction == "send" }
+    // Lanes are appended as they start; the record reads newest first.
+    val sends = state.transfers.filter { it.direction == "send" }.asReversed()
+    val counts = "${state.received.size} received \u00b7 ${sends.size} sent"
     BackHandler(onBack = onDismiss)
+
+    val listState = rememberLazyListState()
+    // A day header only wears the chrome band as it pins: a static tint would
+    // read as a card and a missing one would let rows show through the text.
+    val pinned by remember(listState) {
+        derivedStateOf {
+            val progress = GlassMath.collapseProgress(
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset,
+                48,
+            )
+            (progress * 20f).roundToInt() / 20f
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         FrostField()
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // The same 60 dp band as the app's header, so the title's place is
-            // taken by the record rather than by a second kind of chrome.
-            Row(
+            // Back says what it does. The chevron alone was a shape in the
+            // corner; with the word beside it, the control is named, and the
+            // whole 48 dp row is the target. The title and the counts sit
+            // below, so at 200% the count wraps to a second line rather than
+            // squeezing the title into an ellipsis.
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
-                    .height(60.dp)
-                    .padding(start = 8.dp, end = 20.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .statusBarsPadding(),
             ) {
-                IconTap(label = "Back to Flit", onClick = onDismiss) {
-                    BackGlyph(tint = colors.ink2)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clip(CircleShape)
+                            .pressClick(
+                                role = Role.Button,
+                                onClickLabel = "Close Recent",
+                                onClick = onDismiss,
+                            )
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BackGlyph(tint = colors.ink2)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Back",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.ink2,
+                        )
+                    }
                 }
-                Spacer(Modifier.width(2.dp))
-                Text(
-                    text = "Recent",
-                    style = MaterialTheme.typography.displaySmall,
-                )
+                Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                    Text(
+                        text = "Recent",
+                        style = MaterialTheme.typography.displaySmall,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    // The counts the header capsule refuses: a number in the
+                    // app bar would turn the page's one action into a
+                    // statistic, but the record can say how much it holds.
+                    Text(
+                        text = counts,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = colors.ink3,
+                    )
+                }
             }
 
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    // The panel covers the dock, so its last row needs the
+                    // navigation bar's room, not the dock's.
+                    .navigationBarsPadding(),
+                state = listState,
                 contentPadding = PaddingValues(
                     start = 20.dp,
                     end = 20.dp,
+                    top = 8.dp,
                     bottom = 32.dp,
                 ),
             ) {
@@ -144,8 +211,8 @@ internal fun RecentPanel(
                     }
                     ledgerRows(state.received).forEach { row ->
                         when (row) {
-                            is LedgerRow.Day -> item(key = "rday${row.label}") {
-                                DayDivider(row.label)
+                            is LedgerRow.Day -> stickyHeader(key = "rday${row.label}") {
+                                DayDivider(row.label, band = pinned)
                             }
                             is LedgerRow.File -> item(
                                 key = "rfile${row.file.name}${row.file.modified}",
