@@ -60,6 +60,31 @@ object GlassMath {
     fun collapseProgress(scroll: ScrollState, range: Int): Float =
         collapseProgress(0, scroll.value, range)
 
+    /**
+     * Where a ring sits, in dp from the beacon's centre: it leaves the disc's
+     * rim at 92 and reaches the square's edge at 160. Phase is clamped, so a
+     * canvas loop that runs past one does not draw outside the beacon.
+     */
+    fun beaconRing(phase: Float): Float {
+        val p = phase.coerceIn(0f, 1f)
+        return FlitValues.BeaconRingStartDp + FlitValues.BeaconRingSpreadDp * p
+    }
+
+    /** A ring is brightest at the rim and gone by the time it reaches the edge. */
+    fun beaconRingAlpha(phase: Float): Float =
+        FlitValues.BeaconRingAlpha * (1f - phase.coerceIn(0f, 1f))
+
+    /** How much of a receive has landed, from two byte counts. */
+    fun receiveFraction(sent: Long, total: Long): Float = when {
+        total <= 0L -> 0f
+        sent >= total -> 1f
+        else -> (sent.toDouble() / total.toDouble()).toFloat()
+    }
+
+    /** One sentence for the moment a receive lands, singular or plural. */
+    fun savedLine(files: Int): String =
+        if (files == 1) "Saved \u00b7 1 file" else "Saved \u00b7 $files files"
+
     /** Entrance delay, capped so a long list never becomes a waterfall. */
     fun staggerDelay(index: Int, stepMs: Long = 40L, cap: Int = 6): Long =
         index.coerceIn(0, cap) * stepMs

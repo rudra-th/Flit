@@ -123,4 +123,40 @@ class GlassMathTest {
         assertEquals(240L, GlassMath.staggerDelay(6))
         assertEquals(240L, GlassMath.staggerDelay(40))
     }
+
+    @Test
+    fun a_ring_leaves_the_disc_at_ninety_two_and_ends_at_the_square() {
+        assertEquals(92f, GlassMath.beaconRing(0f), 0.001f)
+        assertEquals(126f, GlassMath.beaconRing(0.5f), 0.001f)
+        assertEquals(160f, GlassMath.beaconRing(1f), 0.001f)
+        // A phase outside the cycle is clamped rather than drawn off the square.
+        assertEquals(92f, GlassMath.beaconRing(-0.2f), 0.001f)
+        assertEquals(160f, GlassMath.beaconRing(1.4f), 0.001f)
+    }
+
+    @Test
+    fun a_ring_never_gets_brighter_as_it_fades_out() {
+        val rim = GlassMath.beaconRingAlpha(0f)
+        val middle = GlassMath.beaconRingAlpha(0.5f)
+        val edge = GlassMath.beaconRingAlpha(1f)
+        assertTrue("$rim $middle $edge", rim > middle && middle > edge)
+        assertTrue(rim > 0f)
+        assertEquals(0f, edge, 0.001f)
+    }
+
+    @Test
+    fun a_receive_fraction_never_claims_more_than_landed() {
+        assertEquals(0f, GlassMath.receiveFraction(0, 0), 0.001f)
+        assertEquals(0f, GlassMath.receiveFraction(12, 0), 0.001f)
+        assertEquals(0.42f, GlassMath.receiveFraction(42, 100), 0.001f)
+        assertEquals(1f, GlassMath.receiveFraction(100, 100), 0.001f)
+        assertEquals(1f, GlassMath.receiveFraction(120, 100), 0.001f)
+    }
+
+    @Test
+    fun the_saved_line_counts_files_in_the_singular_and_the_plural() {
+        assertEquals("Saved \u00b7 3 files", GlassMath.savedLine(3))
+        assertEquals("Saved \u00b7 1 file", GlassMath.savedLine(1))
+        assertEquals("Saved \u00b7 0 files", GlassMath.savedLine(0))
+    }
 }

@@ -1,8 +1,6 @@
 package dev.flit.android
 
-import android.Manifest
 import android.net.Uri
-import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -42,6 +40,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -74,8 +73,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.flit.android.ffi.ReceivedFile
 import dev.flit.android.screens.*
 import dev.flit.android.ui.*
@@ -147,6 +144,12 @@ fun HomeScreen(
     var renaming by remember { mutableStateOf(false) }
     /** The record: everything that crossed, both directions, over the tabs. */
     var recentOpen by rememberSaveable { mutableStateOf(false) }
+    /**
+     * The receive lane whose landing has already been held on the beacon. It
+     * lives above the tab content so leaving Receive mid-hold does not make the
+     * same completion announce itself again on the way back.
+     */
+    var receiveHeld by rememberSaveable { mutableStateOf(0L) }
     var addressing by remember { mutableStateOf(false) }
     var texting by remember { mutableStateOf(false) }
     /** The ledger row whose actions are on the table, if any. */
@@ -211,26 +214,6 @@ fun HomeScreen(
         }
     }
 
-    // Android 13 asks about notifications at runtime. The card in Received is
-    // the only place that asks, and the answer is checked again on every
-    // return, because it can also be changed in the system settings.
-    var noticesAllowed by remember { mutableStateOf(Notices.allowed(context)) }
-    val noticesPermission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        noticesAllowed = granted
-        onNoticesAsked()
-        if (!granted) {
-            onSay(
-                "Notifications are off. Flit still receives files; they are in " +
-                    "Received when you open it.",
-            )
-        }
-    }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        noticesAllowed = Notices.allowed(context)
-    }
-
     // Renaming restarts the receiver, so the sentence arrives after the engine
     // is already coming back up. A toast keeps it out of the screen's layout.
     LaunchedEffect(state.notice) {
@@ -260,7 +243,7 @@ fun HomeScreen(
     }
 
     val active = FlitTab.valueOf(tab)
-    val receiveList = rememberLazyListState()
+    val receiveScroll = rememberScrollState()
     val sendList = rememberLazyListState()
     val settingsList = rememberLazyListState()
 
@@ -268,9 +251,9 @@ fun HomeScreen(
     // a recomposition does not re-create the reader and lose its snapshot;
     // the reads themselves happen inside the bar's derived state, so a scroll
     // redraws the bar rather than the whole screen.
-    val barScroll = remember(active, receiveList, sendList, settingsList) {
+    val barScroll = remember(active, receiveScroll, sendList, settingsList) {
         when (active) {
-            FlitTab.Receive -> TopBarScroll.of(receiveList)
+            FlitTab.Receive -> TopBarScroll.of(receiveScroll)
             FlitTab.Send -> TopBarScroll.of(sendList)
             FlitTab.Settings -> TopBarScroll.of(settingsList)
         }
@@ -309,15 +292,14 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxSize(),
                 ) { tab ->
                     when (tab) {
-                        FlitTab.Receive -> ReceiveTab(
+                        FlitTab.Receive -> ReceiveScreen(
                             state = state,
-                            listState = receiveList,
-                            onActions = { fileActions = it },
-                            askNotices = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                !noticesAllowed && !state.noticesAsked,
-                            onAllowNotices = {
-                                noticesPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            },
+                            scroll = receiveScroll,
+                            heldSaved = receiveHeld,
+                            onHeldSaved = { receiveHeld = it },
+                            onRetryEngine = onRestartEngine,
+                            onOpenRecent = { recentOpen = true },
+                            onDismissTransfer = onDismissTransfer,
                         )
                         FlitTab.Send -> SendTab(
                             state = state,

@@ -69,8 +69,13 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 
 // ------------------------------------------------------------------ tokens --
 
-/** How thick a sheet of glass is, which sets its fill, shadow and edge. */
-enum class GlassThickness { Chrome, Panel, Sheet }
+/**
+ * How thick a sheet of glass is, which sets its fill, shadow and edge. Three
+ * flat thicknesses for surfaces that sit on the field, plus the lens: the one
+ * surface that floats above them, at the beacon's disc and the dock's lifted
+ * glyph.
+ */
+enum class GlassThickness { Chrome, Panel, Sheet, Lens }
 
 /** The material palette, resolved for the current mode. */
 data class GlassColors(
@@ -191,6 +196,7 @@ fun GlassSurface(
             GlassThickness.Chrome -> glass.chromeFill
             GlassThickness.Panel -> glass.panelFill
             GlassThickness.Sheet -> glass.sheetFill
+            GlassThickness.Lens -> glass.lensFill
         }
     }
     val edge = if (highContrast) 1.dp else 0.8.dp

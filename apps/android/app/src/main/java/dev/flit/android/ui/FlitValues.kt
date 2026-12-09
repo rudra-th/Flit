@@ -87,4 +87,18 @@ object FlitValues {
 
     const val HighContrastFillAlpha = 0.94f
     const val HighContrastBloomScale = 0.5f
+
+    // The beacon. The disc is the lens; the square is the room its rings need,
+    // and the numbers live here so the geometry is provable in a JVM test
+    // rather than tuned by eye.
+    const val BeaconDiscDp = 184
+    const val BeaconSquareDp = 320
+    const val BeaconRingStartDp = 92
+    const val BeaconRingSpreadDp = 68
+    const val BeaconRingAlpha = 0.22f
+    const val BeaconRingPeriodMs = 3600
+    const val BeaconBreathMs = 2400
+
+    /** How long a landed receive holds its line before the rings resume. */
+    const val BeaconSavedHoldMs = 2400L
 }

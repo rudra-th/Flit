@@ -1,268 +1,577 @@
 package dev.flit.android.screens
 
-import android.os.Build
 import android.text.format.Formatter
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import dev.flit.android.*
+import dev.flit.android.ffi.PeerInfo
 import dev.flit.android.ffi.ReceivedFile
 import dev.flit.android.ui.*
-import java.io.File
-import java.time.format.DateTimeFormatter
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 // ---------------------------------------------------------------- Receive --
 
-/**
- * This phone's live receive face: whether it is discoverable, and what has
- * landed. The identity itself lives in Settings, so this panel is about the
- * moment rather than the device.
- */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-internal fun ReceiveTab(
-    state: HomeState,
-    listState: LazyListState,
-    onActions: (ReceivedFile) -> Unit,
-    /** Android has not been asked yet, and this version of it can be. */
-    askNotices: Boolean,
-    onAllowNotices: () -> Unit,
-) {
-    val colors = FlitPalette.colors
+/** The beacon's ladder: what this phone is doing, in the order it happens. */
+private enum class BeaconStage { Starting, Listening, Offer, Receiving, Saved, Failed, Down }
 
-    // The day header picks up its chrome band once the list has begun to
-    // scroll, which is exactly when it can pin. Quantised so the band arrives
-    // in visible steps rather than recomposing on every scrolled pixel.
-    val pinned by remember(listState) {
-        derivedStateOf {
-            val progress = GlassMath.collapseProgress(
-                listState.firstVisibleItemIndex,
-                listState.firstVisibleItemScrollOffset,
-                48,
-            )
-            (progress * 20f).roundToInt() / 20f
+/**
+ * This phone's presence: one beacon that says whether it can be found, what is
+ * arriving, and how the last arrival ended. The record is not here; it lives
+ * behind the bar's one capsule, because a list under the beacon would compete
+ * with the only question this page answers.
+ */
+@Composable
+internal fun ReceiveScreen(
+    state: HomeState,
+    /** The page's own scroll, which is zero while the block fits. */
+    scroll: ScrollState,
+    /** The receive lane whose landing has already been held. */
+    heldSaved: Long,
+    onHeldSaved: (Long) -> Unit,
+    onRetryEngine: () -> Unit,
+    onOpenRecent: () -> Unit,
+    onDismissTransfer: () -> Unit,
+) {
+    val reduceMotion = rememberReduceMotion()
+    val view = LocalView.current
+
+    val down = state.error != null
+    val active = state.transfers.lastOrNull { it.direction == "receive" && !it.done }
+    val failed = state.transfers.lastOrNull {
+        it.direction == "receive" && it.problem != null && !it.finished && !it.cancelled
+    }
+    val newest = state.transfers.lastOrNull { it.direction == "receive" && it.finished }
+
+    // A landing is held once: the arc closes, the disc answers in the hand,
+    // and the line stays for a beat. The lane's id is remembered above the
+    // tab, because a tab change disposes this screen.
+    var savedFiles by remember { mutableStateOf(0) }
+    var holding by remember { mutableStateOf(false) }
+    LaunchedEffect(newest?.id) {
+        val lane = newest ?: return@LaunchedEffect
+        if (lane.id.toLong() == heldSaved) return@LaunchedEffect
+        onHeldSaved(lane.id.toLong())
+        savedFiles = lane.files
+        holding = true
+        FlitHaptics.confirm(view)
+        delay(FlitValues.BeaconSavedHoldMs)
+        holding = false
+    }
+
+    val stage = when {
+        down -> BeaconStage.Down
+        state.offer != null -> BeaconStage.Offer
+        active != null -> BeaconStage.Receiving
+        failed != null -> BeaconStage.Failed
+        holding -> BeaconStage.Saved
+        state.device == null -> BeaconStage.Starting
+        else -> BeaconStage.Listening
+    }
+
+    // Two one-shot answers: an offer lifts the disc as the question arrives,
+    // and a landing lifts it as the arc closes. Both are single breaths, never
+    // loops.
+    val pulse = remember { Animatable(1f) }
+    LaunchedEffect(stage, state.offer?.id, newest?.id) {
+        if (reduceMotion) return@LaunchedEffect
+        if (stage == BeaconStage.Offer || stage == BeaconStage.Saved) {
+            pulse.snapTo(1f)
+            pulse.animateTo(1.035f, tween(150, easing = FastOutSlowInEasing))
+            pulse.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 320f))
         }
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        state = listState,
-        contentPadding = PaddingValues(
-            start = 20.dp,
-            end = 20.dp,
-            bottom = FlitInsets.BarClearance,
+    // The rings are the repeating animation the page is built around. They run
+    // only while there is something to hear; a dead receiver draws none, and
+    // reduced motion holds one faint still ring instead.
+    val ringsLive = stage == BeaconStage.Listening && !reduceMotion
+    val motion = rememberInfiniteTransition(label = "beacon")
+    val ringPhase by motion.animateFloat(
+        initialValue = 0f,
+        targetValue = if (ringsLive) 1f else 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(FlitValues.BeaconRingPeriodMs, easing = LinearEasing),
         ),
+        label = "ring-phase",
+    )
+    val breath by motion.animateFloat(
+        initialValue = 1f,
+        targetValue = if (reduceMotion || stage == BeaconStage.Down) 1f else 1.015f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(FlitValues.BeaconBreathMs, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "breath",
+    )
+
+    val arcLane = when (stage) {
+        BeaconStage.Receiving -> active
+        BeaconStage.Failed -> failed
+        else -> null
+    }
+    val targetSweep = if (stage == BeaconStage.Saved) {
+        1f
+    } else {
+        arcLane?.let { GlassMath.receiveFraction(it.sent, it.total) } ?: 0f
+    }
+    val sweep by animateFloatAsState(
+        targetValue = targetSweep,
+        animationSpec = if (reduceMotion) snap<Float>() else tween(360, easing = LinearEasing),
+        label = "receive-arc",
+    )
+
+    val alias = state.device?.alias.orEmpty().ifEmpty { "This phone" }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(scroll)
+                .heightIn(min = maxHeight)
+                .padding(
+                    start = 22.dp,
+                    end = 22.dp,
+                    top = 8.dp,
+                    bottom = FlitInsets.BarClearance,
+                ),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Beacon(
+                alias = alias,
+                stage = stage,
+                ringPhase = ringPhase,
+                breath = breath,
+                pulse = pulse.value,
+                sweep = sweep,
+                reduceMotion = reduceMotion,
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = alias,
+                style = MaterialTheme.typography.titleLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+            Spacer(Modifier.height(6.dp))
+            BeaconStatus(
+                stage = stage,
+                state = state,
+                active = active,
+                failed = failed,
+                savedFiles = savedFiles,
+                onRetryEngine = onRetryEngine,
+                onOpenRecent = onOpenRecent,
+                onDismissTransfer = onDismissTransfer,
+            )
+            Spacer(Modifier.height(4.dp))
+            PeerSlot(peers = state.peers, visible = !down)
+        }
+    }
+}
+
+/**
+ * The disc, its rim, the rings that leave it, and the one arc that replaces
+ * them while something is arriving. The square is not clipped: the rings need
+ * the room, and the monogram is the only thing inside the lens.
+ */
+@Composable
+private fun Beacon(
+    alias: String,
+    stage: BeaconStage,
+    ringPhase: Float,
+    breath: Float,
+    pulse: Float,
+    sweep: Float,
+    reduceMotion: Boolean,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    val danger = MaterialTheme.colorScheme.error
+    val arcStage = stage == BeaconStage.Receiving ||
+        stage == BeaconStage.Saved ||
+        stage == BeaconStage.Failed
+    val ringsLive = stage == BeaconStage.Listening && !reduceMotion
+    val ringsStill = !arcStage && stage != BeaconStage.Offer &&
+        (reduceMotion || stage == BeaconStage.Starting || stage == BeaconStage.Down)
+    val scale = breath * pulse
+    val initials = remember(alias) { initialsOf(alias) }
+
+    Box(
+        modifier = Modifier.size(FlitValues.BeaconSquareDp.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        item(key = "note") {
-            val listening = state.device?.discovery == "running"
-            val accent = MaterialTheme.colorScheme.primary
-            Column(
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val centre = Offset(size.width / 2f, size.height / 2f)
+            val rim = FlitValues.BeaconRingStartDp.dp.toPx()
+            val hairline = 1.dp.toPx()
+
+            // The rim: the disc is a lens, and this is the light along its edge.
+            drawCircle(
+                color = accent.copy(alpha = 0.38f),
+                radius = rim,
+                center = centre,
+                style = Stroke(width = hairline),
+            )
+
+            when {
+                ringsLive -> {
+                    // Three phases, one third apart, so the beacon always has
+                    // three rings in the air.
+                    for (i in 0..2) {
+                        val phase = (ringPhase + i / 3f) % 1f
+                        drawCircle(
+                            color = accent.copy(alpha = GlassMath.beaconRingAlpha(phase)),
+                            radius = GlassMath.beaconRing(phase).dp.toPx(),
+                            center = centre,
+                            style = Stroke(width = hairline),
+                        )
+                    }
+                }
+                ringsStill -> drawCircle(
+                    color = accent.copy(alpha = 0.10f),
+                    radius = rim + 3.dp.toPx(),
+                    center = centre,
+                    style = Stroke(width = 2.5.dp.toPx()),
+                )
+                stage == BeaconStage.Offer -> drawCircle(
+                    color = accent.copy(alpha = 0.85f),
+                    radius = rim,
+                    center = centre,
+                    style = Stroke(width = 2.5.dp.toPx()),
+                )
+                arcStage -> {
+                    val width = 3.dp.toPx()
+                    val radius = rim + 4.dp.toPx()
+                    drawArc(
+                        color = (if (stage == BeaconStage.Failed) danger else accent)
+                            .copy(alpha = 0.9f),
+                        startAngle = -90f,
+                        sweepAngle = 360f * sweep.coerceIn(0f, 1f),
+                        useCenter = false,
+                        topLeft = Offset(centre.x - radius, centre.y - radius),
+                        size = Size(radius * 2f, radius * 2f),
+                        style = Stroke(width = width, cap = StrokeCap.Round),
+                    )
+                }
+            }
+        }
+
+        GlassSurface(
+            modifier = Modifier
+                .size(FlitValues.BeaconDiscDp.dp)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                },
+            thickness = GlassThickness.Lens,
+            shape = CircleShape,
+        ) {
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 18.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .height(FlitValues.BeaconDiscDp.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Row(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(
-                            if (listening) accent.copy(alpha = 0.10f) else colors.ink3.copy(alpha = 0.06f),
-                        )
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .background(if (listening) accent else colors.ink3, CircleShape),
-                    )
-                    Spacer(Modifier.width(7.dp))
-                    Text(
-                        text = if (listening) {
-                            "Discoverable as ${state.device?.alias.orEmpty()}"
-                        } else {
-                            "Discovery is off"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (listening) MaterialTheme.colorScheme.onBackground else colors.ink2,
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Anyone on this Wi\u2011Fi can see this phone. Nothing leaves " +
-                        "the network.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.ink3,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(start = 24.dp, end = 24.dp),
+                    text = initials,
+                    style = MaterialTheme.typography.displaySmall.copy(
+                        fontSize = 44.sp,
+                        lineHeight = 48.sp,
+                        letterSpacing = (-1.5).sp,
+                    ),
+                    color = accent,
+                    // The name is spelled out under the disc; the initials are
+                    // its picture and would be read as noise.
+                    modifier = Modifier.clearAndSetSemantics { },
                 )
             }
         }
+    }
+}
 
-        // Asked here, once, and not on first launch: a permission dialog before
-        // the person has received anything is a dialog about nothing. It comes
-        // before the ledger because it is about the next arrival, not about a
-        // file that is already on disk. After a no the row is gone for good —
-        // the system will not ask again either.
-        if (askNotices) {
-            item(key = "notices") {
-                GlassSurface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 20.dp),
-                    thickness = GlassThickness.Panel,
-                    shape = RoundedCornerShape(24.dp),
-                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.06f),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Get told when a file arrives",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "One notification for an offer, and one when " +
-                                    "a file has landed.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.ink3,
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        TextButton(onClick = onAllowNotices) {
-                            Text("Allow", style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
-                }
+/**
+ * The one line under the name, and the one action it may carry: Retry for a
+ * receiver that is down, Open Recent for a receive that failed. Nothing else
+ * is added to this page.
+ */
+@Composable
+private fun BeaconStatus(
+    stage: BeaconStage,
+    state: HomeState,
+    active: TransferUi?,
+    failed: TransferUi?,
+    savedFiles: Int,
+    onRetryEngine: () -> Unit,
+    onOpenRecent: () -> Unit,
+    onDismissTransfer: () -> Unit,
+) {
+    val colors = FlitPalette.colors
+    val accent = MaterialTheme.colorScheme.primary
+    val danger = MaterialTheme.colorScheme.error
+
+    when (stage) {
+        BeaconStage.Down -> {
+            Text(
+                text = "Receiver stopped \u00b7 ${state.error.orEmpty()}",
+                style = MaterialTheme.typography.bodySmall,
+                color = danger,
+                textAlign = TextAlign.Center,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            CapsuleButton(label = "Retry", onClick = onRetryEngine)
+        }
+
+        BeaconStage.Failed -> {
+            Text(
+                text = failed?.problem ?: "The transfer stopped.",
+                style = MaterialTheme.typography.bodySmall,
+                color = danger,
+                textAlign = TextAlign.Center,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            // There is no Retry: a partial save must not be copied twice.
+            CapsuleButton(label = "Open Recent") {
+                onOpenRecent()
+                onDismissTransfer()
             }
         }
 
-        item(key = "received") {
-            SectionHeading(
-                title = "Received",
-                trailing = when {
-                    state.received.isEmpty() -> null
-                    state.received.size == 1 -> "1 file"
-                    else -> "${state.received.size} files"
+        BeaconStage.Receiving -> active?.let { lane ->
+            val percent = (GlassMath.receiveFraction(lane.sent, lane.total) * 100f)
+                .roundToInt()
+            Text(
+                text = if (lane.files > 0) {
+                    "Receiving ${lane.filesDone} of ${lane.files} \u00b7 $percent%"
+                } else {
+                    "Receiving \u00b7 $percent%"
                 },
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFeatureSettings = "tnum",
+                ),
             )
         }
 
-        // A copy is written out as each file lands, so the answer to "where did
-        // it go?" is a folder the person chose or one the Files app already
-        // knows. Android 9 and older have no permission-free way into the
-        // public store, and saying so is better than a path that does not
-        // exist. It is only worth saying once a file has actually landed.
-        if (state.received.isNotEmpty()) {
-            item(key = "where") {
+        BeaconStage.Saved -> Text(
+            text = GlassMath.savedLine(savedFiles),
+            style = MaterialTheme.typography.titleMedium,
+            color = accent,
+        )
+
+        else -> {
+            val listening = state.device?.discovery == "running"
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .background(if (listening) accent else colors.ink3, CircleShape),
+                )
+                Spacer(Modifier.width(8.dp))
                 Text(
                     text = when {
-                        state.receiveTreeName != null ->
-                            "Copies are also saved in ${state.receiveTreeName}."
-                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
-                            "Copies are in the Files app: Download/Flit for documents, " +
-                                "Pictures/Flit and Movies/Flit for photos and video."
-                        else ->
-                            "Files stay inside Flit on this version of Android. " +
-                                "Open one and share it to save it elsewhere."
+                        stage == BeaconStage.Starting -> "Starting"
+                        state.device?.discovery == "running" -> "Discoverable"
+                        state.device?.discovery == "unavailable" ->
+                            "Discovery is unavailable"
+                        else -> "Discovery is off"
                     },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.ink3,
-                    modifier = Modifier.padding(bottom = 10.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (listening) {
+                        MaterialTheme.colorScheme.onBackground
+                    } else {
+                        colors.ink2
+                    },
                 )
             }
         }
+    }
+}
 
-        if (state.received.isEmpty()) {
-            item(key = "empty-received") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp, bottom = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        text = "Nothing yet",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Files sent to ${state.device?.alias ?: "this phone"} " +
-                            "land here and stay on the phone.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.ink2,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 20.dp),
-                    )
-                }
+/** A quiet capsule for the one action a status can carry. */
+@Composable
+private fun CapsuleButton(label: String, onClick: () -> Unit) {
+    val accent = MaterialTheme.colorScheme.primary
+
+    Box(
+        modifier = Modifier
+            .height(40.dp)
+            .width(IntrinsicSize.Max)
+            .clip(CircleShape)
+            .pressClick(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        GlassSurface(thickness = GlassThickness.Chrome, shape = CircleShape) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = accent,
+                )
             }
-        } else {
-            ledgerRows(state.received).forEach { row ->
-                when (row) {
-                    is LedgerRow.Day -> stickyHeader(key = "day${row.label}") {
-                        DayDivider(row.label, band = pinned)
-                    }
-                    is LedgerRow.File -> item(
-                        key = "file${row.file.name}${row.file.modified}",
-                    ) {
-                        ReceivedRow(
-                            file = row.file,
-                            copy = state.copies[row.file.name],
-                            onActions = onActions,
+        }
+    }
+}
+
+/**
+ * Up to two neighbours by name, then a count. The slot holds its air, so the
+ * beacon never jumps when one appears.
+ */
+@Composable
+private fun PeerSlot(peers: List<PeerInfo>, visible: Boolean) {
+    val colors = FlitPalette.colors
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 38.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        val available = maxWidth
+        val chipMax = (available - 8.dp) / 2
+
+        AnimatedVisibility(
+            visible = visible && peers.isNotEmpty(),
+            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it / 2 },
+            exit = fadeOut(tween(120)),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (peers.size > 2) {
+                    PeerChip(
+                        text = buildAnnotatedString { append("${peers.size} devices nearby") },
+                        max = available,
+                    )
+                } else {
+                    peers.take(2).forEach { peer ->
+                        PeerChip(
+                            text = buildAnnotatedString {
+                                withStyle(SpanStyle(color = colors.ink2)) {
+                                    append(peer.alias)
+                                }
+                                withStyle(SpanStyle(color = colors.ink3)) {
+                                    append(" \u00b7 nearby")
+                                }
+                            },
+                            max = chipMax,
                         )
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun PeerChip(text: AnnotatedString, max: Dp) {
+    Box(
+        modifier = Modifier
+            .height(32.dp)
+            .widthIn(max = max)
+            .width(IntrinsicSize.Max)
+            .clip(CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        GlassSurface(thickness = GlassThickness.Chrome, shape = CircleShape) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium,
+                color = FlitPalette.colors.ink2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
+/** The first letter of the first and last word, the same monogram everywhere. */
+private fun initialsOf(name: String): String {
+    val words = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val first = words.firstOrNull()?.take(1).orEmpty()
+    val last = if (words.size > 1) words.last().take(1) else ""
+    return (first + last).uppercase().ifEmpty { "?" }
 }
 
 internal sealed interface LedgerRow {
