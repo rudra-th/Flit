@@ -78,6 +78,8 @@ class MainActivity : ComponentActivity() {
                     onRemovePayload = home::removePayload,
                     onClearPayload = home::clearPayload,
                     onSend = home::send,
+                    onConfirmSend = home::confirmSend,
+                    onCancelPendingSend = home::cancelPendingSend,
                     onShare = home::shareToBrowser,
                     onStopShare = home::stopShare,
                     onCancelSend = home::cancelSend,

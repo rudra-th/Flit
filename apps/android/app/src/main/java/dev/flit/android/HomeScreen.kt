@@ -3,6 +3,7 @@ package dev.flit.android
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -12,7 +13,9 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
@@ -77,6 +80,7 @@ import dev.flit.android.ffi.ReceivedFile
 import dev.flit.android.screens.*
 import dev.flit.android.ui.*
 import java.io.File
+import kotlinx.coroutines.delay
 
 /** The three panels: this phone's presence, sending something, and the device. */
 private enum class FlitTab(val label: String) {
@@ -119,6 +123,8 @@ fun HomeScreen(
     onRemovePayload: (Long) -> Unit,
     onClearPayload: () -> Unit,
     onSend: () -> Unit,
+    onConfirmSend: () -> Unit,
+    onCancelPendingSend: () -> Unit,
     onShare: (List<Uri>) -> Unit,
     onStopShare: () -> Unit,
     onCancelSend: (ULong) -> Unit,
@@ -162,6 +168,17 @@ fun HomeScreen(
     var celebrated by remember { mutableStateOf<ULong?>(null) }
     /** The picker was opened for a browser share, not a device send. */
     var sharingPicked by rememberSaveable { mutableStateOf(false) }
+    /** The rail's "choose a device" pulse: bumped by the mini player. */
+    var railFocusAt by rememberSaveable { mutableStateOf(0) }
+    /** The staged payload's full sheet, opened from the strip. */
+    var trayOpen by rememberSaveable { mutableStateOf(false) }
+    /** The transfer card behind the strip, opened by tapping it. */
+    var transferOpen by rememberSaveable { mutableStateOf(false) }
+    /**
+     * The send whose strip has already been put away. It is a UI note, not a
+     * state change: the lane stays in Recent after its strip leaves.
+     */
+    var hiddenSend by rememberSaveable { mutableStateOf(0L) }
     val snacks = remember { SnackbarHostState() }
 
     val picker = rememberLauncherForActivityResult(
@@ -175,6 +192,14 @@ fun HomeScreen(
         if (uris.isNotEmpty()) {
             if (forBrowser) onShare(uris) else onAddPayload(uris)
         }
+    }
+
+    // The photo picker is the system's, not a storage permission: it hands
+    // back exactly the images a person chose and nothing else.
+    val photosPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(),
+    ) { uris ->
+        if (uris.isNotEmpty()) onAddPayload(uris)
     }
 
     // A tree is copied while it is staged, so the grant only has to outlive the
@@ -247,6 +272,47 @@ fun HomeScreen(
     val sendList = rememberLazyListState()
     val settingsList = rememberLazyListState()
 
+    // The strip is the one surface every tab shares: a payload that is staged
+    // or a send that is moving must survive a trip to Receive or Settings.
+    val destinationChosen = state.manual != null ||
+        state.peers.any { it.deviceId in state.selected }
+    val latestSend = state.transfers.lastOrNull { it.direction == "send" }
+    val visibleSend = latestSend?.takeIf {
+        !it.cancelled && it.id.toLong() != hiddenSend
+    }
+    val stripMode = when {
+        visibleSend == null -> null
+        !visibleSend.done -> StripMode.Active
+        visibleSend.problem != null -> StripMode.Failed
+        visibleSend.finished -> StripMode.Sent
+        else -> null
+    }
+    val showPayloadStrip = state.payload.isNotEmpty() || state.preparing != null
+    val showStrip = stripMode != null || showPayloadStrip
+    val stripReduceMotion = rememberReduceMotion()
+    val stripLift by animateDpAsState(
+        targetValue = if (showStrip) 64.dp else 0.dp,
+        animationSpec = if (stripReduceMotion) snap() else tween(180),
+        label = "strip-lift",
+    )
+
+    // A sent strip holds for 2.4 seconds and then leaves. The lane itself
+    // stays: Recent still has the row, and the outbox is not read again.
+    LaunchedEffect(visibleSend?.id, visibleSend?.finished) {
+        val lane = visibleSend ?: return@LaunchedEffect
+        if (!lane.finished || lane.problem != null) return@LaunchedEffect
+        delay(2400)
+        hiddenSend = lane.id.toLong()
+    }
+
+    val chooseDevice: () -> Unit = {
+        trayOpen = false
+        transferOpen = false
+        recentOpen = false
+        tab = FlitTab.Send.name
+        railFocusAt += 1
+    }
+
     // The bar reads one tab's scroll at a time. The objects are remembered so
     // a recomposition does not re-create the reader and lose its snapshot;
     // the reads themselves happen inside the bar's derived state, so a scroll
@@ -268,7 +334,15 @@ fun HomeScreen(
                 onOpenRecent = { recentOpen = true },
             )
 
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    // The strip floats over the page, so the page gives it the
+                    // same room the dock already has. The 64 dp is the strip
+                    // (56) and its 8 dp gap, so nothing is ever hidden behind
+                    // it while a payload is staged.
+                    .padding(bottom = stripLift),
+            ) {
                 // A tab change is a move, not a swap: the outgoing screen fades
                 // and the incoming one follows the direction of travel, while
                 // the pill above springs on its own. Reduced motion turns the
@@ -301,30 +375,39 @@ fun HomeScreen(
                             onOpenRecent = { recentOpen = true },
                             onDismissTransfer = onDismissTransfer,
                         )
-                        FlitTab.Send -> SendTab(
+                        FlitTab.Send -> SendScreen(
                             state = state,
                             listState = sendList,
-                            celebrated = celebrated,
-                            onCelebrated = { celebrated = it },
+                            railFocusAt = railFocusAt,
                             onToggle = onToggle,
                             onRetryEngine = onRestartEngine,
-                            onPick = { picker.launch(arrayOf("*/*")) },
-                            onFolder = { folderPicker.launch(null) },
+                            onPickFiles = { picker.launch(arrayOf("*/*")) },
+                            onPickPhotos = {
+                                photosPicker.launch(
+                                    PickVisualMediaRequest(
+                                        ActivityResultContracts.PickVisualMedia.ImageOnly,
+                                    ),
+                                )
+                            },
+                            onAddFolder = { folderPicker.launch(null) },
+                            onText = { texting = true },
+                            onPaste = {
+                                when (val clip = readClipboard(context)) {
+                                    is ClipboardPayload.Text -> onAddText(clip.text)
+                                    is ClipboardPayload.File -> onAddPayload(listOf(clip.uri))
+                                    ClipboardPayload.Empty ->
+                                        onSay("The clipboard is empty.")
+                                }
+                            },
+                            onAppLocked = { onSay("Apps are still being built.") },
+                            onLookAgain = onRefresh,
+                            onAddress = { addressing = true },
                             onShare = {
                                 sharingPicked = true
                                 picker.launch(arrayOf("*/*"))
                             },
                             onStopShare = onStopShare,
-                            onCancelSend = onCancelSend,
-                            onRetrySend = onRetrySend,
-                            onDismissTransfer = onDismissTransfer,
-                            onAddress = { addressing = true },
-                            onText = { texting = true },
-                            onClearTarget = onClearTarget,
-                            onSend = onSend,
-                            onRemovePayload = onRemovePayload,
-                            onClearPayload = onClearPayload,
-                            onCancelFolder = onCancelFolder,
+                            onOpenTray = { trayOpen = true },
                         )
                         FlitTab.Settings -> SettingsTab(
                             state = state,
@@ -345,20 +428,71 @@ fun HomeScreen(
                 hostState = snacks,
                 modifier = Modifier
                     .padding(horizontal = 12.dp)
-                    .padding(bottom = FlitInsets.BarClearance),
+                    .padding(bottom = FlitInsets.BarClearance + stripLift),
             )
         }
 
-        // The bar floats over the field, and the lists scroll underneath it.
-        BottomBar(
-            active = active,
-            onSelect = { tab = it.name },
+        // The strip and the bar are one floating stack: a staged payload or a
+        // send in flight sits eight dp over the capsule, the way a now-playing
+        // bar sits over a tab bar. Both are outside the pages, so changing
+        // tabs never moves them.
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(horizontal = 20.dp)
                 .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
                 .padding(bottom = 12.dp),
-        )
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            AnimatedVisibility(
+                visible = showStrip,
+                enter = if (stripReduceMotion) {
+                    fadeIn(tween(120))
+                } else {
+                    fadeIn(tween(160)) + slideInVertically(tween(180)) { it / 3 }
+                },
+                exit = if (stripReduceMotion) {
+                    fadeOut(tween(100))
+                } else {
+                    fadeOut(tween(120)) + slideOutVertically(tween(140)) { it / 3 }
+                },
+            ) {
+                Box(modifier = Modifier.padding(bottom = 8.dp)) {
+                    val lane = visibleSend
+                    val mode = stripMode
+                    if (lane != null && mode != null) {
+                        TransferStrip(
+                            transfer = lane,
+                            mode = mode,
+                            celebrated = transferOpen || celebrated == lane.id,
+                            onCelebrated = { celebrated = it },
+                            onOpen = { transferOpen = true },
+                            onRetry = { onRetrySend(lane.id) },
+                            onDismiss = {
+                                hiddenSend = lane.id.toLong()
+                                onDismissTransfer()
+                            },
+                        )
+                    } else {
+                        PayloadStrip(
+                            payload = state.payload,
+                            destinationChosen = destinationChosen,
+                            preparing = state.preparing,
+                            onOpen = { trayOpen = true },
+                            onSend = onSend,
+                            onChooseDevice = chooseDevice,
+                            onCancelFolder = onCancelFolder,
+                        )
+                    }
+                }
+            }
+
+            BottomBar(
+                active = active,
+                onSelect = { tab = it.name },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
 
         if (renaming) {
             RenameDialog(
@@ -368,6 +502,47 @@ fun HomeScreen(
                     renaming = false
                     onRename(name)
                 },
+            )
+        }
+
+        if (trayOpen) {
+            PayloadTray(
+                payload = state.payload,
+                destinationChosen = destinationChosen,
+                preparing = state.preparing,
+                onDismiss = { trayOpen = false },
+                onRemove = onRemovePayload,
+                onClear = onClearPayload,
+                onSend = {
+                    trayOpen = false
+                    onSend()
+                },
+                onChooseDevice = chooseDevice,
+                onCancelFolder = onCancelFolder,
+            )
+        }
+
+        val sheetSends = state.transfers.filter { it.direction == "send" }
+        if (transferOpen && sheetSends.isNotEmpty()) {
+            TransferSheet(
+                transfers = sheetSends,
+                celebrated = celebrated,
+                onCelebrated = { celebrated = it },
+                onCancel = onCancelSend,
+                onRetry = onRetrySend,
+                onDismissTransfer = {
+                    transferOpen = false
+                    onDismissTransfer()
+                },
+                onDismiss = { transferOpen = false },
+            )
+        }
+
+        state.pendingSend?.let { pending ->
+            ConfirmSendSheet(
+                pending = pending,
+                onConfirm = onConfirmSend,
+                onCancel = onCancelPendingSend,
             )
         }
 

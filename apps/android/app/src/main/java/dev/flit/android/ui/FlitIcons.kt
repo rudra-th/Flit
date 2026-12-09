@@ -12,7 +12,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 
@@ -359,6 +361,275 @@ internal fun RecentGlyph(tint: Color) {
             end = Offset(size.width * 0.70f, size.height * 0.66f),
             strokeWidth = stroke,
             cap = StrokeCap.Round,
+        )
+    }
+}
+
+// ------------------------------------------------------------- intents --
+
+/**
+ * The six things a person can send, drawn at the size of a thumb's glance.
+ * They share the 1.6 dp rounded stroke of every other mark in the app; a tile
+ * glyph is a drawing, not an icon artifact.
+ */
+
+/** A document with a folded corner. */
+@Composable
+internal fun FileGlyph(tint: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        val stroke = 1.6.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val sheet = Path().apply {
+            moveTo(w * 0.28f, h * 0.10f)
+            lineTo(w * 0.60f, h * 0.10f)
+            lineTo(w * 0.76f, h * 0.26f)
+            lineTo(w * 0.76f, h * 0.90f)
+            lineTo(w * 0.28f, h * 0.90f)
+            close()
+        }
+        drawPath(
+            path = sheet,
+            color = tint,
+            style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+        // The fold, then two lines of text under it.
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.60f, h * 0.10f),
+            end = Offset(w * 0.60f, h * 0.26f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.60f, h * 0.26f),
+            end = Offset(w * 0.76f, h * 0.26f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.40f, h * 0.56f),
+            end = Offset(w * 0.64f, h * 0.56f),
+            strokeWidth = stroke * 0.9f,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.40f, h * 0.70f),
+            end = Offset(w * 0.58f, h * 0.70f),
+            strokeWidth = stroke * 0.9f,
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+/** A frame, a sun and a ridge: the picture picker. */
+@Composable
+internal fun PhotoGlyph(tint: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        val stroke = 1.6.dp.toPx()
+        val w = size.width
+        val h = size.height
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.14f, h * 0.18f),
+            size = Size(w * 0.72f, h * 0.64f),
+            cornerRadius = CornerRadius(w * 0.08f),
+            style = Stroke(stroke),
+        )
+        drawCircle(
+            color = tint,
+            radius = w * 0.05f,
+            center = Offset(w * 0.34f, h * 0.38f),
+        )
+        val ridge = Path().apply {
+            moveTo(w * 0.20f, h * 0.72f)
+            lineTo(w * 0.40f, h * 0.48f)
+            lineTo(w * 0.54f, h * 0.62f)
+            lineTo(w * 0.66f, h * 0.50f)
+            lineTo(w * 0.82f, h * 0.72f)
+        }
+        drawPath(
+            path = ridge,
+            color = tint,
+            style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+}
+
+/** Three written lines: a note, a link, an address. */
+@Composable
+internal fun TextGlyph(tint: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        val stroke = 1.6.dp.toPx()
+        val w = size.width
+        val h = size.height
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.20f, h * 0.28f),
+            end = Offset(w * 0.80f, h * 0.28f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.20f, h * 0.50f),
+            end = Offset(w * 0.68f, h * 0.50f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.20f, h * 0.72f),
+            end = Offset(w * 0.56f, h * 0.72f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+/** A clipboard: the thing the system has right now. */
+@Composable
+internal fun PasteGlyph(tint: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        val stroke = 1.6.dp.toPx()
+        val w = size.width
+        val h = size.height
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.24f, h * 0.18f),
+            size = Size(w * 0.52f, h * 0.72f),
+            cornerRadius = CornerRadius(w * 0.06f),
+            style = Stroke(stroke),
+        )
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.38f, h * 0.08f),
+            size = Size(w * 0.24f, h * 0.16f),
+            cornerRadius = CornerRadius(w * 0.05f),
+            style = Stroke(stroke),
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.36f, h * 0.46f),
+            end = Offset(w * 0.64f, h * 0.46f),
+            strokeWidth = stroke * 0.9f,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.36f, h * 0.62f),
+            end = Offset(w * 0.58f, h * 0.62f),
+            strokeWidth = stroke * 0.9f,
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+/** A folder with a tab, kept whole. */
+@Composable
+internal fun FolderGlyph(tint: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        val stroke = 1.6.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val folder = Path().apply {
+            moveTo(w * 0.12f, h * 0.32f)
+            lineTo(w * 0.38f, h * 0.32f)
+            lineTo(w * 0.46f, h * 0.42f)
+            lineTo(w * 0.88f, h * 0.42f)
+            lineTo(w * 0.88f, h * 0.84f)
+            lineTo(w * 0.12f, h * 0.84f)
+            close()
+        }
+        drawPath(
+            path = folder,
+            color = tint,
+            style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+}
+
+/**
+ * The app grid, struck through. The lock badge lives outside this drawing so
+ * the strike can be the glyph's own line; an app list is not something this
+ * build reads, and the mark says so before the footnote does.
+ */
+@Composable
+internal fun AppGlyph(tint: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        val stroke = 1.6.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val cell = w * 0.17f
+        for (row in 0..2) {
+            for (col in 0..2) {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(
+                        w * (0.13f + col * 0.27f),
+                        h * (0.13f + row * 0.27f),
+                    ),
+                    size = Size(cell, cell),
+                    cornerRadius = CornerRadius(cell * 0.28f),
+                    style = Stroke(stroke * 0.75f),
+                )
+            }
+        }
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.20f, h * 0.82f),
+            end = Offset(w * 0.82f, h * 0.20f),
+            strokeWidth = stroke * 1.15f,
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+/** The small badge on the App tile: built later. */
+@Composable
+internal fun LockGlyph(tint: Color) {
+    Canvas(Modifier.size(12.dp)) {
+        val stroke = 1.4.dp.toPx()
+        val w = size.width
+        val h = size.height
+        drawArc(
+            color = tint,
+            startAngle = 180f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(w * 0.30f, h * 0.10f),
+            size = Size(w * 0.40f, h * 0.40f),
+            style = Stroke(width = stroke, cap = StrokeCap.Round),
+        )
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.20f, h * 0.42f),
+            size = Size(w * 0.60f, h * 0.46f),
+            cornerRadius = CornerRadius(w * 0.10f),
+            style = Stroke(stroke),
+        )
+    }
+}
+
+/** The completion line, drawn along its path once. */
+@Composable
+internal fun CheckGlyph(tint: Color, size: Int = 18) {
+    Canvas(Modifier.size(size.dp)) {
+        val stroke = (size * 0.11f).dp.toPx()
+        val w = this.size.width
+        val h = this.size.height
+        val check = Path().apply {
+            moveTo(w * 0.18f, h * 0.52f)
+            lineTo(w * 0.42f, h * 0.74f)
+            lineTo(w * 0.84f, h * 0.26f)
+        }
+        drawPath(
+            path = check,
+            color = tint,
+            style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
     }
 }
