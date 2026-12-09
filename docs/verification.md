@@ -510,14 +510,49 @@ Open on the desktop:
 | 6 | Demo routes | `?demo=lanes`, `?demo=offer`, `?demo=share` and `?demo=update` all render |
 | 7 | Reduced motion | Theme and motion follow the OS only while set to system, and every transition cuts rather than travels |
 
-The full gate is still open: `cargo fmt --check`,
-`cargo check --workspace --all-targets`, `cargo test --workspace`, both npm
-builds, and `:app:testDebugUnitTest :app:lintDebug :app:assembleRelease`. During
-the pass only the compile and bundle halves ran.
+The gate ran as far as the instruction allowed: `cargo fmt --check`,
+`cargo check --workspace --all-targets`, both npm builds and a signed
+`:app:assembleRelease` were green on `79e3345`. `cargo test --workspace`,
+`:app:testDebugUnitTest` and `:app:lintDebug` were not run, because the request
+was implementation without testing; they stay at the top of the list for the
+next pass.
 
 The older open items — TalkBack, 200% zoom, high contrast and animator scale
 zero on the 0.4 surfaces — are not retired by this pass; they should be walked
 again because the surfaces they describe have moved.
+
+### The 0.5.0 release
+
+Tag `v0.5.0` on `79e3345` published on 9 December 2026, with all eight jobs
+green and the `release` job writing a `platforms.android` entry for the first
+time. The assets are the Windows installer (4,460,470 bytes), the portable zip
+(6,501,965 bytes), the APK (15,467,125 bytes), `latest.json` (954 bytes) and
+`SHA256SUMS.txt` (359 bytes).
+
+The APK carries `versionCode 7` and `versionName 0.5.0`, its SHA-256 is
+`da99d14122fd6211c24fe0089cf7c5b3238be2553b303f4f7494ba13ad76d58d` and it
+matches `SHA256SUMS.txt` and the `platforms.android` entry the release job wrote
+after reading the code back out of the APK with `aapt`. The signing certificate
+is `84A232F2551F207D1FF2245E4AA72BAA97D06959ACB103EDB27D28A977044B36`, the same
+key as 0.4.0 and 0.3.1, so it installs over the previous release and keeps the
+phone's identity, trust list and received files.
+
+The local release build from the same commit is also 15,467,125 bytes but hashes
+to `48aa24689289aece0d3f0f95a833a0ea7e845eecc5629c6694673571a75ae0de`. APK
+builds are not bit-reproducible — the two came from different Rust and toolchain
+runs — so the published file is the one the manifest and the checksum file name,
+not the one on this machine. Both verify against the same certificate.
+
+`releases/latest/download/latest.json` redirects to the tag's copy and is
+byte-identical to it: it names 0.5.0, carries `versionCode 7`, the APK's size and
+that hash, and a Tauri signature for the setup executable. The four download
+links on the landing page were checked and return the asset sizes above.
+`getflit.surge.sh` was republished before the tag existed and already names
+0.5.0; its downloads only became real when the tag landed.
+
+None of the device checks above were retired by publishing. The release went out
+at the user's instruction with the whole phone and desktop checklist still open,
+and it is recorded here as open rather than assumed to have passed.
 
 ## When the phone says the receiver did not start
 
