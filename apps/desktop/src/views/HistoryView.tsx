@@ -43,6 +43,9 @@ export function HistoryView({
   /** The row a notification sent the person to, while it is still worth
    * pointing out. */
   const [lit, setLit] = useState<number | null>(null);
+  /** Clearing is a destructive act, so it asks first. The dialog names what
+   * will go and leaves the list alone until it is answered. */
+  const [clearing, setClearing] = useState(false);
   const rows = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -131,7 +134,11 @@ export function HistoryView({
         </div>
 
         {history.length > 0 ? (
-          <button type="button" className="btn btn-quiet" onClick={onClear}>
+          <button
+            type="button"
+            className="btn btn-quiet"
+            onClick={() => setClearing(true)}
+          >
             Clear history
           </button>
         ) : null}
@@ -172,6 +179,91 @@ export function HistoryView({
         one is reported per item.
         {history.length > 0 ? ` Last transfer ${when(history[0].at, now)}.` : ""}
       </p>
+
+      {clearing ? (
+        <ConfirmClear
+          count={history.length}
+          onCancel={() => setClearing(false)}
+          onConfirm={() => {
+            setClearing(false);
+            onClear();
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/** The one question before a list that cannot be recovered. Cancel takes
+ * focus, because Enter on a dialog that opened by accident should not erase
+ * anything. */
+function ConfirmClear({
+  count,
+  onCancel,
+  onConfirm,
+}: {
+  count: number;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const cancel = useRef<HTMLButtonElement>(null);
+  const close = useRef(onCancel);
+  close.current = onCancel;
+  const returnTo = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    returnTo.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    cancel.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      // Cancel puts the keyboard back on the button that asked. A confirmed
+      // clear has already removed that button, and focus falls away with it.
+      returnTo.current?.focus();
+    };
+  }, []);
+
+  return (
+    <div
+      className="consent-veil"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onCancel();
+      }}
+    >
+      <div
+        className="consent"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="clear-history-title"
+        aria-describedby="clear-history-note"
+      >
+        <p className="consent-kicker">History</p>
+        <h2 id="clear-history-title">Clear history?</h2>
+        <p className="consent-note" id="clear-history-note">
+          {count} {count === 1 ? "row" : "rows"} will be removed from this
+          window. Files already received stay where they are.
+        </p>
+        <div className="consent-actions">
+          <button
+            ref={cancel}
+            type="button"
+            className="btn btn-quiet"
+            onClick={onCancel}
+          >
+            Cancel
+          </button>
+          <button type="button" className="btn btn-danger" onClick={onConfirm}>
+            Clear history
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

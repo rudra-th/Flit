@@ -205,6 +205,27 @@ export function CopyIcon(props: IconProps) {
   );
 }
 
+/** The clipboard itself, rather than two sheets of paper: Paste is about what
+ * is already copied, not about copying again. */
+export function ClipboardIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M9 5.5H7.25A1.75 1.75 0 0 0 5.5 7.25v11A1.75 1.75 0 0 0 7.25 20h9.5a1.75 1.75 0 0 0 1.75-1.75v-11a1.75 1.75 0 0 0-1.75-1.75H15" />
+      <rect x="9" y="3.5" width="6" height="4" rx="1.25" />
+    </svg>
+  );
+}
+
+/** A note that travels as a file: the Message intent, not a chat. */
+export function MessageIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4.5 6.75A2.25 2.25 0 0 1 6.75 4.5h10.5a2.25 2.25 0 0 1 2.25 2.25v6a2.25 2.25 0 0 1-2.25 2.25H12l-4.25 3v-3H6.75A2.25 2.25 0 0 1 4.5 12.75Z" />
+      <path d="M8.5 8.25h7M8.5 11h4.5" />
+    </svg>
+  );
+}
+
 export function CheckIcon(props: IconProps) {
   return (
     <svg {...base(props)}>

@@ -6,9 +6,12 @@ import {
   AddressIcon,
   AlertIcon,
   BrowserIcon,
-  CopyIcon,
-  PlusIcon,
+  ClipboardIcon,
+  FileIcon,
+  FolderIcon,
+  MessageIcon,
 } from "../components/Icons";
+import { MessageDialog } from "../components/MessageDialog";
 import { SharePanel } from "../components/SharePanel";
 import { TransferStage } from "../components/TransferStage";
 import { Tray } from "../components/Tray";
@@ -95,6 +98,7 @@ export function SendView({
   onOpenNetwork: () => void;
 }) {
   const [now, setNow] = useState(() => Date.now());
+  const [messaging, setMessaging] = useState(false);
 
   // "Today 14:02" goes stale if the window is left open. One minute is enough
   // for a recency label and costs nothing.
@@ -167,39 +171,16 @@ export function SendView({
     />
   );
 
+  // A staged message is the one payload that can be edited rather than only
+  // removed, so the dialog opens on what is already there.
+  const stagedText = tray.find((entry) => entry.text !== undefined)?.text;
+
   return (
     <div className="page">
       <header className="title-row">
         <div>
           <h1>Send</h1>
           <p className="title-note">{finding}</p>
-        </div>
-        <div className="title-actions">
-          <button
-            type="button"
-            className="btn btn-quiet"
-            onClick={onPaste}
-            title="Send whatever is on your clipboard as text"
-          >
-            <CopyIcon size={13} />
-            Paste
-          </button>
-          {share === null ? (
-            <button
-              type="button"
-              className="btn btn-quiet"
-              onClick={onShare}
-              disabled={sharing}
-              title="Show files at an address any browser on this network can open"
-            >
-              <BrowserIcon size={13} />
-              {sharing ? "Opening…" : "Share in a browser"}
-            </button>
-          ) : null}
-          <button type="button" className="btn" onClick={onAdd}>
-            <PlusIcon size={14} />
-            Add files
-          </button>
         </div>
       </header>
 
@@ -307,7 +288,60 @@ export function SendView({
         ) : null}
       </section>
 
-      <div className="section-gap">
+      {stage.length === 0 ? (
+        <div className="intents" role="group" aria-label="What to send">
+          <button
+            type="button"
+            className="intent"
+            onClick={onAdd}
+            title="Choose files to add to the tray"
+          >
+            <FileIcon size={14} />
+            Files
+          </button>
+          <button
+            type="button"
+            className="intent"
+            onClick={onAddFolder}
+            title="Choose a folder to send as a folder"
+          >
+            <FolderIcon size={14} />
+            Folder
+          </button>
+          <button
+            type="button"
+            className="intent"
+            onClick={() => setMessaging(true)}
+            title="Write or paste a note that travels as a text file"
+          >
+            <MessageIcon size={14} />
+            Message
+          </button>
+          <button
+            type="button"
+            className="intent"
+            onClick={onPaste}
+            title="Send whatever is on your clipboard as text"
+          >
+            <ClipboardIcon size={14} />
+            Paste
+          </button>
+          {share === null ? (
+            <button
+              type="button"
+              className="intent intent-quiet"
+              onClick={onShare}
+              disabled={sharing}
+              title="Show files at an address any browser on this network can open"
+            >
+              <BrowserIcon size={14} />
+              {sharing ? "Opening…" : "Share in a browser"}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className={stage.length === 0 ? "send-payload" : "section-gap"}>
         {stage.length > 0 ? (
           <TransferStage
             transfers={stage}
@@ -320,9 +354,6 @@ export function SendView({
             entries={tray}
             target={target}
             canSend={manual !== null || chosen.length > 0}
-            onAdd={onAdd}
-            onAddFolder={onAddFolder}
-            onAddText={onAddText}
             onRemove={onRemove}
             onClear={onClear}
             onSend={() => onSend()}
@@ -357,6 +388,14 @@ export function SendView({
               ))}
           </div>
         </section>
+      ) : null}
+
+      {messaging ? (
+        <MessageDialog
+          initial={stagedText}
+          onAdd={onAddText}
+          onClose={() => setMessaging(false)}
+        />
       ) : null}
     </div>
   );

@@ -2,9 +2,9 @@ import { bytes, duration, percent, rate } from "../lib/format";
 import type { Phase, Transfer } from "../lib/types";
 import { CloseIcon } from "./Icons";
 
-/** One transfer, drawn as a lane: a track from here to there with a head that
- * moves along it. The bar is the truth about bytes; the head is only where
- * they have reached.
+/** One transfer, drawn as a lane: a track from here to there, filled by the
+ * bytes that have actually crossed. The track is the truth; the percentage
+ * beside it is the same fact said in numbers.
  *
  * The same lane draws both directions. A send and a receive are the same
  * shape from opposite ends, so a person watching two devices sees one idea
@@ -97,9 +97,6 @@ export function Lane({
         aria-label={`${sending ? "Sending" : "Receiving"} ${transfer.label}`}
       >
         <div className="lane-fill" style={{ width: `${done}%` }} />
-        {running ? (
-          <div className="lane-head" style={{ left: `${done}%` }} />
-        ) : null}
       </div>
 
       <div className="lane-sub">
