@@ -4,8 +4,31 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f6f5f2" />
+    <meta name="theme-color" content="#E7ECEF" />
     <title>Flit</title>
+    <script>
+      /* The decision before the first frame: read the renderer's preferences,
+         resolve System against the OS and paint the root before the bundle or
+         the stylesheet can show the wrong theme. No imports, no bridge. */
+      (() => {
+        let dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+        let reduce = false;
+        try {
+          const raw = localStorage.getItem("flit.prefs.v1");
+          const prefs = raw === null ? null : JSON.parse(raw);
+          if (prefs && (prefs.theme === "light" || prefs.theme === "dark")) {
+            dark = prefs.theme === "dark";
+          }
+          if (prefs && prefs.reduceMotion === true) reduce = true;
+        } catch {
+          /* A blocked store leaves the system answer in place. */
+        }
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+        if (reduce) document.documentElement.classList.add("reduce-motion");
+        const meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute("content", dark ? "#080A0C" : "#E7ECEF");
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

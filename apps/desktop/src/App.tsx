@@ -12,6 +12,8 @@ import {
   type FlitBridge,
 } from "./lib/bridge";
 import { hostPart, percent } from "./lib/format";
+import { loadPrefs } from "./lib/prefs";
+import { applyReduceMotion, applyTheme } from "./lib/theme";
 import type {
   Doctor,
   Device,
@@ -97,10 +99,27 @@ export default function App() {
     autoAccept: false,
     trusted: [],
   });
-  /** The stored preferences: device type, ports, discovery. */
+  /** The shell's stored settings: device type, ports, discovery. */
   const [settings, setSettings] = useState<Settings | null>(null);
   /** What the last update check said, and how far a download has got. */
   const [update, setUpdate] = useState<UpdateState>({ state: "idle" });
+  /** The renderer's own preferences: theme, motion and the conveniences the
+   * window keeps for itself. They never cross the bridge, because the shell
+   * has no opinion about how the window looks. */
+  const [prefs] = useState(loadPrefs);
+
+  useEffect(() => applyTheme(prefs.theme), [prefs.theme]);
+  useEffect(() => applyReduceMotion(prefs.reduceMotion), [prefs.reduceMotion]);
+
+  // Follow the OS only while the choice is System. The listener is removed
+  // when the choice is fixed, so a system change cannot override the person.
+  useEffect(() => {
+    if (prefs.theme !== "system") return;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => applyTheme("system");
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, [prefs.theme]);
 
   // Event handlers run outside React's render, so they read live values from
   // refs instead of from a closure captured at subscribe time.
@@ -255,20 +274,21 @@ export default function App() {
   const reload = useCallback(async () => {
     const live = bridgeRef.current;
     if (!live) return;
-    const [list, devices, sends, checks, receiving, prefs] = await Promise.all([
-      live.peers(),
-      live.devices(),
-      live.history(),
-      live.doctor(),
-      readPolicy(live),
-      live.settings(),
-    ]);
+    const [list, devices, sends, checks, receiving, stored] =
+      await Promise.all([
+        live.peers(),
+        live.devices(),
+        live.history(),
+        live.doctor(),
+        readPolicy(live),
+        live.settings(),
+      ]);
     setPeers(Object.fromEntries(list.map((peer) => [peer.deviceId, peer])));
     setDevices(devices);
     setHistory(sends);
     setDoctor(checks);
     setPolicy(receiving);
-    setSettings(prefs);
+    setSettings(stored);
   }, []);
 
   /** Re-read the device rows after a pin, a trust change or an announce. */
@@ -852,7 +872,7 @@ export default function App() {
         if (disposed) return;
         setBridge(live);
 
-        const [me, list, rows, sends, checks, receiving, prefs, open] =
+        const [me, list, rows, sends, checks, receiving, stored, open] =
           await Promise.all([
             live.status(),
             live.peers(),
@@ -872,7 +892,7 @@ export default function App() {
         setHistory(sends);
         setDoctor(checks);
         setPolicy(receiving);
-        setSettings(prefs);
+        setSettings(stored);
         setShare(open);
 
         cleanups.push(await live.subscribe(handleEvent));
