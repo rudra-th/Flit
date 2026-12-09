@@ -14,7 +14,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 # The updater plugin needs 1.90 and `time` needs 1.88, so the floor is the
 # higher of the two rather than a promise the lockfile cannot keep.
