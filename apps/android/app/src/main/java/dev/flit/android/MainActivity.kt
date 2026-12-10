@@ -64,70 +64,81 @@ class MainActivity : ComponentActivity() {
                 mode = state.theme,
                 reduceMotion = state.reduceMotion,
             ) {
-                HomeScreen(
-                    state = state,
-                    onRefresh = home::refreshAll,
-                    onRestartEngine = home::start,
-                    onRename = home::rename,
-                    onNoticeShown = home::clearNotice,
-                    onToggle = home::toggle,
-                    onAddPayload = home::addPayload,
-                    onAddFolder = home::addFolder,
-                    onAddText = home::addText,
-                    onCancelFolder = home::cancelFolder,
-                    onRemovePayload = home::removePayload,
-                    onClearPayload = home::clearPayload,
-                    onSend = home::send,
-                    onConfirmSend = home::confirmSend,
-                    onCancelPendingSend = home::cancelPendingSend,
-                    onShare = home::shareToBrowser,
-                    onStopShare = home::stopShare,
-                    onCancelSend = home::cancelSend,
-                    onRetrySend = home::retry,
-                    onDismissTransfer = home::dismissTransfer,
-                    onUseAddress = home::useAddress,
-                    onClearTarget = home::clearTarget,
-                    onRemoveReceived = home::removeReceived,
-                    onUndoRemove = home::undoRemoveReceived,
-                    onAnswerOffer = home::answerOffer,
-                    onDoneReceiving = home::doneReceiving,
-                    onSetAutoAccept = home::setAutoAccept,
-                    onSetDesign = home::setDesign,
-                    onSetTheme = home::setTheme,
-                    onSetReduceMotion = home::setReduceMotion,
-                    onSetHaptics = home::setHaptics,
-                    onSetConfirmSend = home::setConfirmSend,
-                    onSetRememberDevice = home::setRememberDevice,
-                    onSetKeepAwake = home::setKeepAwake,
-                    onSetNotifyTransfers = home::setNotifyTransfers,
-                    onSetCheckUpdates = home::setCheckUpdates,
-                    onForgetTrusted = home::forgetTrusted,
-                    onForgetAllTrusted = home::forgetAllTrusted,
-                    onClearSentHistory = home::clearSentHistory,
-                    onResetIdentity = home::resetIdentity,
-                    onCheckUpdate = { home.checkForUpdates(userAsked = true) },
-                    onDownloadUpdate = home::downloadUpdate,
-                    onInstallUpdate = home::installUpdate,
-                    onRetryUpdate = home::retryUpdate,
-                    onDismissUpdate = home::dismissUpdate,
-                    onReadUpdateNotes = { release ->
-                        val opened = runCatching {
-                            startActivity(
-                                Intent(
-                                    Intent.ACTION_VIEW,
-                                    Uri.parse("$RELEASES/tag/v${release.version}"),
-                                ),
-                            )
-                        }.isSuccess
-                        if (!opened) {
-                            home.say("No browser is available to open the release notes.")
-                        }
-                    },
-                    onChooseReceiveTree = home::chooseReceiveTree,
-                    onForgetReceiveTree = home::forgetReceiveTree,
-                    onNoticesAsked = home::markNoticesAsked,
-                    onSay = home::say,
-                )
+                if (state.needsName) {
+                    OnboardingScreen(
+                        draft = state.nameDraft,
+                        working = state.naming,
+                        error = state.nameError,
+                        onChange = home::setNameDraft,
+                        onShuffle = home::shuffleName,
+                        onBegin = { home.begin(state.nameDraft) },
+                    )
+                } else {
+                    HomeScreen(
+                        state = state,
+                        onRefresh = home::refreshAll,
+                        onRestartEngine = home::start,
+                        onRename = home::rename,
+                        onNoticeShown = home::clearNotice,
+                        onToggle = home::toggle,
+                        onAddPayload = home::addPayload,
+                        onAddFolder = home::addFolder,
+                        onAddText = home::addText,
+                        onCancelFolder = home::cancelFolder,
+                        onRemovePayload = home::removePayload,
+                        onClearPayload = home::clearPayload,
+                        onSend = home::send,
+                        onConfirmSend = home::confirmSend,
+                        onCancelPendingSend = home::cancelPendingSend,
+                        onShare = home::shareToBrowser,
+                        onStopShare = home::stopShare,
+                        onCancelSend = home::cancelSend,
+                        onRetrySend = home::retry,
+                        onDismissTransfer = home::dismissTransfer,
+                        onUseAddress = home::useAddress,
+                        onClearTarget = home::clearTarget,
+                        onRemoveReceived = home::removeReceived,
+                        onUndoRemove = home::undoRemoveReceived,
+                        onAnswerOffer = home::answerOffer,
+                        onDoneReceiving = home::doneReceiving,
+                        onSetAutoAccept = home::setAutoAccept,
+                        onSetDesign = home::setDesign,
+                        onSetTheme = home::setTheme,
+                        onSetReduceMotion = home::setReduceMotion,
+                        onSetHaptics = home::setHaptics,
+                        onSetConfirmSend = home::setConfirmSend,
+                        onSetRememberDevice = home::setRememberDevice,
+                        onSetKeepAwake = home::setKeepAwake,
+                        onSetNotifyTransfers = home::setNotifyTransfers,
+                        onSetCheckUpdates = home::setCheckUpdates,
+                        onForgetTrusted = home::forgetTrusted,
+                        onForgetAllTrusted = home::forgetAllTrusted,
+                        onClearSentHistory = home::clearSentHistory,
+                        onResetIdentity = home::resetIdentity,
+                        onCheckUpdate = { home.checkForUpdates(userAsked = true) },
+                        onDownloadUpdate = home::downloadUpdate,
+                        onInstallUpdate = home::installUpdate,
+                        onRetryUpdate = home::retryUpdate,
+                        onDismissUpdate = home::dismissUpdate,
+                        onReadUpdateNotes = { release ->
+                            val opened = runCatching {
+                                startActivity(
+                                    Intent(
+                                        Intent.ACTION_VIEW,
+                                        Uri.parse("$RELEASES/tag/v${release.version}"),
+                                    ),
+                                )
+                            }.isSuccess
+                            if (!opened) {
+                                home.say("No browser is available to open the release notes.")
+                            }
+                        },
+                        onChooseReceiveTree = home::chooseReceiveTree,
+                        onForgetReceiveTree = home::forgetReceiveTree,
+                        onNoticesAsked = home::markNoticesAsked,
+                        onSay = home::say,
+                    )
+                }
             }
         }
 

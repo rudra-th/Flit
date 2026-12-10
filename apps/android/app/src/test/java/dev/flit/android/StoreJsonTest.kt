@@ -161,6 +161,13 @@ class StoreJsonTest {
     }
 
     @Test
+    fun `a fresh settings object prefers the wallpaper`() {
+        // New installs start on Material You; only the file written before the
+        // palette existed is pinned to Flit green above.
+        assertEquals(Design.MATERIAL_YOU, Settings().design)
+    }
+
+    @Test
     fun `an older settings version is not read as this one`() {
         val read = SettingsJson.read("""{"version":0,"receiveTree":"content://tree/x"}""")
 

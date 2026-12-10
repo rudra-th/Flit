@@ -21,6 +21,7 @@ import dev.flit.android.ffi.ReceivedFile
 import dev.flit.android.ffi.ShareInfo
 import dev.flit.android.ffi.TransferEvent
 import dev.flit.android.ffi.TransferListener
+import dev.flit.android.ffi.randomName
 import dev.flit.android.ui.Design
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -36,6 +37,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** Longest name the engine will announce. */
+private const val MAX_NAME_CHARS = 32
 
 /** What the screen draws. One object, one recomposition per refresh. */
 data class HomeState(
@@ -109,7 +113,15 @@ data class HomeState(
      */
     val noticesAsked: Boolean = false,
     /** Flit's own palette, or the wallpaper's on Android 12 and later. */
-    val design: String = Design.DEFAULT,
+    val design: String = Design.MATERIAL_YOU,
+    /** Whether this install has no name yet, so the first-run screen owns the app. */
+    val needsName: Boolean = false,
+    /** What the first-run field holds: a generated name, or one being typed. */
+    val nameDraft: String = "",
+    /** Whether a first name is being saved and the receiver is starting. */
+    val naming: Boolean = false,
+    /** What stopped the first name, said under the field. */
+    val nameError: String? = null,
     /** Follow the phone's mode, or overrule it. */
     val theme: String = ThemeMode.SYSTEM,
     /** Whether the person asked for less movement than the system already has. */
@@ -348,8 +360,71 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         start()
     }
 
-    /** Start receiving and announcing, once. */
+    /**
+     * Start receiving and announcing, once.
+     *
+     * A fresh install has no name file yet, so the first-run screen owns the
+     * app until [begin] accepts one. Every other install goes straight in.
+     */
     fun start() {
+        if (starting || engine != null) return
+        val app = getApplication<Application>()
+        if (!File(app.filesDir, "name").exists()) {
+            askForName()
+            return
+        }
+        launchEngine(firstName = null)
+    }
+
+    /** The first-run screen's answer: save the name, then start with it. */
+    fun begin(name: String) {
+        if (starting || engine != null) return
+        val cleaned = name.trim().split(Regex("\\s+")).joinToString(" ")
+        if (cleaned.isEmpty() || cleaned.length > MAX_NAME_CHARS) {
+            _state.update { it.copy(nameError = "Use a name with 1 to 32 characters.") }
+            return
+        }
+        _state.update { it.copy(naming = true, nameError = null) }
+        launchEngine(firstName = cleaned)
+    }
+
+    fun setNameDraft(name: String) {
+        _state.update { it.copy(nameDraft = name, nameError = null) }
+    }
+
+    /** Ask the core for another two-word name; it writes nothing. */
+    fun shuffleName() {
+        viewModelScope.launch {
+            val draft = withContext(Dispatchers.IO) {
+                runCatching { randomName() }.getOrNull()
+            }
+            if (draft != null) {
+                _state.update { it.copy(nameDraft = draft, nameError = null) }
+            }
+        }
+    }
+
+    /**
+     * Open the first-run screen with a name already in the field. The file
+     * check happens before this is called, so there is no flash of the
+     * receiver under a screen that is about to take over.
+     */
+    private fun askForName() {
+        if (_state.value.needsName) return
+        _state.update { it.copy(needsName = true, naming = false, nameError = null) }
+        viewModelScope.launch {
+            val draft = withContext(Dispatchers.IO) {
+                runCatching { randomName() }.getOrDefault("")
+            }
+            if (draft.isNotEmpty()) {
+                _state.update {
+                    if (it.nameDraft.isEmpty()) it.copy(nameDraft = draft) else it
+                }
+            }
+        }
+    }
+
+    private fun launchEngine(firstName: String?) {
         if (starting || engine != null) return
         starting = true
 
@@ -380,7 +455,12 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     // held: without it the phone announces itself but never
                     // hears anyone, which looks like a broken app.
                     multicast = acquireMulticast(app)
-                    MobileEngine.start(app.filesDir.absolutePath, autoAccept, trusted)
+                    MobileEngine.start(
+                        app.filesDir.absolutePath,
+                        autoAccept,
+                        trusted,
+                        firstName,
+                    )
                 }
             }
 
@@ -399,6 +479,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                         trustedNames = trustedNames,
                         receiveTreeName = settings.receiveTreeName,
                         noticesAsked = settings.noticesAsked,
+                        needsName = false,
+                        naming = false,
+                        nameError = null,
                     )
                 }
                 // The channels exist before the first offer can need one.
@@ -409,7 +492,16 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 refreshReceived()
             }.onFailure { err ->
                 val message = describe(err)
-                _state.update { it.copy(error = message, lastError = message) }
+                _state.update {
+                    if (firstName != null) {
+                        // The first-run screen stays up with the reason; the
+                        // name is already saved, so Try again only retries the
+                        // receiver.
+                        it.copy(naming = false, nameError = message)
+                    } else {
+                        it.copy(error = message, lastError = message)
+                    }
+                }
             }
         }
     }

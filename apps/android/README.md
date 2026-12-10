@@ -10,7 +10,9 @@ computer with the fingerprint that key pins.
 | Path | What it is |
 | --- | --- |
 | `app/src/main/java/dev/flit/android/HomeViewModel.kt` | starts and stops the engine, holds the multicast lock, polls for peers, owns settings, transfers and update state |
-| `app/src/main/java/dev/flit/android/HomeScreen.kt` | the shell: three tabs, the top bar with the Recent capsule, the hold-and-slide dock and the update chip |
+| `app/src/main/java/dev/flit/android/HomeScreen.kt` | the shell: three tabs, the top bar with the Recent capsule, the page transition and the update chip |
+| `app/src/main/java/dev/flit/android/ui/FlitDock.kt` | the floating capsule dock: touch-down lens, 1:1 slide, velocity spring and the three labelled tabs |
+| `app/src/main/java/dev/flit/android/OnboardingScreen.kt` | first run: the one question that names this phone before the receiver starts |
 | `app/src/main/java/dev/flit/android/screens/ReceiveScreen.kt` | the beacon and its state ladder |
 | `app/src/main/java/dev/flit/android/screens/RecentPanel.kt` | the ledger behind the capsule, grouped by day |
 | `app/src/main/java/dev/flit/android/screens/SendScreen.kt` | the six-intent palette and the destination rail |
@@ -36,6 +38,19 @@ Retry. There is no count, no list and no card on the page — the ledger moved
 behind the clock capsule in the header, where it is grouped by day and followed
 by what this session sent.
 
+The three tabs live in one floating glass capsule: 64 dp tall, 20 dp from either
+side and never wider than 410 dp. A finger that lands swells the lens and ticks;
+a slide past touch slop moves it one-to-one and commits the tab on release with
+the finger's velocity. A tap is never consumed, so the tab's own clickable and
+TalkBack keep working. On Android 12 and later the capsule draws the page behind
+it, blurred; below 12 the same tint is the finished look. Nothing else on the
+screen shares the dock's footprint.
+
+A fresh install opens on a name instead of the beacon: one field, a shuffle
+button that asks the Rust core for another two-word name, and **Start receiving**.
+The receiver does not bind until that name is accepted, so the first announce
+already carries it; an install that has a `name` file never sees the screen.
+
 Send is a palette, not a form: Files, Photos, Paste, Message, Folder and App on
 one grid, then the devices, then the tray. The App tile is drawn at full weight
 with a lock badge and a struck-through glyph, and tapping it says apps are still
@@ -49,7 +64,10 @@ Updates, Privacy and About. Notifications are a gate rather than a row of
 suggestions: switching them on asks for the runtime permission, and refusing
 leaves the switch off. The network panel reports discovery as a fact because the
 engine cannot stop announcing without a restart; the update switch and Check now
-are in Updates; Trusted devices and the identity reset are in Privacy.
+are in Updates; Trusted devices and the identity reset are in Privacy. A new
+install defaults to Material You's wallpaper colours on Android 12 and later and
+to Flit green everywhere else; the Appearance card shows the palette in force,
+and a settings file written before the choice existed stays Flit green.
 
 ## Building
 
@@ -106,6 +124,14 @@ gh run download --name flit-android-ffi --dir /tmp/flit-ffi
 cp -r /tmp/flit-ffi/ffi apps/android/app/src/main/java/dev/flit/android/
 cp -r /tmp/flit-ffi/jniLibs apps/android/app/src/main/
 ```
+
+The generated Kotlin is the whole native surface: the first-run screen's
+shuffle calls `randomName()` and the receiver starts with
+`start(dataDir, autoAccept, trusted, firstName)`. Neither is a second protocol:
+the generator is the same one `flit-crypto` uses on a fresh install and writes
+nothing, and the name is saved by `start` before the socket binds. On Windows
+the host library the generator reads is `target\debug\flit_mobile.dll`; the
+Linux and macOS name is in the command above.
 
 A tag builds the release APK instead, signed with the project's key:
 
@@ -227,11 +253,14 @@ hears anyone, which looks exactly like a broken receiver.
 
 ## The name and the fingerprint
 
-On first run the phone picks two words from `flit-crypto`'s lists — `quiet
-heron`, `slate otter` — and stores them in `name` beside `identity.key`. The
-card's **Change** button edits that file; the receiver is restarted afterwards,
-because the announce carries the name the engine started with. A name is a
-label: it can be anything, including something another device already uses.
+On first run the phone asks for a name, with a shuffle button backed by
+`flit-crypto`'s two-word list — `quiet heron`, `slate otter`. The chosen name is
+saved in `name` beside `identity.key` before the receiver binds, so the first
+announce carries it and an install that already has the file never sees the
+question. The card's **Change** button edits that file; the receiver is restarted
+afterwards, because the announce carries the name the engine started with. A
+name is a label: it can be anything, including something another device already
+uses.
 
 Under it the card shows the first 16 hex characters of the fingerprint. That is
 the value the computer pins on the first send, and the only claim about identity

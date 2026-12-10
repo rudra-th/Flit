@@ -43,6 +43,15 @@ impl MobileError {
     }
 }
 
+/// A fresh two-word name for the first-run screen's shuffle button.
+///
+/// The same generator the core uses on first launch, so a shuffled name and a
+/// generated one are the same kind of name. It writes nothing.
+#[uniffi::export]
+pub fn random_name() -> Result<String, MobileError> {
+    flit_crypto::random_name().map_err(|err| MobileError::start(err))
+}
+
 /// One step of a send, flattened for Kotlin.
 ///
 /// A record instead of a variant per event: the UI draws one row with a label,
@@ -207,6 +216,7 @@ impl MobileEngine {
         data_dir: String,
         auto_accept: bool,
         trusted: Vec<String>,
+        first_name: Option<String>,
     ) -> Result<Arc<Self>, MobileError> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -224,9 +234,17 @@ impl MobileEngine {
             .load_or_create()
             .map_err(|err| MobileError::start(format!("cannot keep an identity: {err}")))?;
         let fingerprint = identity.fingerprint();
-        let name = NameFile::beside(&store)
-            .load_or_create()
-            .map_err(|err| MobileError::start(format!("cannot keep a name: {err}")))?;
+        let name_file = NameFile::beside(&store);
+        let name = match first_name {
+            // The first-run screen has already asked; save before the receiver
+            // binds so the one announce already carries the chosen name.
+            Some(chosen) => name_file
+                .save(&chosen)
+                .map_err(|err| MobileError::start(format!("cannot keep a name: {err}")))?,
+            None => name_file
+                .load_or_create()
+                .map_err(|err| MobileError::start(format!("cannot keep a name: {err}")))?,
+        };
 
         let config = EngineConfig {
             alias: name,
@@ -874,5 +892,39 @@ fn source_name(source: flit_discovery::PeerSource) -> &'static str {
         flit_discovery::PeerSource::Multicast => "multicast",
         flit_discovery::PeerSource::Scan => "scan",
         flit_discovery::PeerSource::Manual => "manual",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_random_name_is_announceable() {
+        let name = random_name().unwrap();
+        assert!(!name.trim().is_empty());
+        assert!(name.chars().count() <= flit_crypto::MAX_NAME_CHARS);
+    }
+
+    /// Binds a real receiver, so it is ignored by default: the unit suite must
+    /// not depend on a free port or on multicast being available.
+    #[test]
+    #[ignore = "binds a socket"]
+    fn start_keeps_the_name_it_was_given() {
+        let dir = std::env::temp_dir().join(format!("flit-first-name-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let engine = MobileEngine::start(
+            dir.to_string_lossy().into_owned(),
+            false,
+            Vec::new(),
+            Some("  Blue  Lantern ".to_string()),
+        )
+        .unwrap();
+        assert_eq!(engine.device().alias, "Blue Lantern");
+        let saved = std::fs::read_to_string(dir.join("name")).unwrap();
+        assert_eq!(saved.trim(), "Blue Lantern");
+        engine.stop();
+        drop(engine);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

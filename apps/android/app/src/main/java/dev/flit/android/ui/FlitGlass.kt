@@ -44,22 +44,33 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -179,10 +190,86 @@ private class GrainBrush(private val bitmap: Bitmap) : ShaderBrush() {
 // ------------------------------------------------------------------- glass --
 
 /**
+ * Real backdrop sampling, the one thing Compose cannot do by itself.
+ *
+ * The page records itself into a [GraphicsLayer]; a floating sheet re-draws
+ * that layer offset, clipped to its own shape, through a blur effect. Above API
+ * 31 the dock shows what is actually behind it. Below 31, or when [GlassTrueBlur]
+ * is flipped off, only the tint remains, which is why every call site passes a
+ * tint that is legible on its own.
+ */
+class BackdropState internal constructor(val layer: GraphicsLayer) {
+    /** Where the recorded content starts, in root coordinates. */
+    var origin: Offset = Offset.Zero
+}
+
+@Composable
+fun rememberBackdropState(): BackdropState {
+    val layer = rememberGraphicsLayer()
+    return remember(layer) { BackdropState(layer) }
+}
+
+/**
+ * Attach to the content root whose pixels should appear behind glass. It draws
+ * the content unchanged on the same frame, so recording costs a layer, not a
+ * screenshot.
+ */
+fun Modifier.recordBackdrop(state: BackdropState): Modifier = this
+    .onGloballyPositioned { state.origin = it.positionInRoot() }
+    .drawWithContent {
+        state.layer.record { this@drawWithContent.drawContent() }
+        drawLayer(state.layer)
+    }
+
+/** Single switch: flip to false to fall back to the tint on every device. */
+internal const val GlassTrueBlur = true
+
+/**
+ * Re-draws the recorded content inside this surface, blurred on API 31+. The
+ * tint underneath is always painted, so the fallback is a finished look rather
+ * than a hole.
+ */
+@Composable
+fun BackdropBlur(
+    state: BackdropState,
+    shape: Shape,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    radius: Dp = 8.dp,
+) {
+    val density = LocalDensity.current
+    Box(modifier.clip(shape).background(tint)) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val blurPx = with(density) { radius.toPx() }.coerceAtLeast(0.1f)
+            var localOrigin = remember { Offset.Zero }
+            Canvas(
+                Modifier
+                    .matchParentSize()
+                    .onGloballyPositioned { localOrigin = it.positionInRoot() }
+                    .graphicsLayer {
+                        renderEffect = BlurEffect(blurPx, blurPx, TileMode.Clamp)
+                    },
+            ) {
+                translate(
+                    -localOrigin.x + state.origin.x,
+                    -localOrigin.y + state.origin.y,
+                ) {
+                    drawLayer(state.layer)
+                }
+            }
+        }
+    }
+}
+
+/**
  * One sheet of the material. Two shadows are drawn before the clip, a tight
  * contact and a wide ambient, so the panel sits on the field instead of
  * floating over it. A tint is drawn between the fill and the edge, so a
  * selection wash is a property of the glass rather than paint over it.
+ *
+ * When [backdrop] is present on API 31+, the page's pixels replace the flat
+ * fill: the tint becomes the layer the blur sits on, and the sheen and edge
+ * stay where they were. Below 31, or with no backdrop, the fill is unchanged.
  */
 @Composable
 fun GlassSurface(
@@ -190,6 +277,7 @@ fun GlassSurface(
     thickness: GlassThickness = GlassThickness.Panel,
     shape: Shape = RoundedCornerShape(28.dp),
     tint: Color? = null,
+    backdrop: BackdropState? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val glass = FlitGlassPalette.colors
@@ -205,6 +293,8 @@ fun GlassSurface(
         }
     }
     val edge = if (highContrast) 1.dp else 0.8.dp
+    val live = GlassTrueBlur && backdrop != null &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     Box(modifier) {
         // Compose maps elevation to blur rather than taking a radius, so the
@@ -231,42 +321,61 @@ fun GlassSurface(
                     spotColor = glass.shadowAmbient,
                 ),
         )
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(shape)
-                .background(fill)
-                // The wash that makes a flat fill read as a lit sheet: the top
-                // 40% carries a white sheen, the rest is clear.
-                .background(
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0f to glass.sheenTop,
-                            0.4f to glass.sheenBottom,
-                            1f to glass.sheenBottom,
-                        ),
-                    ),
+                .clip(shape),
+        ) {
+            if (live) {
+                // The page itself, blurred, behind the sheet's own sheen and
+                // edge. The tint is the layer underneath, so a device with no
+                // blur still gets the finished fill below.
+                BackdropBlur(
+                    state = backdrop!!,
+                    shape = RectangleShape,
+                    tint = fill,
+                    modifier = Modifier.matchParentSize(),
+                    radius = 8.dp,
                 )
-                .then(if (tint == null) Modifier else Modifier.background(tint))
-                .drawBehind {
-                    // A 4% inner shadow along the bottom edge: the sheet has
-                    // thickness, and the edge it rests on is the dark one.
-                    drawRect(
-                        brush = Brush.verticalGradient(
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (live) Modifier else Modifier.background(fill))
+                    // The wash that makes a flat fill read as a lit sheet: the
+                    // top 40% carries a white sheen, the rest is clear.
+                    .background(
+                        Brush.verticalGradient(
                             colorStops = arrayOf(
-                                0.82f to Color.Transparent,
-                                1f to Color.Black.copy(alpha = FlitValues.InnerShadowAlpha),
+                                0f to glass.sheenTop,
+                                0.4f to glass.sheenBottom,
+                                1f to glass.sheenBottom,
                             ),
                         ),
                     )
-                }
-                .border(
-                    edge,
-                    Brush.verticalGradient(listOf(glass.edgeTop, glass.edgeBottom)),
-                    shape,
-                ),
-            content = content,
-        )
+                    .then(if (tint == null) Modifier else Modifier.background(tint))
+                    .drawBehind {
+                        // A 4% inner shadow along the bottom edge: the sheet has
+                        // thickness, and the edge it rests on is the dark one.
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.82f to Color.Transparent,
+                                    1f to Color.Black.copy(
+                                        alpha = FlitValues.InnerShadowAlpha,
+                                    ),
+                                ),
+                            ),
+                        )
+                    }
+                    .border(
+                        edge,
+                        Brush.verticalGradient(listOf(glass.edgeTop, glass.edgeBottom)),
+                        shape,
+                    ),
+                content = content,
+            )
+        }
     }
 }
 

@@ -155,6 +155,50 @@ internal fun RefreshGlyph(tint: Color) {
     }
 }
 
+/** Two arrows crossing: another name, another order. */
+@Composable
+internal fun ShuffleGlyph(tint: Color) {
+    Canvas(Modifier.size(20.dp)) {
+        val stroke = 1.7.dp.toPx()
+        val w = size.width
+        val h = size.height
+
+        val upper = Path().apply {
+            moveTo(w * 0.08f, h * 0.72f)
+            lineTo(w * 0.30f, h * 0.72f)
+            cubicTo(w * 0.48f, h * 0.72f, w * 0.55f, h * 0.28f, w * 0.72f, h * 0.28f)
+            lineTo(w * 0.80f, h * 0.28f)
+        }
+        val lower = Path().apply {
+            moveTo(w * 0.08f, h * 0.28f)
+            lineTo(w * 0.30f, h * 0.28f)
+            cubicTo(w * 0.48f, h * 0.28f, w * 0.55f, h * 0.72f, w * 0.72f, h * 0.72f)
+            lineTo(w * 0.80f, h * 0.72f)
+        }
+        drawPath(upper, tint, style = Stroke(width = stroke, cap = StrokeCap.Round))
+        drawPath(lower, tint, style = Stroke(width = stroke, cap = StrokeCap.Round))
+
+        fun head(y: Float) {
+            drawLine(
+                color = tint,
+                start = Offset(w * 0.66f, y - h * 0.11f),
+                end = Offset(w * 0.81f, y),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+            drawLine(
+                color = tint,
+                start = Offset(w * 0.66f, y + h * 0.11f),
+                end = Offset(w * 0.81f, y),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+        }
+        head(h * 0.28f)
+        head(h * 0.72f)
+    }
+}
+
 /** An arrow pointing back into the app. */
 @Composable
 internal fun BackGlyph(tint: Color) {

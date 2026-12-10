@@ -100,16 +100,9 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** The three panels: this phone's presence, sending something, and the device. */
-private enum class FlitTab(val label: String) {
-    Receive("Receive"),
-    Send("Send"),
-    Settings("Settings"),
-}
-
 /**
  * Space the floating tab bar needs at the bottom of a scrolling list. The bar
- * is 64 dp, sits 12 dp above the navigation inset and is inset 20 dp from the
+ * is 64 dp, sits 6 dp above the navigation inset and is inset 20 dp from the
  * sides; a list that ends at the screen edge would hide its last row under it.
  */
 internal object FlitInsets {
@@ -326,6 +319,9 @@ fun HomeScreen(
     }
 
     val active = FlitTab.valueOf(tab)
+    // The page records itself so the dock can sample it. The floating stack is
+    // a sibling and stays outside this layer.
+    val backdrop = rememberBackdropState()
     val receiveScroll = rememberScrollState()
     val sendList = rememberLazyListState()
     val settingsList = rememberLazyListState()
@@ -407,7 +403,11 @@ fun HomeScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         FrostField()
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .recordBackdrop(backdrop),
+        ) {
             TopBar(
                 title = active.label,
                 scroll = barScroll,
@@ -536,9 +536,7 @@ fun HomeScreen(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 12.dp),
+                .fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             // The notice remembers its last sentence through the exit, so the
@@ -549,6 +547,7 @@ fun HomeScreen(
             }
             AnimatedVisibility(
                 visible = chipUpdate != null,
+                modifier = Modifier.padding(horizontal = 20.dp),
                 enter = if (stripReduceMotion) {
                     fadeIn(tween(120))
                 } else {
@@ -572,6 +571,7 @@ fun HomeScreen(
 
             AnimatedVisibility(
                 visible = showStrip,
+                modifier = Modifier.padding(horizontal = 20.dp),
                 enter = if (stripReduceMotion) {
                     fadeIn(tween(120))
                 } else {
@@ -613,9 +613,10 @@ fun HomeScreen(
                 }
             }
 
-            BottomBar(
+            FlitDock(
                 active = active,
                 haptics = state.haptics,
+                backdrop = backdrop,
                 onSelect = { tab = it.name },
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -897,322 +898,6 @@ private fun RecentCapsule(compact: Boolean, onClick: () -> Unit) {
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.ink2,
                     )
-                }
-            }
-        }
-    }
-}
-
-
-// ------------------------------------------------------------- bottom bar --
-
-/**
- * The app's one piece of chrome, and now its one direct-manipulation surface.
- *
- * A tap is still the whole interaction: three equal slots, a wash pill, a
- * glyph over a label. A hold is an addition, not a toll: after the platform's
- * long-press, the bar compresses, the current glyph lifts into a lens that
- * tracks the finger, and crossing a slot lights that slot and ticks once.
- * Release settles the lens into the slot and switches; pulling more than
- * 48 dp above the bar cancels and leaves the tab where it was.
- *
- * The lens is drawn as a sibling of the glass, so it can float above the bar
- * without the parent reserving its height, and it is cleared from semantics so
- * TalkBack still sees exactly three tabs.
- */
-@Composable
-private fun BottomBar(
-    active: FlitTab,
-    haptics: Boolean,
-    onSelect: (FlitTab) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = FlitPalette.colors
-    val accent = MaterialTheme.colorScheme.primary
-    val reduceMotion = rememberReduceMotion()
-    val view = LocalView.current
-    val scope = rememberCoroutineScope()
-    val density = LocalDensity.current
-
-    val barHeight = 68.dp
-    val innerInset = 6.dp
-    val insetPx = with(density) { innerInset.toPx() }
-    val liftPx = with(density) { (barHeight + 14.dp).toPx() }
-    val cancelPx = with(density) { 48.dp.toPx() }
-
-    var widthPx by remember { mutableFloatStateOf(0f) }
-    var holding by remember { mutableStateOf(false) }
-    var settling by remember { mutableStateOf(false) }
-    var canceled by remember { mutableStateOf(false) }
-    var target by remember { mutableIntStateOf(active.ordinal) }
-    var lensX by remember { mutableFloatStateOf(0f) }
-
-    val slotPx = ((widthPx - insetPx * 2f) / FlitTab.entries.size).coerceAtLeast(1f)
-    val targetTab = FlitTab.entries[target.coerceIn(0, FlitTab.entries.lastIndex)]
-
-    val barScale by animateFloatAsState(
-        targetValue = if (holding && !reduceMotion) 0.985f else 1f,
-        animationSpec = if (reduceMotion) {
-            snap()
-        } else {
-            spring(dampingRatio = 0.9f, stiffness = 900f)
-        },
-        label = "dock-press",
-    )
-    val lensScale by animateFloatAsState(
-        targetValue = when {
-            settling -> 0.86f
-            holding && !reduceMotion -> 1.12f
-            else -> 1f
-        },
-        animationSpec = if (reduceMotion) snap() else tween(160),
-        label = "dock-lens-scale",
-    )
-    val lensAlpha by animateFloatAsState(
-        targetValue = if (holding || settling) 1f else 0f,
-        animationSpec = tween(if (reduceMotion) 0 else 120),
-        label = "dock-lens-alpha",
-    )
-
-    Box(
-        modifier = modifier
-            .height(barHeight)
-            .onSizeChanged { widthPx = it.width.toFloat() }
-            .pointerInput(active, haptics, reduceMotion, widthPx) {
-                if (widthPx <= 0f) return@pointerInput
-                val slot = ((widthPx - insetPx * 2f) / FlitTab.entries.size)
-                    .coerceAtLeast(1f)
-                var startY = 0f
-
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { start ->
-                        holding = true
-                        settling = false
-                        canceled = false
-                        target = GlassMath.dockIndex(
-                            x = start.x,
-                            inset = insetPx,
-                            slotWidth = slot,
-                            count = FlitTab.entries.size,
-                        )
-                        lensX = start.x.coerceIn(insetPx, widthPx - insetPx)
-                        startY = start.y
-                        if (haptics) FlitHaptics.longPress(view)
-                    },
-                    onDrag = { change, _ ->
-                        if (holding && !canceled) {
-                            if (GlassMath.dockCancel(change.position.y - startY, cancelPx)) {
-                                canceled = true
-                                holding = false
-                                target = active.ordinal
-                            } else {
-                                lensX = change.position.x.coerceIn(insetPx, widthPx - insetPx)
-                                val next = GlassMath.dockIndex(
-                                    x = change.position.x,
-                                    inset = insetPx,
-                                    slotWidth = slot,
-                                    count = FlitTab.entries.size,
-                                )
-                                if (next != target) {
-                                    target = next
-                                    if (haptics) FlitHaptics.scrub(view)
-                                }
-                            }
-                        }
-                    },
-                    onDragEnd = {
-                        if (canceled || !holding) {
-                            holding = false
-                            settling = false
-                            canceled = false
-                            target = active.ordinal
-                        } else {
-                            val destination = FlitTab.entries[
-                                target.coerceIn(0, FlitTab.entries.lastIndex)
-                            ]
-                            if (reduceMotion) {
-                                holding = false
-                                target = destination.ordinal
-                                onSelect(destination)
-                            } else {
-                                settling = true
-                                val center = insetPx + slot * (destination.ordinal + 0.5f)
-                                scope.launch {
-                                    animate(
-                                        initialValue = lensX,
-                                        targetValue = center,
-                                        animationSpec = tween(160),
-                                    ) { value, _ -> lensX = value }
-                                    holding = false
-                                    settling = false
-                                    target = destination.ordinal
-                                    onSelect(destination)
-                                }
-                            }
-                        }
-                    },
-                    onDragCancel = {
-                        holding = false
-                        settling = false
-                        canceled = false
-                        target = active.ordinal
-                    },
-                )
-            },
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = barScale
-                    scaleY = barScale
-                },
-        ) {
-            GlassSurface(
-                modifier = Modifier.fillMaxSize(),
-                thickness = GlassThickness.Chrome,
-                shape = CircleShape,
-            ) {
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerInset),
-                ) {
-                    val itemWidth = maxWidth / FlitTab.entries.size
-                    val pillX by animateDpAsState(
-                        targetValue = itemWidth * (if (holding) target else active.ordinal),
-                        animationSpec = if (reduceMotion) {
-                            snap()
-                        } else {
-                            spring(dampingRatio = 0.78f, stiffness = 560f)
-                        },
-                        label = "tab-pill",
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .offset(x = pillX)
-                            .width(itemWidth)
-                            .fillMaxHeight()
-                            .graphicsLayer {
-                                val center = insetPx + slotPx * (target + 0.5f)
-                                scaleX = if (holding && !reduceMotion) {
-                                    1f + 0.12f * (
-                                        abs(lensX - center) / (slotPx / 2f)
-                                        ).coerceAtMost(1f)
-                                } else {
-                                    1f
-                                }
-                            }
-                            .clip(CircleShape)
-                            .background(accent.copy(alpha = 0.10f)),
-                    )
-
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        FlitTab.entries.forEach { item ->
-                            val selected = item == active
-                            val focus = holding && item == targetTab
-                            val tint by animateColorAsState(
-                                targetValue = if (
-                                    (holding && focus) || (!holding && selected)
-                                ) {
-                                    accent
-                                } else {
-                                    colors.ink3
-                                },
-                                animationSpec = if (reduceMotion) snap() else tween(160),
-                                label = "tab-${item.name}",
-                            )
-                            val glyphScale by animateFloatAsState(
-                                targetValue = if (focus && !reduceMotion) 1.08f else 1f,
-                                animationSpec = if (reduceMotion) {
-                                    snap()
-                                } else {
-                                    spring(dampingRatio = 0.8f, stiffness = 700f)
-                                },
-                                label = "tab-scale-${item.name}",
-                            )
-
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    // Three tabs, one selected: without the
-                                    // selected state TalkBack cannot say which
-                                    // panel is the current one.
-                                    .pressSelect(
-                                        selected = selected,
-                                        role = Role.Tab,
-                                        onClick = { if (!holding) onSelect(item) },
-                                    ),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
-                            ) {
-                                Box(
-                                    modifier = Modifier.graphicsLayer {
-                                        scaleX = glyphScale
-                                        scaleY = glyphScale
-                                    },
-                                ) {
-                                    when (item) {
-                                        FlitTab.Receive -> RadarGlyph(tint = tint)
-                                        FlitTab.Send -> SendGlyph(tint = tint)
-                                        FlitTab.Settings -> SlidersGlyph(tint = tint)
-                                    }
-                                }
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = item.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = tint,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (holding || settling || lensAlpha > 0.01f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .offset {
-                        IntOffset(
-                            x = (lensX - 28.dp.toPx()).roundToInt(),
-                            y = -liftPx.roundToInt(),
-                        )
-                    }
-                    .size(56.dp)
-                    .graphicsLayer {
-                        alpha = lensAlpha
-                        scaleX = lensScale
-                        scaleY = lensScale
-                    }
-                    .clearAndSetSemantics { },
-            ) {
-                GlassSurface(
-                    modifier = Modifier.fillMaxSize(),
-                    thickness = GlassThickness.Lens,
-                    shape = CircleShape,
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        when (targetTab) {
-                            FlitTab.Receive -> RadarGlyph(tint = accent)
-                            FlitTab.Send -> SendGlyph(tint = accent)
-                            FlitTab.Settings -> SlidersGlyph(tint = accent)
-                        }
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = targetTab.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = accent,
-                        )
-                    }
                 }
             }
         }

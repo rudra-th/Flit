@@ -320,6 +320,11 @@ internal fun SettingsScreen(
                     modifier = Modifier.padding(top = 12.dp),
                 )
                 val youAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                // What the app is actually drawing with, not what the file
+                // says: below Android 12 a stored Material You choice cannot
+                // be honoured, and the card must show the palette in front of
+                // the person rather than a selection that never applied.
+                val effective = if (youAvailable) state.design else Design.DEFAULT
                 val glass = FlitGlassPalette.colors
                 val scheme = MaterialTheme.colorScheme
                 Row(
@@ -330,9 +335,9 @@ internal fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     DesignTile(
-                        title = "Flit",
-                        detail = "Frosted glass, the same on every phone",
-                        selected = state.design != Design.MATERIAL_YOU,
+                        title = "Flit green",
+                        detail = "The same green on every phone, frosted glass.",
+                        selected = effective != Design.MATERIAL_YOU,
                         swatch = listOf(
                             glass.bloomA.copy(alpha = 1f),
                             glass.bloomB.copy(alpha = 1f),
@@ -347,7 +352,7 @@ internal fun SettingsScreen(
                         } else {
                             "Needs Android 12 or later; this phone keeps Flit's colours."
                         },
-                        selected = state.design == Design.MATERIAL_YOU && youAvailable,
+                        selected = effective == Design.MATERIAL_YOU && youAvailable,
                         enabled = youAvailable,
                         swatch = listOf(
                             scheme.primary,
