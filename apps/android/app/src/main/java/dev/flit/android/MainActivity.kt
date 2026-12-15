@@ -76,7 +76,8 @@ class MainActivity : ComponentActivity() {
                 } else {
                     HomeScreen(
                         state = state,
-                        onRefresh = home::refreshAll,
+                        onLookAgain = { home.lookAround(force = true) },
+                        onLookAround = { home.lookAround() },
                         onRestartEngine = home::start,
                         onRename = home::rename,
                         onNoticeShown = home::clearNotice,

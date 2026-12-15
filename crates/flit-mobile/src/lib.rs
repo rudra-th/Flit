@@ -14,8 +14,8 @@ use std::{
 
 use flit_api::{DeviceType, Direction, ItemKind, Phase};
 use flit_core::{
-    DiscoveryState, Engine, EngineConfig, Event, OfferId, OfferOutcome, ShareTarget, TransferId,
-    collect_targets,
+    DiscoveryState, Engine, EngineConfig, Event, OfferId, OfferOutcome, PeerView, ShareTarget,
+    TransferId, collect_targets,
 };
 use flit_crypto::{IdentityFile, NameFile};
 use tokio::sync::broadcast::error::RecvError;
@@ -292,14 +292,25 @@ impl MobileEngine {
         self.runtime
             .block_on(self.engine.peers())
             .into_iter()
-            .map(|peer| PeerInfo {
-                device_id: peer.device_id,
-                alias: peer.alias,
-                fingerprint: peer.fingerprint,
-                addr: peer.addr.to_string(),
-                device_type: device_type_name(peer.device_type).to_string(),
-                source: source_name(peer.source).to_string(),
+            .map(peer_info)
+            .collect()
+    }
+
+    /// Scan the local subnets once and return what is listed afterwards.
+    ///
+    /// The fallback for a Wi-Fi network that filters multicast. It blocks for
+    /// as long as the scan budget can take, so the screen calls it when a
+    /// person asks to look again or opens Send with nobody listed. The shell
+    /// decides whether the phone is on a network worth scanning; this method
+    /// does exactly what it says.
+    pub fn look_around(&self) -> Vec<PeerInfo> {
+        self.runtime
+            .block_on(async {
+                self.engine.look_around().await;
+                self.engine.peers().await
             })
+            .into_iter()
+            .map(peer_info)
             .collect()
     }
 
@@ -892,6 +903,17 @@ fn source_name(source: flit_discovery::PeerSource) -> &'static str {
         flit_discovery::PeerSource::Multicast => "multicast",
         flit_discovery::PeerSource::Scan => "scan",
         flit_discovery::PeerSource::Manual => "manual",
+    }
+}
+
+fn peer_info(peer: PeerView) -> PeerInfo {
+    PeerInfo {
+        device_id: peer.device_id,
+        alias: peer.alias,
+        fingerprint: peer.fingerprint,
+        addr: peer.addr.to_string(),
+        device_type: device_type_name(peer.device_type).to_string(),
+        source: source_name(peer.source).to_string(),
     }
 }
 

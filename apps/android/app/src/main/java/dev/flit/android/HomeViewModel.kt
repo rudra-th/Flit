@@ -4,8 +4,10 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.net.wifi.WifiManager
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.text.format.Formatter
 import androidx.core.content.pm.PackageInfoCompat
@@ -91,6 +93,8 @@ data class HomeState(
     /** One sentence to show once, then clear. */
     val notice: String? = null,
     val refreshing: Boolean = false,
+    /** A manual subnet scan is running, which is what the look-again spinner means. */
+    val looking: Boolean = false,
     /**
      * A folder is being counted or copied, and this is what to say meanwhile.
      * The tray shows it instead of its action row, so nothing looks idle while
@@ -299,6 +303,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private var engine: MobileEngine? = null
     private var multicast: WifiManager.MulticastLock? = null
     private var poller: Job? = null
+    /** Uptime of the last subnet scan, so automatic looks stay rare. */
+    private var lastLookAt = 0L
     /**
      * Bumped whenever a share is written from outside the poller. A poll that
      * started before the change carries the old number, so its answer cannot
@@ -490,6 +496,14 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 listenOffers(open)
                 poll()
                 refreshReceived()
+                // If multicast is filtered here, a launch would otherwise sit
+                // on an empty peer list forever. One scan after the screen
+                // settles is the fallback; lookAround throttles and checks
+                // that this is a Wi-Fi or Ethernet link first.
+                viewModelScope.launch {
+                    delay(START_LOOK_DELAY_MS)
+                    if (_state.value.peers.isEmpty()) lookAround()
+                }
             }.onFailure { err ->
                 val message = describe(err)
                 _state.update {
@@ -581,6 +595,53 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshAll() {
         refresh()
         refreshReceived()
+    }
+
+    /**
+     * Look for devices the fast path could not hear.
+     *
+     * Multicast is the engine's fast path, and on a network that filters it
+     * the peer table stays empty forever. The scan dials the local subnet once
+     * and asks each address who it is, so "Look again" finally looks. Automatic
+     * calls are throttled; a tap goes through unless a scan is already running.
+     */
+    fun lookAround(force: Boolean = false) {
+        val open = engine ?: return
+        if (_state.value.looking) return
+        val now = SystemClock.elapsedRealtime()
+        if (!force && now - lastLookAt < LOOK_GAP_MS) return
+        if (!onLocalNetwork()) {
+            if (force) {
+                _state.update {
+                    it.copy(notice = "Looking around needs Wi-Fi. Send to an address instead.")
+                }
+            }
+            return
+        }
+        lastLookAt = now
+        _state.update { it.copy(looking = true) }
+        viewModelScope.launch {
+            val found = withContext(Dispatchers.IO) { runCatching { open.lookAround() } }
+            found.onSuccess { peers ->
+                _state.update { it.copy(peers = peers, looking = false) }
+            }.onFailure { err ->
+                _state.update { it.copy(looking = false, notice = describe(err)) }
+            }
+        }
+    }
+
+    /** Whether Wi-Fi or Ethernet is up: the only links worth scanning for peers. */
+    private fun onLocalNetwork(): Boolean {
+        val manager = getApplication<Application>()
+            .getSystemService(ConnectivityManager::class.java) ?: return false
+        fun carriesLan(capabilities: NetworkCapabilities?): Boolean =
+            capabilities != null && (
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                )
+        if (carriesLan(manager.getNetworkCapabilities(manager.activeNetwork))) return true
+        // A VPN owns the active network; the Wi-Fi underneath is still there.
+        return manager.allNetworks.any { carriesLan(manager.getNetworkCapabilities(it)) }
     }
 
     private fun poll() {
@@ -2291,6 +2352,12 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         /** Discovery announces every second; two seconds keeps the list fresh. */
         const val POLL_MS = 2_000L
+
+        /** How long after the receiver starts before one automatic scan. */
+        const val START_LOOK_DELAY_MS = 4_000L
+
+        /** Automatic scans are rare; a scan is a burst of dials, not a poll. */
+        const val LOOK_GAP_MS = 12_000L
 
         /** How long the undo offer stays on screen before the delete commits. */
         const val UNDO_MS = 5_000L

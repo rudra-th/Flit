@@ -122,7 +122,8 @@ internal object FlitInsets {
 @Composable
 fun HomeScreen(
     state: HomeState,
-    onRefresh: () -> Unit,
+    onLookAgain: () -> Unit,
+    onLookAround: () -> Unit,
     onRestartEngine: () -> Unit,
     onRename: (String) -> Unit,
     onNoticeShown: () -> Unit,
@@ -481,7 +482,8 @@ fun HomeScreen(
                                 }
                             },
                             onAppLocked = { onSay("Apps are still being built.") },
-                            onLookAgain = onRefresh,
+                            onLookAgain = onLookAgain,
+                            onLookAround = onLookAround,
                             onAddress = { addressing = true },
                             onShare = {
                                 sharingPicked = true

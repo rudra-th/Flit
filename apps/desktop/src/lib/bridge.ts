@@ -55,6 +55,8 @@ export interface FlitBridge {
   /** Change the name other devices see. The shell restarts to announce it. */
   rename(name: string): Promise<string>;
   peers(): Promise<Peer[]>;
+  /** Scan the local subnets once, then return the devices that answered. */
+  lookAround(): Promise<Peer[]>;
   /** Remembered devices and live peers, pinned first. */
   devices(): Promise<Device[]>;
   /** Pin or unpin a device. Pinning creates the record that outlives a restart. */
@@ -135,6 +137,7 @@ const shell: FlitBridge = {
     invoke<Applied>("set_ports", { control, discovery }),
   rename: (name) => invoke<string>("rename", { name }),
   peers: () => invoke<Peer[]>("peers"),
+  lookAround: () => invoke<Peer[]>("look_around"),
   devices: () => invoke<Device[]>("devices"),
   pinDevice: (device, pinned) =>
     invoke<void>("pin_device", {

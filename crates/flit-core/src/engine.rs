@@ -24,7 +24,7 @@ use std::{
 use flit_api::{DeviceType, Direction, Info, ItemKind, ManifestItem, Phase};
 use flit_client::{Client, ClientError, FileOutcome, SavedFile, SendProgress, SendTarget};
 use flit_crypto::Identity;
-use flit_discovery::{Discovery, DiscoveryConfig, Peer, PeerSource, announce_for};
+use flit_discovery::{Discovery, DiscoveryConfig, Peer, PeerSource, ScanReport, announce_for};
 use flit_server::{
     BrowserShare, Offer, OfferDecision, OfferGate, ReceiveFailureSink, ReceiveProgressSink,
     ReceiveSink, Received, SHARE_PORT, Server, ServerConfig, ServerError, ShareError, ShareFile,
@@ -1110,6 +1110,22 @@ impl Engine {
             .collect();
         peers.sort_by_key(|peer| (peer.alias.to_lowercase(), peer.device_id.clone()));
         peers
+    }
+
+    /// Scan this machine's subnets once and fold every answer into the table.
+    ///
+    /// Multicast is the fast path. This is the second path from the discovery
+    /// design, for the networks that filter it: each private address gets one
+    /// short TLS dial and a peer that answers is listed exactly as if its
+    /// announce had arrived. It can take as long as the scan budget, so a shell
+    /// calls it when a person asks to look again or opens a page with nobody
+    /// listed, never on a heartbeat.
+    pub async fn look_around(&self) -> ScanReport {
+        let discovery = self.inner.discovery.lock().await;
+        let Some(discovery) = discovery.as_ref() else {
+            return ScanReport::default();
+        };
+        discovery.scan().await
     }
 
     /// Find one visible device by id.

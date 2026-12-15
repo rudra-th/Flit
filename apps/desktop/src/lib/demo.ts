@@ -635,6 +635,10 @@ export function createDemo(): FlitBridge {
       return [...peers.values()];
     },
 
+    async lookAround() {
+      return [...peers.values()];
+    },
+
     async devices() {
       return deviceRows();
     },

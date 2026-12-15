@@ -41,6 +41,7 @@ fn main() {
             commands::set_ports,
             commands::rename,
             commands::peers,
+            commands::look_around,
             commands::devices,
             commands::pin_device,
             commands::trust_device,

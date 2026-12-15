@@ -260,6 +260,24 @@ pub async fn peers(shell: State<'_, Shell>) -> Result<Vec<Peer>, String> {
         .collect())
 }
 
+/// Scan the local subnets once and return everyone who answered.
+///
+/// The fallback for a network that filters multicast. It can take as long as
+/// the scan budget, so the window calls it on launch with nobody listed and
+/// when a person asks to look again, not on a poll.
+#[tauri::command]
+pub async fn look_around(shell: State<'_, Shell>) -> Result<Vec<Peer>, String> {
+    shell.inner.engine.look_around().await;
+    Ok(shell
+        .inner
+        .engine
+        .peers()
+        .await
+        .iter()
+        .map(Peer::from)
+        .collect())
+}
+
 /// Past sends, newest first.
 #[tauri::command]
 pub async fn history(shell: State<'_, Shell>) -> Result<Vec<HistoryEntry>, String> {

@@ -333,6 +333,29 @@ export default function App() {
     }
   }, []);
 
+  // Multicast is the fast path, and on a network that filters it nobody is
+  // listed and the window looks broken. One scan shortly after launch is the
+  // fallback the protocol already defines. It is skipped when an announce has
+  // already arrived, and the scan has its own budget, so this cannot become a
+  // poll.
+  const lookedOnStart = useRef(false);
+  useEffect(() => {
+    if (bridge === null || lookedOnStart.current) return;
+    lookedOnStart.current = true;
+    const timer = window.setTimeout(() => {
+      const live = bridgeRef.current;
+      if (live === null || Object.keys(peersRef.current).length > 0) return;
+      void live
+        .lookAround()
+        .then((list) => {
+          setPeers(Object.fromEntries(list.map((peer) => [peer.deviceId, peer])));
+          return refreshDevices();
+        })
+        .catch((error) => console.warn("the scan could not run", error));
+    }, 3_500);
+    return () => window.clearTimeout(timer);
+  }, [bridge, refreshDevices]);
+
   /** A burst of announces becomes one read, not one per device. */
   const deviceRefresh = useRef<number | undefined>(undefined);
   const scheduleDevices = useCallback(() => {

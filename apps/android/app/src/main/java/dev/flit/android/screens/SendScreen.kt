@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -52,9 +52,10 @@ import dev.flit.android.ui.*
 // ------------------------------------------------------------------- Send --
 
 /**
- * The palette of intents: a short rail of destinations, then six ways to put
- * something on it. A destination is chosen first or last; nothing in the grid
- * needs one, because staging and sending are still two decisions.
+ * The composer: choose who, choose what, send. A short rail of destinations
+ * sits at the top, one glass sheet holds every way to add something (files
+ * first, the quick intents beneath it), and the rarer routes sit together in
+ * a quiet card at the foot.
  *
  * The tray itself is no longer here. Anything staged is drawn by the shell as
  * a mini player above the dock, so leaving Send does not throw the payload
@@ -75,13 +76,18 @@ internal fun SendScreen(
     onPaste: () -> Unit,
     onAppLocked: () -> Unit,
     onLookAgain: () -> Unit,
+    onLookAround: () -> Unit,
     onAddress: () -> Unit,
     onShare: () -> Unit,
     onStopShare: () -> Unit,
     onOpenTray: () -> Unit,
 ) {
-    val colors = FlitPalette.colors
-    val accent = MaterialTheme.colorScheme.primary
+    // Opening Send with nobody listed is the moment the fallback matters: on
+    // a network that filters multicast, one bounded scan finds the computer
+    // the fast path could not hear. The view model throttles this.
+    LaunchedEffect(Unit) {
+        if (state.peers.isEmpty() && state.device != null) onLookAround()
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -106,111 +112,50 @@ internal fun SendScreen(
             }
         }
 
-        item(key = "to") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 18.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "To",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.ink3,
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = when {
-                        state.manual != null -> "by address"
-                        state.peers.isEmpty() -> "nothing yet"
-                        state.peers.size == 1 -> "1 device"
-                        else -> "${state.peers.size} devices"
-                    },
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = colors.ink3,
-                )
-            }
-        }
-
-        item(key = "rail") {
-            DestinationRail(
-                peers = state.peers,
-                selected = state.selected,
-                manual = state.manual,
-                refreshing = state.refreshing,
-                railFocusAt = railFocusAt,
-                onToggle = onToggle,
-                onAddress = onAddress,
-                onLookAgain = onLookAgain,
-            )
-        }
-
-        item(key = "palette") {
-            IntentGrid(
-                onFiles = onPickFiles,
-                onPhotos = onPickPhotos,
-                onText = onText,
-                onPaste = onPaste,
-                onFolder = onAddFolder,
-                onApp = onAppLocked,
-            )
-        }
-
-        if (state.payload.isNotEmpty()) {
-            item(key = "staged") {
-                val count = if (state.payload.size == 1) {
-                    "1 item staged"
-                } else {
-                    "${state.payload.size} items staged"
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp)
-                        .heightIn(min = 48.dp)
-                        .pressClick(
-                            onClickLabel = "Open what is staged",
-                            role = Role.Button,
-                            onClick = onOpenTray,
-                        ),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = count,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.ink3,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        text = "Review",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = accent,
-                    )
-                }
-            }
-        }
-
         if (state.device != null) {
-            if (state.peers.isNotEmpty() || state.manual != null) {
-                item(key = "address") {
-                    PaletteAction(
-                        label = "Send to an address",
-                        onClick = onAddress,
+            item(key = "to") {
+                DestinationRail(
+                    peers = state.peers,
+                    selected = state.selected,
+                    manual = state.manual,
+                    looking = state.looking,
+                    railFocusAt = railFocusAt,
+                    onToggle = onToggle,
+                    onAddress = onAddress,
+                    onLookAgain = onLookAgain,
+                )
+            }
+
+            item(key = "compose") {
+                IntentCard(
+                    onFiles = onPickFiles,
+                    onPhotos = onPickPhotos,
+                    onText = onText,
+                    onPaste = onPaste,
+                    onFolder = onAddFolder,
+                    onApp = onAppLocked,
+                )
+            }
+
+            if (state.payload.isNotEmpty()) {
+                item(key = "staged") {
+                    StagedRow(
+                        count = state.payload.size,
+                        onOpenTray = onOpenTray,
                     )
                 }
             }
-            if (share == null) {
-                item(key = "browser") {
-                    PaletteAction(
-                        label = if (state.sharing) {
-                            "Opening a browser share\u2026"
-                        } else {
-                            "Share with a browser"
-                        },
-                        enabled = !state.sharing,
-                        onClick = onShare,
+
+            val canAddress = state.peers.isNotEmpty() || state.manual != null
+            val canShare = share == null
+            if (canAddress || canShare) {
+                item(key = "other-ways") {
+                    OtherWaysCard(
+                        canAddress = canAddress,
+                        canShare = canShare,
+                        sharing = state.sharing,
+                        onAddress = onAddress,
+                        onShare = onShare,
                     )
                 }
             }
@@ -221,16 +166,16 @@ internal fun SendScreen(
 // -------------------------------------------------------------- rail --
 
 /**
- * The destination rail. It is deliberately shorter than the palette: a
- * destination is a name and a state, not a page. The look-again button trails
- * the cards, and at zero peers the rail becomes one card that says what to do.
+ * The destinations, under one small heading. Each one is a compact chip: two
+ * initials, a name and a state. With nobody nearby the rail becomes a single
+ * card that says what is true and offers the fallback scan.
  */
 @Composable
 private fun DestinationRail(
     peers: List<PeerInfo>,
     selected: List<String>,
     manual: ManualTarget?,
-    refreshing: Boolean,
+    looking: Boolean,
     railFocusAt: Int,
     onToggle: (String) -> Unit,
     onAddress: () -> Unit,
@@ -244,9 +189,17 @@ private fun DestinationRail(
         if (railFocusAt > 0) rail.animateScrollToItem(0)
     }
 
+    val count = when {
+        manual != null -> "by address"
+        peers.isEmpty() -> "nothing yet"
+        peers.size == 1 -> "1 device"
+        else -> "${peers.size} devices"
+    }
+    SectionHeading(title = "To", trailing = count)
+
     if (peers.isEmpty() && manual == null) {
         NoPeersCard(
-            refreshing = refreshing,
+            looking = looking,
             onAddress = onAddress,
             onLookAgain = onLookAgain,
         )
@@ -260,7 +213,7 @@ private fun DestinationRail(
     ) {
         if (manual != null) {
             item(key = "manual") {
-                DestinationCard(
+                DestinationChip(
                     alias = "By address",
                     status = manual.addr,
                     selected = true,
@@ -269,7 +222,7 @@ private fun DestinationRail(
             }
         }
         items(peers, key = { it.deviceId }) { peer ->
-            DestinationCard(
+            DestinationChip(
                 alias = peer.alias,
                 status = if (peer.source == "manual") "Added" else "Ready",
                 selected = peer.deviceId in selected,
@@ -277,14 +230,14 @@ private fun DestinationRail(
             )
         }
         item(key = "look-again") {
-            LookAgainButton(refreshing = refreshing, onClick = onLookAgain)
+            LookAgainButton(looking = looking, onClick = onLookAgain)
         }
     }
 }
 
-/** One destination: two initials, a name, and whether it is ready. */
+/** One destination: initials, name, state, and a check when it is chosen. */
 @Composable
-private fun DestinationCard(
+private fun DestinationChip(
     alias: String,
     status: String,
     selected: Boolean,
@@ -293,9 +246,9 @@ private fun DestinationCard(
     val colors = FlitPalette.colors
     val accent = MaterialTheme.colorScheme.primary
     val view = LocalView.current
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(20.dp)
 
-    Box(modifier = Modifier.width(92.dp).height(112.dp)) {
+    Box(modifier = Modifier.width(148.dp).height(64.dp)) {
         GlassSurface(
             modifier = Modifier
                 .fillMaxSize()
@@ -311,39 +264,53 @@ private fun DestinationCard(
             shape = shape,
             tint = if (selected) accent.copy(alpha = 0.14f) else null,
         ) {
-            Column(
+            Row(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .padding(start = 10.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Monogram(name = alias, size = 34)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = alias,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(3.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .background(
-                                if (selected) accent else colors.ink3.copy(alpha = 0.55f),
-                                CircleShape,
-                            ),
-                    )
-                    Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(9.dp))
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = status,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.ink3,
+                        text = alias,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    Spacer(Modifier.height(2.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .background(
+                                    if (selected) accent else colors.ink3.copy(alpha = 0.55f),
+                                    CircleShape,
+                                ),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = status,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.ink3,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (selected) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .background(accent, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CheckGlyph(tint = MaterialTheme.colorScheme.onPrimary, size = 12)
+                    }
                 }
             }
         }
@@ -361,19 +328,17 @@ private fun DestinationCard(
 
 /** The trailing circular look-again, quiet enough to be a footnote. */
 @Composable
-private fun LookAgainButton(refreshing: Boolean, onClick: () -> Unit) {
+private fun LookAgainButton(looking: Boolean, onClick: () -> Unit) {
     val colors = FlitPalette.colors
     val accent = MaterialTheme.colorScheme.primary
 
     Box(
-        modifier = Modifier
-            .width(56.dp)
-            .height(112.dp),
+        modifier = Modifier.size(48.dp),
         contentAlignment = Alignment.Center,
     ) {
         GlassSurface(
             modifier = Modifier
-                .size(48.dp)
+                .fillMaxSize()
                 .pressClick(
                     onClickLabel = "Look again",
                     role = Role.Button,
@@ -382,8 +347,11 @@ private fun LookAgainButton(refreshing: Boolean, onClick: () -> Unit) {
             thickness = GlassThickness.Chrome,
             shape = CircleShape,
         ) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                if (refreshing) {
+            Box(
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (looking) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp,
@@ -404,62 +372,93 @@ private fun LookAgainButton(refreshing: Boolean, onClick: () -> Unit) {
  */
 @Composable
 private fun NoPeersCard(
-    refreshing: Boolean,
+    looking: Boolean,
     onAddress: () -> Unit,
     onLookAgain: () -> Unit,
 ) {
     val colors = FlitPalette.colors
+    val accent = MaterialTheme.colorScheme.primary
+    val view = LocalView.current
 
     GlassSurface(
         modifier = Modifier.fillMaxWidth(),
         thickness = GlassThickness.Panel,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(26.dp),
     ) {
-        Column(modifier = Modifier.padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 6.dp, top = 14.dp, bottom = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(accent.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                RadarGlyph(tint = accent)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "No one nearby yet",
+                    text = if (looking) "Looking around\u2026" else "No one nearby yet",
                     style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f),
                 )
-                IconTap(label = "Look again", onClick = onLookAgain) {
-                    if (refreshing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    } else {
-                        RefreshGlyph(tint = colors.ink2)
-                    }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Open Flit on a computer on this Wi\u2011Fi. It announces itself; " +
+                        "there is nothing to type.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.ink3,
+                )
+                Spacer(Modifier.height(4.dp))
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 36.dp)
+                        .pressClick(
+                            onClickLabel = "Send to an address",
+                            role = Role.Button,
+                            onClick = {
+                                FlitHaptics.tick(view)
+                                onAddress()
+                            },
+                        ),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        text = "Send to an address",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = accent,
+                    )
                 }
             }
-            Text(
-                text = "Open Flit on a computer on this Wi\u2011Fi. It announces itself; " +
-                    "there is nothing to type.",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.ink3,
-                modifier = Modifier.padding(end = 6.dp),
-            )
-            TextButton(
-                onClick = onAddress,
-                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
-            ) {
-                Text(
-                    text = "Send to an address",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+            Spacer(Modifier.width(4.dp))
+            IconTap(label = "Look again", onClick = onLookAgain) {
+                if (looking) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = accent,
+                    )
+                } else {
+                    RefreshGlyph(tint = colors.ink2)
+                }
             }
         }
     }
 }
 
-// ------------------------------------------------------------- palette --
+// ------------------------------------------------------------ composer --
 
-/** Six ways in, three rows of two. */
+/**
+ * One glass sheet for everything that can be sent: files as the primary row,
+ * then the quick intents in a single compact row. Five cells across keep the
+ * card short enough that the destinations and the fallbacks stay on one screen.
+ */
 @Composable
-private fun IntentGrid(
+private fun IntentCard(
     onFiles: () -> Unit,
     onPhotos: () -> Unit,
     onText: () -> Unit,
@@ -467,74 +466,121 @@ private fun IntentGrid(
     onFolder: () -> Unit,
     onApp: () -> Unit,
 ) {
-    val tile = 1f / 1.15f
+    val colors = FlitPalette.colors
+    val accent = MaterialTheme.colorScheme.primary
+    val view = LocalView.current
 
-    Column(
-        modifier = Modifier.padding(top = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    GlassSurface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+        thickness = GlassThickness.Panel,
+        shape = RoundedCornerShape(28.dp),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            IntentTile(
-                label = "Files",
-                footnote = "Anything on this phone.",
-                modifier = Modifier.weight(1f).aspectRatio(tile),
-                glyph = { FileGlyph(it) },
-                onClick = onFiles,
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pressClick(
+                        onClickLabel = "Choose files",
+                        role = Role.Button,
+                        onClick = {
+                            FlitHaptics.tick(view)
+                            onFiles()
+                        },
+                    )
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(accent.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FileGlyph(tint = accent)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Choose files",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Anything on this phone.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.ink3,
+                    )
+                }
+                Text(
+                    text = "\u203A",
+                    fontSize = 24.sp,
+                    color = colors.ink3,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .height(1.dp)
+                    .background(colors.line.copy(alpha = 0.7f)),
             )
-            IntentTile(
-                label = "Photos",
-                footnote = "The picker, no permission.",
-                modifier = Modifier.weight(1f).aspectRatio(tile),
-                glyph = { PhotoGlyph(it) },
-                onClick = onPhotos,
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            IntentTile(
-                label = "Text",
-                footnote = "A note, a link, an address.",
-                modifier = Modifier.weight(1f).aspectRatio(tile),
-                glyph = { TextGlyph(it) },
-                onClick = onText,
-            )
-            IntentTile(
-                label = "Paste",
-                footnote = "What is on the clipboard now.",
-                modifier = Modifier.weight(1f).aspectRatio(tile),
-                glyph = { PasteGlyph(it) },
-                onClick = onPaste,
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            IntentTile(
-                label = "Folder",
-                footnote = "The tree, kept whole.",
-                modifier = Modifier.weight(1f).aspectRatio(tile),
-                glyph = { FolderGlyph(it) },
-                onClick = onFolder,
-            )
-            IntentTile(
-                label = "App",
-                footnote = "Still building.",
-                modifier = Modifier.weight(1f).aspectRatio(tile),
-                glyph = { AppGlyph(it) },
-                locked = true,
-                onClick = onApp,
-            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                QuickIntent(
+                    label = "Photos",
+                    modifier = Modifier.weight(1f),
+                    glyph = { PhotoGlyph(it) },
+                    onClick = onPhotos,
+                )
+                QuickIntent(
+                    label = "Text",
+                    modifier = Modifier.weight(1f),
+                    glyph = { TextGlyph(it) },
+                    onClick = onText,
+                )
+                QuickIntent(
+                    label = "Paste",
+                    modifier = Modifier.weight(1f),
+                    glyph = { PasteGlyph(it) },
+                    onClick = onPaste,
+                )
+                QuickIntent(
+                    label = "Folder",
+                    modifier = Modifier.weight(1f),
+                    glyph = { FolderGlyph(it) },
+                    onClick = onFolder,
+                )
+                QuickIntent(
+                    label = "Apps",
+                    modifier = Modifier.weight(1f),
+                    glyph = { AppGlyph(it) },
+                    locked = true,
+                    onClick = onApp,
+                )
+            }
         }
     }
 }
 
 /**
- * One intent. The App tile keeps every pixel of the others' weight: a control
- * that is visibly smaller reads as a broken control, while a lock badge reads
- * as a promise. It lifts on press like the rest, then says its one line.
+ * One quick intent: a glyph in a soft tile and its name. The locked cell keeps
+ * the same size and weight as the rest; its faded tile and lock badge say why
+ * it is not open yet, and a tap still says its one line.
  */
 @Composable
-private fun IntentTile(
+private fun QuickIntent(
     label: String,
-    footnote: String,
-    glyph: @Composable (androidx.compose.ui.graphics.Color) -> Unit,
+    glyph: @Composable (Color) -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     locked: Boolean = false,
@@ -543,85 +589,211 @@ private fun IntentTile(
     val accent = MaterialTheme.colorScheme.primary
     val view = LocalView.current
 
-    GlassSurface(
-        modifier = modifier.pressClick(
-            onClickLabel = label,
-            role = Role.Button,
-            onClick = {
-                FlitHaptics.tick(view)
-                onClick()
-            },
-        ),
-        thickness = GlassThickness.Panel,
-        shape = RoundedCornerShape(24.dp),
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .pressClick(
+                onClickLabel = if (locked) "$label, coming soon" else label,
+                role = Role.Button,
+                onClick = {
+                    FlitHaptics.tick(view)
+                    onClick()
+                },
+            )
+            .padding(vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(16.dp),
+        Box(
+            modifier = Modifier.size(46.dp),
+            contentAlignment = Alignment.Center,
         ) {
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(accent.copy(alpha = 0.10f)),
+                    .clip(RoundedCornerShape(15.dp))
+                    .background(
+                        if (locked) colors.ink3.copy(alpha = 0.10f) else accent.copy(alpha = 0.12f),
+                    ),
+                contentAlignment = Alignment.Center,
             ) {
+                glyph(if (locked) colors.ink3 else accent)
+            }
+            if (locked) {
                 Box(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(colors.raised)
+                        .border(0.5.dp, colors.line, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    glyph(accent)
-                }
-                if (locked) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(3.dp)
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(colors.raised),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        LockGlyph(tint = colors.ink2)
-                    }
+                    LockGlyph(tint = colors.ink2)
                 }
             }
-            Spacer(Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (locked) colors.ink3 else colors.ink2,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** A slim line pointing at what is already staged in the mini player. */
+@Composable
+private fun StagedRow(count: Int, onOpenTray: () -> Unit) {
+    val accent = MaterialTheme.colorScheme.primary
+    val colors = FlitPalette.colors
+    val view = LocalView.current
+    val label = if (count == 1) "1 item staged" else "$count items staged"
+
+    GlassSurface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp)
+            .pressClick(
+                onClickLabel = "Review staged items",
+                role = Role.Button,
+                onClick = {
+                    FlitHaptics.tick(view)
+                    onOpenTray()
+                },
+            ),
+        thickness = GlassThickness.Chrome,
+        shape = RoundedCornerShape(20.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .background(accent, CircleShape),
+            )
+            Spacer(Modifier.width(10.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.ink2,
             )
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.weight(1f))
             Text(
-                text = footnote,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.ink3,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+                text = "Review",
+                style = MaterialTheme.typography.labelMedium,
+                color = accent,
             )
         }
     }
 }
 
-/** A quiet footer action, with no plus and no fill. */
+// ---------------------------------------------------------- other ways --
+
+/** The two rarer routes, grouped in one quiet card under the composer. */
 @Composable
-private fun PaletteAction(
-    label: String,
+private fun OtherWaysCard(
+    canAddress: Boolean,
+    canShare: Boolean,
+    sharing: Boolean,
+    onAddress: () -> Unit,
+    onShare: () -> Unit,
+) {
+    GlassSurface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 18.dp),
+        thickness = GlassThickness.Panel,
+        shape = RoundedCornerShape(24.dp),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (canAddress) {
+                WayLine(
+                    title = "Send to an address",
+                    detail = "Type the address the other device shows.",
+                    onClick = onAddress,
+                )
+            }
+            if (canAddress && canShare) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .height(1.dp)
+                        .background(FlitPalette.colors.line.copy(alpha = 0.7f)),
+                )
+            }
+            if (canShare) {
+                WayLine(
+                    title = if (sharing) {
+                        "Opening a browser share\u2026"
+                    } else {
+                        "Share with a browser"
+                    },
+                    detail = "Put files on a link any computer can open.",
+                    enabled = !sharing,
+                    onClick = onShare,
+                )
+            }
+        }
+    }
+}
+
+/** One whole-row action: a name, a sentence, and a quiet chevron. */
+@Composable
+private fun WayLine(
+    title: String,
+    detail: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
 ) {
     val colors = FlitPalette.colors
+    val view = LocalView.current
 
-    TextButton(
-        onClick = onClick,
-        enabled = enabled,
-        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .pressClick(
+                enabled = enabled,
+                onClickLabel = title,
+                role = Role.Button,
+                onClick = {
+                    FlitHaptics.tick(view)
+                    onClick()
+                },
+            )
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.onBackground
+                } else {
+                    colors.ink3
+                },
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.ink3,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
         Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (enabled) colors.ink2 else colors.ink3,
+            text = "\u203A",
+            fontSize = 22.sp,
+            color = colors.ink3,
         )
     }
 }
