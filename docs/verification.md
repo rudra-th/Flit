@@ -547,10 +547,10 @@ not the one on this machine. Both verify against the same certificate.
 byte-identical to it: it names 0.5.0, carries `versionCode 7`, the APK's size and
 that hash, and a Tauri signature for the setup executable. The four download
 links on the landing page were checked and return the asset sizes above. The
-site was republished from the working tree before the tag existed, and the
-release job's own *Publish the site* step then republished it from the tagged
-commit once the assets were uploaded — so the deploy is automated now, unlike
-the 0.4.0 release where the credentials were missing.
+site had been published from the working tree before the tag existed; the
+release job's *Publish the site* step then logged that no Surge credentials
+were configured and did not publish anything, so the deploy is not automated
+until those secrets exist. The 0.6.0 run showed the same notice.
 
 None of the device checks above were retired by publishing. The release went out
 at the user's instruction with the whole phone and desktop checklist still open,
@@ -584,12 +584,15 @@ with nobody listed, and uses the scan state for the spinner; desktop runs one
 shortly after launch only when no peer has announced itself. The look-again
 button no longer re-reads an unchanged table.
 
-Machine checks on this pass: `cargo check --workspace --all-targets`, desktop
-`npm run build` and `cargo check --all-targets`, generated UniFFI bindings and
-rebuilt arm64-v8a/x86_64 native libraries, and `:app:assembleRelease` with the
-release key all succeeded. Tests, lint and device checks were not run, by
-instruction; the device checklist above remains open for the new dock,
-onboarding, palette, Send and scan paths.
+Machine checks on this pass: `cargo fmt --check`, `cargo check --workspace
+--all-targets`, desktop `cargo check --all-targets` and `npm run build`,
+generated UniFFI bindings and rebuilt arm64-v8a/x86_64 native libraries, and
+`:app:assembleRelease` with the release key all succeeded. Clippy passed with
+warnings denied across the workspace and desktop after the release run caught
+a redundant closure in the mobile binding. Tests and device checks were not
+run locally, by instruction; CI ran the test suite when v0.6.0 was tagged. The
+device checklist above remains open for the new dock, onboarding, palette,
+Send and scan paths.
 
 The Windows installer integrity failure reported after 0.5.0 was a corrupt local
 copy in `Downloads`, not a bad release asset: the local file had the same byte
@@ -599,6 +602,48 @@ the published SHA-256
 (`2f3d2cf4a0521ac3696ec1a458932ce696b9fd902c9c4eab58dbf4e64edf2595`) and
 `SHA256SUMS.txt`. The corrupt download was replaced with the verified file; the
 installer remains unsigned as before.
+
+### The 0.6.0 release
+
+Tag `v0.6.0` on `368d525` published on 15 December 2026. The first tagged run
+failed clippy in the mobile binding (`random_name` mapped its error through a
+redundant closure), which was fixed and the tag moved to `368d525` before
+anything was published. The rerun's first attempt then had its macOS test job
+cancelled after fifteen minutes without a runner ever being assigned, so the
+workflow was rerun again; all eight jobs passed on that second attempt and the
+`release` job wrote the assets.
+
+The assets are the Windows installer (4,500,062 bytes), the portable zip
+(6,579,917 bytes), the APK (15,581,813 bytes), `latest.json` (954 bytes) and
+`SHA256SUMS.txt` (359 bytes). Every downloaded asset matches `SHA256SUMS.txt`:
+the setup executable is
+`0b716998e36939e4ee53ff6e1a9656e617f1ec6c8890841f3c402a4a4cbff21b`,
+the portable zip is
+`297b7d9d915aaaf207c4522af7701ecbf8ab0928320d572a108d9466143cd9dc`,
+the APK is
+`71939a1a942500fbe10ff2c6b2445011957430b2774fff1e81570bd937867f85`
+and `latest.json` is
+`3744489a7bd6ffb9c274ac52a0b001bc4495b83d4ffbfdd8ef262fb13e98c226`.
+7-Zip tests the installer clean; the portable zip holds `flit-desktop.exe` and
+`README.md`.
+
+The APK carries `versionCode 8` and `versionName 0.6.0`, matching its
+`platforms.android` entry, and is signed with the same certificate as 0.5.0
+(`84A232F2551F207D1FF2245E4AA72BAA97D06959ACB103EDB27D28A977044B36`).
+`releases/latest/download/latest.json` redirects to the tag's copy and is
+byte-identical to it; the manifest names 0.6.0, carries `versionCode 8`, the
+APK's size and hash, and the Tauri signature for the setup executable.
+
+The release job's *Publish the site* step reported that no Surge credentials
+were configured, the same notice the 0.5.0 run printed, so the landing page
+still pointed at 0.5.0 after the release finished. It was published by hand
+from the tagged build with `npx surge@0.44.3 dist getflit.surge.sh` and then
+verified to carry four `releases/download/v0.6.0/` links, no 0.5.0 links, and
+the 0.6.0 download copy. The Surge secrets still need to be configured in the
+repository before the release workflow can publish the site itself.
+
+None of the device checks above were retired by publishing; the phone and
+desktop checklist stays open for the 0.6.0 surfaces as recorded above.
 
 ## When the phone says the receiver did not start
 
