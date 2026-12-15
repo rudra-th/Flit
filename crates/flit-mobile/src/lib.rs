@@ -49,7 +49,7 @@ impl MobileError {
 /// generated one are the same kind of name. It writes nothing.
 #[uniffi::export]
 pub fn random_name() -> Result<String, MobileError> {
-    flit_crypto::random_name().map_err(|err| MobileError::start(err))
+    flit_crypto::random_name().map_err(MobileError::start)
 }
 
 /// One step of a send, flattened for Kotlin.
