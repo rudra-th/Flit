@@ -1,9 +1,9 @@
 # Flit for Android
 
 The phone as a peer. It opens on **Receive**, a beacon that listens and nothing
-else; what has crossed is one tap away in **Recent**, and sending is a palette of
-six intents. It announces itself under its own name, and it appears on the
-computer with the fingerprint that key pins.
+else; what has crossed is one tap away in **Recent**, and sending is one compact
+composer. It announces itself under its own name, and it appears on the computer
+with the fingerprint that key pins.
 
 ## What is here
 
@@ -15,7 +15,7 @@ computer with the fingerprint that key pins.
 | `app/src/main/java/dev/flit/android/OnboardingScreen.kt` | first run: the one question that names this phone before the receiver starts |
 | `app/src/main/java/dev/flit/android/screens/ReceiveScreen.kt` | the beacon and its state ladder |
 | `app/src/main/java/dev/flit/android/screens/RecentPanel.kt` | the ledger behind the capsule, grouped by day |
-| `app/src/main/java/dev/flit/android/screens/SendScreen.kt` | the six-intent palette and the destination rail |
+| `app/src/main/java/dev/flit/android/screens/SendScreen.kt` | the composer: destination chips, Choose files, the quick intent row and the fallback routes |
 | `app/src/main/java/dev/flit/android/screens/TransferDock.kt` | the mini player, the payload tray and the transfer sheet |
 | `app/src/main/java/dev/flit/android/screens/SettingsScreen.kt` | the eight settings categories |
 | `app/src/main/java/dev/flit/android/screens/SettingsPanels.kt` | trusted devices, the network panel and the reset question |
@@ -51,13 +51,23 @@ button that asks the Rust core for another two-word name, and **Start receiving*
 The receiver does not bind until that name is accepted, so the first announce
 already carries it; an install that has a `name` file never sees the screen.
 
-Send is a palette, not a form: Files, Photos, Paste, Message, Folder and App on
-one grid, then the devices, then the tray. The App tile is drawn at full weight
-with a lock badge and a struck-through glyph, and tapping it says apps are still
+Send is a composer, not a form: a short rail of destination chips sits under
+To, then one glass sheet leads with Choose files and keeps Photos, Text, Paste,
+Folder and Apps in one even row beneath it. The Apps cell is drawn at full
+weight with a faded tile and lock badge, and tapping it says apps are still
 being built. It does not read installed packages, ask for a permission or
-extract an APK; the tile is a promise with a date on it, not a feature that
-half-works. A payload rides in a mini player above the dock while the device is
-chosen, and the transfer sheet is the same player expanded.
+extract an APK; the cell is a promise, not a feature that half-works. The
+address and browser-share routes sit together in one quiet card at the foot. A
+payload rides in a mini player above the dock while the device is chosen, and
+the transfer sheet is the same player expanded.
+
+Discovery has a real fallback now. Multicast stays the fast path; when nobody
+answers, Look again runs the engine's bounded subnet scan instead of re-reading
+the same peer table. The phone runs scans only on Wi-Fi or Ethernet, throttles
+automatic ones, and starts one shortly after the receiver comes up and again
+when Send opens with nobody listed, so the spinner means a scan is actually
+running. The desktop does the same once a few seconds after launch when its
+list is still empty.
 
 Settings is eight cards: This phone, Receiving, Sending, Appearance, Network,
 Updates, Privacy and About. Notifications are a gate rather than a row of
@@ -148,7 +158,7 @@ beside it.
 
 ## Version and the update path
 
-`versionName` is `0.5.0` and `versionCode` is `7`. Android compares only the
+`versionName` is `0.6.0` and `versionCode` is `8`. Android compares only the
 integer: a release that renames itself without a code bump is not an update, and
 a code that jumps without a rename is. The code goes up by exactly one per
 release, and CI reads it back out of the built APK with `aapt` rather than
@@ -160,13 +170,13 @@ phone's entry looks like this:
 
 ```json
 {
-  "version": "0.5.0",
+  "version": "0.6.0",
   "platforms": {
     "android": {
-      "version": "0.5.0",
-      "versionCode": 7,
-      "size": 15319641,
-      "url": "https://github.com/rudra-th/Flit/releases/download/v0.5.0/Flit-0.5.0-android.apk",
+      "version": "0.6.0",
+      "versionCode": 8,
+      "size": 15581813,
+      "url": "https://github.com/rudra-th/Flit/releases/download/v0.6.0/Flit-0.6.0-android.apk",
       "sha256": "…64 lowercase hex characters…"
     }
   }
@@ -200,13 +210,13 @@ a file on the test phone:
 ./gradlew :app:assembleDebug -Pflit.updateManifest=file:///data/user/0/dev.flit.android/files/latest.json
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb push latest.json /data/local/tmp/latest.json
-adb push Flit-0.5.0-android.apk /data/local/tmp/Flit-0.5.0-android.apk
+adb push Flit-0.6.0-android.apk /data/local/tmp/Flit-0.6.0-android.apk
 adb shell run-as dev.flit.android sh -c \
-  'cat /data/local/tmp/latest.json > files/latest.json && cat /data/local/tmp/Flit-0.5.0-android.apk > files/Flit-0.5.0-android.apk'
+  'cat /data/local/tmp/latest.json > files/latest.json && cat /data/local/tmp/Flit-0.6.0-android.apk > files/Flit-0.6.0-android.apk'
 ```
 
 Point the manifest's `url` at
-`file:///data/user/0/dev.flit.android/files/Flit-0.5.0-android.apk`, and make
+`file:///data/user/0/dev.flit.android/files/Flit-0.6.0-android.apk`, and make
 the phone's current code lower than the manifest's. The same setup proves the
 wrong-hash case by changing one character in `sha256`: the sheet must say the
 download did not match, and no installer may open. `file:` URLs are refused in a

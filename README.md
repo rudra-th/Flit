@@ -12,20 +12,26 @@ own network. No account, no cloud, no configuration.
 > lands without an answer: the receiver asks before a transfer, and "always
 > accept" remembers a key rather than a name.
 >
-> 0.5 is the redesign. The phone opens on **Receive**, which is the beacon and
-> nothing else: one ring that breathes while the phone listens, hands over to a
-> single progress arc when something arrives, then holds what landed before it
-> lets go. **Recent** sits behind a clock capsule in the header, grouping what
-> has crossed by day and what this session sent. **Send** is one palette of six
-> intents — files, photos, a note, the clipboard, a folder, an app — and the App
-> tile is visibly still being built rather than a button that pretends. Settings
-> is the whole surface now, grouped into eight cards, because identity and the
-> network are things you check rather than screens you work in. The desktop
-> wears the same material and gains a Preferences window. Both apps check for
-> updates once when they open; the phone downloads the APK over HTTPS, checks
-> its hash against the manifest, and hands the verified file to Android's own
-> installer. The
-> [0.5.0 preview](https://github.com/rudra-th/Flit/releases/tag/v0.5.0) is the
+> 0.6 is the touch pass. The phone's three tabs ride in a floating glass capsule
+> that swells under a finger, slides 1:1 once the gesture passes slop and springs
+> to rest with the finger's velocity; the frosted glass above Android 12 samples
+> the page behind it instead of faking the blur. A fresh install asks for the
+> phone's name before the receiver starts, with one shuffle button for another
+> two-word suggestion from the Rust core. Material You's wallpaper palette is the
+> default on Android 12 and later, Flit green stays a fixed choice, and a saved
+> preference keeps what it chose. The phone still opens on **Receive**, the
+> beacon and nothing else, with **Recent** behind the clock capsule. **Send** is
+> a compact composer now: a short rail of destination chips, one glass sheet led
+> by **Choose files** with Photos, Text, Paste, Folder and a visibly locked Apps
+> cell beneath it, and the address and browser-share routes together at the
+> foot. Discovery no longer gives up when a network filters multicast: **Look
+> again** runs the bounded subnet scan, and both apps run one shortly after
+> launch when nobody has been heard, with the phone keeping that scan to Wi-Fi or
+> Ethernet. Settings remains eight cards, including the appearance choice. Both
+> apps check for updates once when they open; the phone downloads the APK over
+> HTTPS, checks its hash against the manifest, and hands the verified file to
+> Android's own installer. The
+> [0.6.0 preview](https://github.com/rudra-th/Flit/releases/tag/v0.6.0) is the
 > release that carries it: the Windows installer is still unsigned, the APK is
 > signed with Flit's own release key, and both say so.
 
@@ -149,13 +155,13 @@ CI runs the same check, plus the frontend build, on every push.
 
 ### Install on Windows
 
-The [0.5.0 preview](https://github.com/rudra-th/Flit/releases/tag/v0.5.0)
+The [0.6.0 preview](https://github.com/rudra-th/Flit/releases/tag/v0.6.0)
 contains the two ways to run the window:
 
-- `Flit-0.5.0-windows-x64-setup.exe` — a per-user NSIS installer. No administrator
+- `Flit-0.6.0-windows-x64-setup.exe` — a per-user NSIS installer. No administrator
   prompt, no `Program Files`; it installs under `%LOCALAPPDATA%\Flit` and adds a
   Start menu entry.
-- `Flit-0.5.0-windows-x64.zip` — the executable and this README, for machines
+- `Flit-0.6.0-windows-x64.zip` — the executable and this README, for machines
   where an installer is not allowed. Unzip it anywhere and run
   `flit-desktop.exe`.
 
@@ -193,8 +199,8 @@ artifact, `flit-windows-x64`, for a commit that has no tag yet.
 
 ### Install on Android
 
-The same release carries `Flit-0.5.0-android.apk`, signed with Flit's release key
-for `arm64-v8a` and `x86_64`, with `versionCode 7`. It is a sideload build: no
+The same release carries `Flit-0.6.0-android.apk`, signed with Flit's release key
+for `arm64-v8a` and `x86_64`, with `versionCode 8`. It is a sideload build: no
 store. From 0.5 the app checks for a newer version once when it opens. The check
 is the same single HTTPS GET as the desktop's, carries nothing about the phone,
 and the same Settings switch can turn it off. When it finds a newer build, the
@@ -208,7 +214,7 @@ With USB debugging on:
 
 ```sh
 adb uninstall dev.flit.android   # only if a 0.1.1 debug build is installed
-adb install Flit-0.5.0-android.apk
+adb install Flit-0.6.0-android.apk
 ```
 
 The uninstall is a one-time cost. The 0.1.1 build was signed with CI's throwaway

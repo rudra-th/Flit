@@ -556,6 +556,50 @@ None of the device checks above were retired by publishing. The release went out
 at the user's instruction with the whole phone and desktop checklist still open,
 and it is recorded here as open rather than assumed to have passed.
 
+### The 0.6.0 pass
+
+The touch pass moved the phone's three tabs into a 64 dp floating capsule dock
+(20 dp side margins, 410 dp cap) with the full-cell lens, touch-down swell, 1:1
+drag after touch slop, gaussian glyph magnification, velocity-aware spring
+release, 64 dp vertical cancel and unconsumed taps. The page records itself into
+a graphics layer and the dock samples it blurred on Android 31+, while the tint
+remains the finished look below that. A fresh install gates the receiver behind
+the name screen, whose shuffle asks `randomName()` in the Rust core and whose
+`start` saves the chosen name before binding; existing installs with a `name`
+file skip the screen. New installs default to Material You on Android 12+,
+existing saved choices are untouched, Flit green remains the fixed option, and
+Settings computes the effective palette.
+
+Send was rebuilt as one composer: destination chips with selected ring and
+check, one glass sheet with Choose files as the primary row and Photos, Text,
+Paste, Folder and locked Apps in one quick row, a slim staged row, and one card
+grouping address and browser share. The locked Apps cell keeps its size and
+weight, has a lock badge, asks for no permission and reads no packages.
+
+Discovery gained its missing fallback: `Engine::look_around` runs the discovery
+layer's bounded subnet scan, exposed through `MobileEngine::look_around` and the
+desktop `look_around` command; Android gates it to Wi-Fi or Ethernet, throttles
+automatic scans, runs one after the receiver starts and again when Send opens
+with nobody listed, and uses the scan state for the spinner; desktop runs one
+shortly after launch only when no peer has announced itself. The look-again
+button no longer re-reads an unchanged table.
+
+Machine checks on this pass: `cargo check --workspace --all-targets`, desktop
+`npm run build` and `cargo check --all-targets`, generated UniFFI bindings and
+rebuilt arm64-v8a/x86_64 native libraries, and `:app:assembleRelease` with the
+release key all succeeded. Tests, lint and device checks were not run, by
+instruction; the device checklist above remains open for the new dock,
+onboarding, palette, Send and scan paths.
+
+The Windows installer integrity failure reported after 0.5.0 was a corrupt local
+copy in `Downloads`, not a bad release asset: the local file had the same byte
+length as the published setup but differed across 391,084 bytes and failed
+7-Zip's data check inside `flit-desktop.exe`, while the fresh download matched
+the published SHA-256
+(`2f3d2cf4a0521ac3696ec1a458932ce696b9fd902c9c4eab58dbf4e64edf2595`) and
+`SHA256SUMS.txt`. The corrupt download was replaced with the verified file; the
+installer remains unsigned as before.
+
 ## When the phone says the receiver did not start
 
 The phone failed on a build with `Error looking up function
