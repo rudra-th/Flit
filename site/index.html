@@ -845,6 +845,10 @@
               >
               · unreleased in any store · the source is on
               <a class="link" href="https://github.com/rudra-th/Flit">GitHub</a>
+              ·
+              <a class="link" href="#code-signing-policy"
+                >code signing policy</a
+              >
             </p>
           </div>
 
@@ -883,6 +887,39 @@
                 <span class="status-state">phone signed; Windows installer unsigned</span>
               </li>
             </ul>
+          </div>
+
+          <!-- The signing policy SignPath Foundation asks a project to publish,
+               kept as fine print under the download it describes. -->
+          <div class="get-policy" data-reveal>
+            <h3 class="get-policy-head" id="code-signing-policy">
+              Code signing policy
+            </h3>
+            <p class="get-small">
+              Free code signing provided by
+              <a class="link" href="https://signpath.io">SignPath.io</a>,
+              certificate by
+              <a class="link" href="https://signpath.org">SignPath Foundation</a>.
+            </p>
+            <p class="get-small">
+              Committers, reviewers and approvers:
+              <a class="link" href="https://github.com/rudra-th">@rudra-th</a>
+              (repository owner). Releases are built by GitHub Actions; the
+              Windows installer is signed after it is built and the signature is
+              verified before the release is published. The Android APK is signed
+              with Flit's own release key, the same certificate on every release.
+              Privacy policy:
+              <a
+                class="link"
+                href="https://github.com/rudra-th/Flit/blob/main/PRIVACY.md"
+                >PRIVACY.md</a
+              >.
+            </p>
+            <p class="get-small">
+              A signature says who packaged the file, not that the program is
+              safe. Flit has not been audited; compare a device's fingerprint out
+              of band the first time you trust it.
+            </p>
           </div>
         </div>
       </section>

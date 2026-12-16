@@ -1533,6 +1533,28 @@ svg {
   color: var(--ink-3);
 }
 
+/* Fine print under the download: the signing policy, in the page's own voice
+   but never louder than the buttons it sits below. */
+.get-policy {
+  grid-column: 1 / -1;
+  margin-top: clamp(40px, 5vw, 64px);
+  padding-top: 22px;
+  border-top: 1px solid var(--line);
+}
+
+.get-policy-head {
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: var(--step-small);
+  letter-spacing: 0.01em;
+  color: var(--ink-2);
+}
+
+.get-policy .get-small {
+  max-width: 84ch;
+  margin-top: 10px;
+}
+
 .status {
   display: grid;
   gap: 2px;

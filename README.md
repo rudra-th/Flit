@@ -323,6 +323,23 @@ problem are in [`SECURITY.md`](SECURITY.md). Short version: pinned TLS 1.3,
 verified files, untrusted names; no audit yet, so compare the fingerprint out of
 band the first time you trust a device.
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by
+[SignPath Foundation](https://signpath.org).
+
+- Committers and reviewers: [@rudra-th](https://github.com/rudra-th) (repository owner)
+- Approvers: [@rudra-th](https://github.com/rudra-th) (repository owner)
+- Privacy policy: [PRIVACY.md](PRIVACY.md)
+
+The Windows installer is built by GitHub Actions, signed after it is built, and
+verifies before the release is published. The Android APK is signed with Flit's
+own release key, which is the same certificate on every release.
+
+The signature says who packaged the file; it does not say the program is safe.
+Because there is no audit yet, compare a device's fingerprint out of band the
+first time you trust it.
+
 ## Licence
 
 MIT OR Apache-2.0, at your option.
