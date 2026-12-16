@@ -102,6 +102,12 @@ enum Command {
         /// PIN for first contact.
         #[arg(long)]
         pin: Option<String>,
+        /// Local address to connect from.
+        ///
+        /// Only useful for testing: a receiver keys anonymous session adoption
+        /// on the source address, so a second address on one machine proves it.
+        #[arg(long, value_name = "IP")]
+        bind: Option<IpAddr>,
     },
     /// Ask a device who it is, refusing anything but the pinned key.
     Info {
@@ -170,14 +176,17 @@ async fn main() {
             fingerprint,
             name,
             pin,
+            bind,
         }) => {
             send(
+                cli.identity.as_deref(),
                 &files,
                 text.as_deref(),
                 to,
                 &fingerprint,
                 name.as_deref(),
                 pin.as_deref(),
+                bind,
             )
             .await
         }
@@ -538,13 +547,16 @@ async fn info(addr: SocketAddr, fingerprint: &str, pin: Option<&str>) -> i32 {
 }
 
 /// `flit send`: one session, one or many files, or one text item.
+#[allow(clippy::too_many_arguments)]
 async fn send(
+    path: Option<&Path>,
     files: &[PathBuf],
     text: Option<&str>,
     addr: SocketAddr,
     fingerprint: &str,
     name: Option<&str>,
     pin: Option<&str>,
+    bind: Option<IpAddr>,
 ) -> i32 {
     if text.is_some() && !files.is_empty() {
         eprintln!("flit: send files or text, not both");
@@ -582,8 +594,38 @@ async fn send(
             return 1;
         }
     };
+    if let Some(path) = path {
+        let (identity, store) = match load_identity(Some(path)) {
+            Ok(loaded) => loaded,
+            Err(err) => {
+                eprintln!("flit: {err}");
+                return 1;
+            }
+        };
+        let own = identity.fingerprint();
+        client = match client.with_identity(std::sync::Arc::new(identity)) {
+            Ok(client) => client,
+            Err(err) => {
+                eprintln!("flit: {err}");
+                return 1;
+            }
+        };
+        // The name is cosmetic, but it is what the receiver's sheet shows, so a
+        // second identity announces one of its own instead of borrowing this
+        // machine's.
+        match NameFile::beside(&store).load_or_create() {
+            Ok(alias) => {
+                eprintln!("flit: sending as {alias} ({own})");
+                client = client.with_alias(alias);
+            }
+            Err(err) => eprintln!("flit: no device name: {err}"),
+        }
+    }
     if let Some(pin) = pin {
         client = client.with_pin(pin);
+    }
+    if let Some(local) = bind {
+        client = client.with_local_addr(local);
     }
 
     let mut connection = match client.connect().await {

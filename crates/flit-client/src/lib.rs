@@ -23,7 +23,7 @@ pub use progress::SendProgress;
 pub use send::{FileOutcome, SavedFile, SendOutcome, SendTarget};
 
 use std::{
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
@@ -196,6 +196,8 @@ pub(crate) type RequestBody = BoxBody<Bytes, std::io::Error>;
 /// A client bound to one peer and one pinned fingerprint.
 pub struct Client {
     addr: SocketAddr,
+    /// Local address to dial from, when the caller asked for one.
+    local_addr: Option<IpAddr>,
     server_name: ServerName<'static>,
     fingerprint: String,
     pin: Option<String>,
@@ -224,6 +226,7 @@ impl Client {
         let config = pinned_config(&fingerprint, Arc::clone(&presented))?;
         Ok(Self {
             addr,
+            local_addr: None,
             server_name: ServerName::IpAddress(addr.ip().into()),
             fingerprint,
             pin: None,
@@ -259,6 +262,20 @@ impl Client {
     #[must_use]
     pub fn with_alias(mut self, alias: impl Into<String>) -> Self {
         self.alias = Some(alias.into());
+        self
+    }
+
+    /// Dial from this local address instead of letting the operating system
+    /// choose.
+    ///
+    /// Only useful for testing: a receiver keys anonymous session adoption on
+    /// the source address, so a second address on one machine is how that rule
+    /// is exercised without a second device. The address has to be in the same
+    /// family as the peer, and it has to be one this machine owns; a dial that
+    /// cannot bind fails like any other unreachable peer.
+    #[must_use]
+    pub fn with_local_addr(mut self, addr: IpAddr) -> Self {
+        self.local_addr = Some(addr);
         self
     }
 
@@ -316,7 +333,7 @@ impl Client {
         // Clear any fingerprint recorded by a previous attempt on this client.
         *self.presented.lock().expect("poisoned lock") = None;
 
-        let tcp = tokio::time::timeout(self.dial_timeout, TcpStream::connect(self.addr))
+        let tcp = tokio::time::timeout(self.dial_timeout, self.dial())
             .await
             .map_err(|_| ClientError::Connect {
                 addr: self.addr,
@@ -369,6 +386,31 @@ impl Client {
             device_id: self.device_id.clone(),
             alias: self.alias.clone(),
         })
+    }
+
+    /// Open the TCP connection, from the chosen local address when there is one.
+    ///
+    /// A plain dial lets the kernel pick the source address, which is what a
+    /// real send wants. When [`Client::with_local_addr`] was used, the socket is
+    /// bound first so the receiver sees that address instead.
+    async fn dial(&self) -> std::io::Result<TcpStream> {
+        let Some(local) = self.local_addr else {
+            return TcpStream::connect(self.addr).await;
+        };
+        if local.is_ipv4() != self.addr.is_ipv4() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("{local} and {} are not the same address family", self.addr),
+            ));
+        }
+
+        let socket = if self.addr.is_ipv4() {
+            tokio::net::TcpSocket::new_v4()?
+        } else {
+            tokio::net::TcpSocket::new_v6()?
+        };
+        socket.bind(SocketAddr::new(local, 0))?;
+        socket.connect(self.addr).await
     }
 }
 
