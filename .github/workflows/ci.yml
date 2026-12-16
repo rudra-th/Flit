@@ -306,6 +306,23 @@ jobs:
             -o apps/android/app/src/main/jniLibs \
             build --release -p flit-mobile
 
+      # The JVM tests and lint are the only checks that never need a device, so
+      # they run on every push. A tag that publishes an APK has to pass them.
+      - name: Unit tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+        working-directory: apps/android
+
+      - name: Lint
+        run: ./gradlew :app:lintDebug --no-daemon
+        working-directory: apps/android
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-lint
+          path: apps/android/app/build/reports/lint-results-debug.*
+          if-no-files-found: ignore
+
       - name: Debug APK
         run: ./gradlew :app:assembleDebug --no-daemon
         working-directory: apps/android
