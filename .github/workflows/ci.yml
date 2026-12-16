@@ -289,6 +289,10 @@ jobs:
           wait-for-completion: true
           wait-for-completion-timeout-in-seconds: 3600
           output-artifact-directory: ${{ github.workspace }}/signed
+          # The upload step stores the installer as-is (archive: false), so it
+          # arrives as a PE file, not a zip. Without this the action tries to
+          # unzip it and fails before anything is submitted.
+          skip-decompress: true
 
       - name: Replace with the signed installer
         if: startsWith(github.ref, 'refs/tags/v') && vars.FLIT_SIGNPATH == 'on'
