@@ -103,6 +103,19 @@ the phone were receiving from a screen, which is the opposite direction.
    glass. Springs carry the motion, the completion check draws itself once, and
    reduced motion changes state in a single frame. The desktop is untouched.
 
+## Known issues
+
+- **Linux desktop: `glib` 0.18.** GHSA-wrw7-89jp-8q8g is an unsound `Iterator`
+  implementation in `glib::VariantStrIter` that can dereference a null pointer
+  instead of returning an item; it is fixed in `glib` 0.20. Flit gets `glib`
+  0.18 through `gtk` 0.18, the GTK 3 bindings Tauri 2.12 builds against. That
+  dependency is target-gated to Linux, so the Windows installer, the portable
+  zip and the Android APK never compile it, and 1.0 publishes no Linux build —
+  but a Linux desktop built from source still carries the crash. The impact is
+  a crash, not memory corruption or privilege. Tauri 2.13 moves to `gtk` 0.19
+  and `glib` 0.22; that upgrade is the first item of the 1.0.1 dependency pass.
+  Dependabot alert #2 is dismissed as tolerable risk until then.
+
 ## Not planned
 
 - Typed addresses are never removed when a code path lands. A code is faster,
