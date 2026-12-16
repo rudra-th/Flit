@@ -111,7 +111,12 @@ class StoreJsonTest {
         // folder it cannot copy into.
         val read = SettingsJson.read("""{"version":1,"receiveTree":"","receiveTreeName":"Documents"}""")
 
-        assertEquals(Settings(), read)
+        assertNull(read.receiveTree)
+        assertNull(read.receiveTreeName)
+        // Everything else is at its default, except the palette: a v1 file has
+        // no design field, and that reads as Flit green so an upgrade is never
+        // repainted to Material You.
+        assertEquals(Settings(design = Design.DEFAULT), read)
     }
 
     @Test
@@ -237,7 +242,10 @@ class StoreJsonTest {
         val read = SettingsJson.read("""{"version":2,"lastDevice":"   "}""")
 
         assertNull(read.lastDevice)
-        assertEquals(Settings(), read)
+        // Nothing else was written, so nothing else may be invented. The one
+        // non-default is the palette, for the reason above: a file with no
+        // design field keeps Flit green.
+        assertEquals(Settings(design = Design.DEFAULT), read)
     }
 
     @Test
