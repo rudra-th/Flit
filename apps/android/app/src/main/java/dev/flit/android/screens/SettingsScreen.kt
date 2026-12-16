@@ -547,7 +547,7 @@ internal fun SettingsScreen(
                     },
                 )
                 Text(
-                    text = "Flit $version \u00b7 preview. Files stay on the devices; " +
+                    text = "Flit $version. Files stay on the devices; " +
                         "transfers are encrypted on this Wi\u2011Fi.",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.ink3,

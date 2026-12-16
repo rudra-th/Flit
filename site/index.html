@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Flit — send a folder across the room</title>
+    <title>Flit 1.0.0 — send a folder across the room</title>
     <meta
       name="description"
       content="Flit sends folders straight between two devices on your own network. No account, no cloud, and every file is hashed and verified before it gets its real name."
@@ -790,65 +790,61 @@
         </div>
       </section>
 
-      <!-- 5. The honest end of the funnel: a preview anyone can run, and what is
+      <!-- 5. The honest end of the funnel: a release anyone can run, and what is
            not ready about it. -->
       <section class="section get" id="get" aria-labelledby="get-title">
         <div class="grid">
           <div class="col-1-7">
             <h2 class="section-head" id="get-title" data-reveal>
-              Download the 0.6.0 preview.
+              Download Flit 1.0.0.
             </h2>
             <p class="get-body" data-reveal>
-              Flit is a preview and feature-complete for v1. 0.6 is the touch
-              pass: the phone's tabs sit in a floating glass capsule that swells,
-              slides and springs, the frosted glass above Android 12 blurs the
-              page behind it, and a fresh install asks for the phone's name
-              before the receiver starts, with a shuffle for another two-word
-              suggestion. Material You is the default palette on Android 12 and
-              later while Flit green stays a choice. Receive still opens on the
-              beacon, Recent still sits behind the clock capsule, and Send is a
-              compact composer with destination chips, a Choose files sheet and a
-              quick intent row whose Apps cell is visibly locked. Discovery now
-              falls back to a bounded subnet scan when multicast is filtered,
-              both on Look again and once after launch with nobody listed. The
-              desktop wears the same material and keeps its tray, lanes, History
-              and Preferences. Both apps check for a new version once when they
-              open; the phone downloads the APK, checks its hash against the
-              manifest, and hands the verified file to Android's own installer.
-              The Windows installer is still unsigned, so Windows will warn
-              before it runs; the Android APK is signed with Flit's release key
-              and sideloads like any other app. No email, no waitlist, no
-              counter on this page.
+              Flit 1.0 is ready. It carries the 0.6 touch pass: the phone's tabs
+              sit in a floating glass capsule that swells, slides and springs,
+              the frosted glass above Android 12 blurs the page behind it, and a
+              fresh install asks for the phone's name before the receiver
+              starts, with a shuffle for another two-word suggestion. Material
+              You is the default palette on Android 12 and later while Flit
+              green stays a choice. Receive still opens on the beacon, Recent
+              still sits behind the clock capsule, and Send is a compact composer
+              with destination chips, a Choose files sheet and a quick intent row
+              whose Apps cell is visibly locked. Discovery falls back to a
+              bounded subnet scan when multicast is filtered, both on Look again
+              and once after launch with nobody listed. The desktop wears the
+              same material and keeps its tray, lanes, History and Preferences.
+              Both apps check for a new version once when they open; the phone
+              downloads the APK, checks its hash against the manifest, and hands
+              the verified file to Android's own installer. The Windows installer
+              is unsigned, so Windows will warn before it runs; choose More info
+              → Run anyway if the checksum matches. The Android APK is signed
+              with Flit's release key and sideloads like any other app. No email,
+              no waitlist, no counter on this page.
             </p>
             <div class="get-actions" data-reveal>
               <a
                 class="btn btn-solid"
-                href="https://github.com/rudra-th/Flit/releases/download/v0.6.0/Flit-0.6.0-windows-x64-setup.exe"
+                href="https://github.com/rudra-th/Flit/releases/download/v1.0.0/Flit-1.0.0-windows-x64-setup.exe"
                 >Windows installer</a
               >
               <a
                 class="btn btn-line"
-                href="https://github.com/rudra-th/Flit/releases/download/v0.6.0/Flit-0.6.0-windows-x64.zip"
+                href="https://github.com/rudra-th/Flit/releases/download/v1.0.0/Flit-1.0.0-windows-x64.zip"
                 >Portable zip</a
               >
               <a
                 class="btn btn-line"
-                href="https://github.com/rudra-th/Flit/releases/download/v0.6.0/Flit-0.6.0-android.apk"
+                href="https://github.com/rudra-th/Flit/releases/download/v1.0.0/Flit-1.0.0-android.apk"
                 >Android APK</a
               >
             </div>
             <p class="get-small" data-reveal>
               <a
                 class="link"
-                href="https://github.com/rudra-th/Flit/releases/download/v0.6.0/SHA256SUMS.txt"
+                href="https://github.com/rudra-th/Flit/releases/download/v1.0.0/SHA256SUMS.txt"
                 >SHA256SUMS</a
               >
               · unreleased in any store · the source is on
               <a class="link" href="https://github.com/rudra-th/Flit">GitHub</a>
-              ·
-              <a class="link" href="#code-signing-policy"
-                >code signing policy</a
-              >
             </p>
           </div>
 
@@ -887,39 +883,6 @@
                 <span class="status-state">phone signed; Windows installer unsigned</span>
               </li>
             </ul>
-          </div>
-
-          <!-- The signing policy SignPath Foundation asks a project to publish,
-               kept as fine print under the download it describes. -->
-          <div class="get-policy" data-reveal>
-            <h3 class="get-policy-head" id="code-signing-policy">
-              Code signing policy
-            </h3>
-            <p class="get-small">
-              Free code signing provided by
-              <a class="link" href="https://signpath.io">SignPath.io</a>,
-              certificate by
-              <a class="link" href="https://signpath.org">SignPath Foundation</a>.
-            </p>
-            <p class="get-small">
-              Committers, reviewers and approvers:
-              <a class="link" href="https://github.com/rudra-th">@rudra-th</a>
-              (repository owner). Releases are built by GitHub Actions; the
-              Windows installer is signed after it is built and the signature is
-              verified before the release is published. The Android APK is signed
-              with Flit's own release key, the same certificate on every release.
-              Privacy policy:
-              <a
-                class="link"
-                href="https://github.com/rudra-th/Flit/blob/main/PRIVACY.md"
-                >PRIVACY.md</a
-              >.
-            </p>
-            <p class="get-small">
-              A signature says who packaged the file, not that the program is
-              safe. Flit has not been audited; compare a device's fingerprint out
-              of band the first time you trust it.
-            </p>
           </div>
         </div>
       </section>

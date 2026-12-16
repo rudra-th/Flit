@@ -1,24 +1,26 @@
 # Signing the Windows installer
 
 The Android APK is signed by Gradle with Flit's own release key and needs no
-outside service. The Windows installer is the open problem: it ships unsigned
-today, so SmartScreen warns on the first run.
+outside service. The Windows installer is unsigned and ships that way in 1.0.0,
+so SmartScreen warns on the first run. SignPath Foundation was considered for
+1.0.0 and deferred: nothing was submitted, and the repository does not claim a
+code-signing policy.
 
-This file is the maintainer's runbook for the free option, **SignPath
-Foundation**, and the fallback when it is not available. The public promise
-lives in `README.md#code-signing-policy` and on the site; this file is the
-procedure behind it.
+This file is the maintainer's runbook for revisiting the free option, **SignPath
+Foundation**. The pipeline steps are already wired and stay dormant while the
+`FLIT_SIGNPATH` repository variable is unset.
 
 ## What gets signed, and what does not
 
 | Artifact | Signed by | Notes |
 | --- | --- | --- |
-| `Flit_<version>_x64-setup.exe` | SignPath Foundation (Authenticode) | The NSIS installer the release publishes |
+| `Flit_<version>_x64-setup.exe` | nothing in 1.0.0 | Unsigned NSIS installer; SignPath Foundation (Authenticode) if signing is enabled later |
 | `Flit-<version>-windows-x64.zip` | nothing | Portable build; the README says it is unsigned |
 | `Flit-<version>-android.apk` | Flit's release key (apksigner) | Unchanged since 0.5.0 |
 | `latest.json` | Flit's updater key (minisign) | A signature over the installer, not a Windows certificate |
 
-Two different signatures are in play and they are not interchangeable:
+When signing is enabled, two different signatures are in play and they are not
+interchangeable:
 
 - **Authenticode** is what Windows shows in the SmartScreen and Properties
   dialogs. It answers "who packaged this".
@@ -67,7 +69,7 @@ configuration; do not guess a field:
 The configuration is kept in `docs/signing/artifact-configuration.xml` and
 uploaded to SignPath once, when the project is created.
 
-## Per-release procedure
+## Per-release procedure (when signing is enabled)
 
 1. Push the `v<version>` tag. `package (windows)` builds the installer and
    uploads it as the `flit-unsigned-installer` artifact.
@@ -97,15 +99,16 @@ say the installer is unsigned.
 
 ## Applying
 
-Apply at <https://signpath.org/apply> with:
+SignPath Foundation requires the project's home page and repository to publish a
+code-signing policy with its exact phrase and roles. Those sections were removed
+for 1.0.0 when signing was deferred; restore them before applying. Then apply at
+<https://signpath.org/apply> with:
 
 - Project name: Flit
 - Repository: <https://github.com/rudra-th/Flit>
 - Licence: MIT OR Apache-2.0
 - Download page: <https://getflit.surge.sh>
-- Policy anchor: <https://getflit.surge.sh/#code-signing-policy>
-- Repository policy: <https://github.com/rudra-th/Flit#code-signing-policy>
-- Existing release: <https://github.com/rudra-th/Flit/releases/tag/v0.6.0>
+- Existing release: the latest tag
 - Build system: GitHub Actions
 - Artifact: Windows PE, NSIS installer
 
@@ -117,11 +120,12 @@ second reviewer, a second maintainer has to be added rather than inventing one.
 
 | Date | Event |
 | --- | --- |
-| 2026-12-16 | Policy sections written and published; application not yet submitted. |
+| 2026-12-16 | Policy sections written and published for an application. |
+| 2026-12-16 | Decision before 1.0.0: skip signing for this release. Policy sections removed from README and the site; no application submitted. |
 
-## If the application is rejected, or approval misses the release
+## When signing is deferred
 
-Ship 1.0.0 unsigned. Keep the honest copy: the installer is unsigned, SmartScreen
-warns once, the checksum and the updater signature still prove the download is
-the published file. Revisit signing in 1.0.1. Do not buy a certificate and do
+1.0.0 ships unsigned with the honest copy: the installer is unsigned, SmartScreen
+warns once, and the checksum and updater signature still prove the download is
+the published file. Revisit signing after 1.0.0. Do not buy a certificate and do
 not delay the tag for an external review.

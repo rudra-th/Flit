@@ -3,37 +3,37 @@
 **Files, straight across.** Send a folder from one device to another over your
 own network. No account, no cloud, no configuration.
 
-> **Status: preview, feature-complete for v1.** The protocol is specified, and
-> the engine works: identity, path safety, the pinned TLS 1.3 transport,
-> discovery, multi-file sessions, inline text items, and resume across a sender
-> restart. A folder with ten thousand files goes over in one session, every item
-> is verified end to end before it gets its real name, and re-running an
-> interrupted send streams only the bytes the receiver still needs. Nothing
-> lands without an answer: the receiver asks before a transfer, and "always
-> accept" remembers a key rather than a name.
+> **Status: v1.0.0.** The protocol is specified, and the engine works:
+> identity, path safety, the pinned TLS 1.3 transport, discovery, multi-file
+> sessions, inline text items, and resume across a sender restart. A folder
+> with ten thousand files goes over in one session, every item is verified end
+> to end before it gets its real name, and re-running an interrupted send
+> streams only the bytes the receiver still needs. Nothing lands without an
+> answer: the receiver asks before a transfer, and "always accept" remembers a
+> key rather than a name.
 >
-> 0.6 is the touch pass. The phone's three tabs ride in a floating glass capsule
-> that swells under a finger, slides 1:1 once the gesture passes slop and springs
-> to rest with the finger's velocity; the frosted glass above Android 12 samples
-> the page behind it instead of faking the blur. A fresh install asks for the
-> phone's name before the receiver starts, with one shuffle button for another
-> two-word suggestion from the Rust core. Material You's wallpaper palette is the
-> default on Android 12 and later, Flit green stays a fixed choice, and a saved
-> preference keeps what it chose. The phone still opens on **Receive**, the
-> beacon and nothing else, with **Recent** behind the clock capsule. **Send** is
-> a compact composer now: a short rail of destination chips, one glass sheet led
-> by **Choose files** with Photos, Text, Paste, Folder and a visibly locked Apps
-> cell beneath it, and the address and browser-share routes together at the
-> foot. Discovery no longer gives up when a network filters multicast: **Look
-> again** runs the bounded subnet scan, and both apps run one shortly after
-> launch when nobody has been heard, with the phone keeping that scan to Wi-Fi or
-> Ethernet. Settings remains eight cards, including the appearance choice. Both
-> apps check for updates once when they open; the phone downloads the APK over
-> HTTPS, checks its hash against the manifest, and hands the verified file to
-> Android's own installer. The
-> [0.6.0 preview](https://github.com/rudra-th/Flit/releases/tag/v0.6.0) is the
-> release that carries it: the Windows installer is still unsigned, the APK is
-> signed with Flit's own release key, and both say so.
+> 1.0 carries the 0.6 touch pass. The phone's three tabs ride in a floating glass
+> capsule that swells under a finger, slides 1:1 once the gesture passes slop and
+> springs to rest with the finger's velocity; the frosted glass above Android 12
+> samples the page behind it instead of faking the blur. A fresh install asks for
+> the phone's name before the receiver starts, with one shuffle button for
+> another two-word suggestion from the Rust core. Material You's wallpaper
+> palette is the default on Android 12 and later, Flit green stays a fixed
+> choice, and a saved preference keeps what it chose. The phone still opens on
+> **Receive**, the beacon and nothing else, with **Recent** behind the clock
+> capsule. **Send** is a compact composer now: a short rail of destination chips,
+> one glass sheet led by **Choose files** with Photos, Text, Paste, Folder and a
+> visibly locked Apps cell beneath it, and the address and browser-share routes
+> together at the foot. Discovery no longer gives up when a network filters
+> multicast: **Look again** runs the bounded subnet scan, and both apps run one
+> shortly after launch when nobody has been heard, with the phone keeping that
+> scan to Wi-Fi or Ethernet. Settings remains eight cards, including the
+> appearance choice. Both apps check for updates once when they open; the phone
+> downloads the APK over HTTPS, checks its hash against the manifest, and hands
+> the verified file to Android's own installer. The
+> [1.0.0 release](https://github.com/rudra-th/Flit/releases/tag/v1.0.0) is the
+> release that carries it: the Windows installer is unsigned, the APK is signed
+> with Flit's own release key, and both say so.
 
 **[getflit.surge.sh](https://getflit.surge.sh)** is the page that explains it: the
 three moves, a real size-to-time figure, and five promises you can switch off.
@@ -155,13 +155,13 @@ CI runs the same check, plus the frontend build, on every push.
 
 ### Install on Windows
 
-The [0.6.0 preview](https://github.com/rudra-th/Flit/releases/tag/v0.6.0)
+The [1.0.0 release](https://github.com/rudra-th/Flit/releases/tag/v1.0.0)
 contains the two ways to run the window:
 
-- `Flit-0.6.0-windows-x64-setup.exe` — a per-user NSIS installer. No administrator
+- `Flit-1.0.0-windows-x64-setup.exe` — a per-user NSIS installer. No administrator
   prompt, no `Program Files`; it installs under `%LOCALAPPDATA%\Flit` and adds a
   Start menu entry.
-- `Flit-0.6.0-windows-x64.zip` — the executable and this README, for machines
+- `Flit-1.0.0-windows-x64.zip` — the executable and this README, for machines
   where an installer is not allowed. Unzip it anywhere and run
   `flit-desktop.exe`.
 
@@ -199,8 +199,8 @@ artifact, `flit-windows-x64`, for a commit that has no tag yet.
 
 ### Install on Android
 
-The same release carries `Flit-0.6.0-android.apk`, signed with Flit's release key
-for `arm64-v8a` and `x86_64`, with `versionCode 8`. It is a sideload build: no
+The same release carries `Flit-1.0.0-android.apk`, signed with Flit's release key
+for `arm64-v8a` and `x86_64`, with `versionCode 9`. It is a sideload build: no
 store. From 0.5 the app checks for a newer version once when it opens. The check
 is the same single HTTPS GET as the desktop's, carries nothing about the phone,
 and the same Settings switch can turn it off. When it finds a newer build, the
@@ -214,7 +214,7 @@ With USB debugging on:
 
 ```sh
 adb uninstall dev.flit.android   # only if a 0.1.1 debug build is installed
-adb install Flit-0.6.0-android.apk
+adb install Flit-1.0.0-android.apk
 ```
 
 The uninstall is a one-time cost. The 0.1.1 build was signed with CI's throwaway
@@ -321,24 +321,12 @@ send, it just cannot be found by discovery.
 What Flit defends against, what it explicitly does not, and how to report a
 problem are in [`SECURITY.md`](SECURITY.md). Short version: pinned TLS 1.3,
 verified files, untrusted names; no audit yet, so compare the fingerprint out of
-band the first time you trust a device.
+band the first time you trust a device. The privacy policy is in
+[`PRIVACY.md`](PRIVACY.md).
 
-## Code signing policy
-
-Free code signing provided by [SignPath.io](https://signpath.io), certificate by
-[SignPath Foundation](https://signpath.org).
-
-- Committers and reviewers: [@rudra-th](https://github.com/rudra-th) (repository owner)
-- Approvers: [@rudra-th](https://github.com/rudra-th) (repository owner)
-- Privacy policy: [PRIVACY.md](PRIVACY.md)
-
-The Windows installer is built by GitHub Actions, signed after it is built, and
-verifies before the release is published. The Android APK is signed with Flit's
-own release key, which is the same certificate on every release.
-
-The signature says who packaged the file; it does not say the program is safe.
-Because there is no audit yet, compare a device's fingerprint out of band the
-first time you trust it.
+The Windows installer is built by GitHub Actions and ships unsigned. The Android
+APK is signed with Flit's own release key, which is the same certificate on every
+release. A signature says who packaged the file, not that the program is safe.
 
 ## Licence
 

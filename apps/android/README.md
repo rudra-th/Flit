@@ -158,7 +158,7 @@ beside it.
 
 ## Version and the update path
 
-`versionName` is `0.6.0` and `versionCode` is `8`. Android compares only the
+`versionName` is `1.0.0` and `versionCode` is `9`. Android compares only the
 integer: a release that renames itself without a code bump is not an update, and
 a code that jumps without a rename is. The code goes up by exactly one per
 release, and CI reads it back out of the built APK with `aapt` rather than
@@ -166,17 +166,18 @@ guessing it from the tag.
 
 Both apps read one manifest, `latest.json`, from
 `https://github.com/rudra-th/Flit/releases/latest/download/latest.json`. The
-phone's entry looks like this:
+phone's entry looks like this (the size is illustrative; the published manifest
+carries the built APK's real size and hash):
 
 ```json
 {
-  "version": "0.6.0",
+  "version": "1.0.0",
   "platforms": {
     "android": {
-      "version": "0.6.0",
-      "versionCode": 8,
+      "version": "1.0.0",
+      "versionCode": 9,
       "size": 15581813,
-      "url": "https://github.com/rudra-th/Flit/releases/download/v0.6.0/Flit-0.6.0-android.apk",
+      "url": "https://github.com/rudra-th/Flit/releases/download/v1.0.0/Flit-1.0.0-android.apk",
       "sha256": "…64 lowercase hex characters…"
     }
   }
@@ -210,13 +211,13 @@ a file on the test phone:
 ./gradlew :app:assembleDebug -Pflit.updateManifest=file:///data/user/0/dev.flit.android/files/latest.json
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb push latest.json /data/local/tmp/latest.json
-adb push Flit-0.6.0-android.apk /data/local/tmp/Flit-0.6.0-android.apk
+adb push Flit-1.0.0-android.apk /data/local/tmp/Flit-1.0.0-android.apk
 adb shell run-as dev.flit.android sh -c \
-  'cat /data/local/tmp/latest.json > files/latest.json && cat /data/local/tmp/Flit-0.6.0-android.apk > files/Flit-0.6.0-android.apk'
+  'cat /data/local/tmp/latest.json > files/latest.json && cat /data/local/tmp/Flit-1.0.0-android.apk > files/Flit-1.0.0-android.apk'
 ```
 
 Point the manifest's `url` at
-`file:///data/user/0/dev.flit.android/files/Flit-0.6.0-android.apk`, and make
+`file:///data/user/0/dev.flit.android/files/Flit-1.0.0-android.apk`, and make
 the phone's current code lower than the manifest's. The same setup proves the
 wrong-hash case by changing one character in `sha256`: the sheet must say the
 download did not match, and no installer may open. `file:` URLs are refused in a

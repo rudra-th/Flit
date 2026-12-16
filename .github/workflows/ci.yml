@@ -522,11 +522,11 @@ jobs:
   #
   # It is published as the repository's latest release rather than a
   # pre-release, because `releases/latest/download/latest.json` is where the
-  # updater reads from and that URL does not resolve a pre-release. The title
-  # and the site still call this a preview: the Windows installer is not
-  # Authenticode-signed, and the APK is a sideload. What the updater verifies is
-  # Flit's own signature, which is a different guarantee and is described that
-  # way in the sheet.
+  # updater reads from and that URL does not resolve a pre-release. The Windows
+  # installer ships unsigned (SmartScreen warns on first run) and the APK is a
+  # sideload; the README says so. What the updater verifies is Flit's own
+  # signature, which is a different guarantee and is described that way in the
+  # sheet.
   release:
     name: release
     needs: [test, desktop, package, android, docs]
@@ -650,7 +650,7 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" out/* \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Flit ${GITHUB_REF_NAME#v} preview" \
+            --title "Flit ${GITHUB_REF_NAME#v}" \
             --generate-notes
 
       # The landing page is part of a release: it names the version and every

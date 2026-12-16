@@ -51,9 +51,10 @@ the phone were receiving from a screen, which is the opposite direction.
 
 1. **Consent.** The engine, the sheet, the saved policy and the trusted list are
    in place on the phone and on the desktop. The matrix in
-   `docs/verification.md` is the gate and has been run through the identity
-   cases on one phone; the remaining cases need a second LAN address and a
-   second sender.
+   `docs/verification.md` is the gate; its record for 1.0.0 is the launch pass,
+   which still has to be walked on one phone and one PC. The remaining cases
+   need a second sender identity and a second LAN address, which the CLI's
+   `--identity` and `--bind` flags provide.
 2. **The browser share.** The token lifecycle and read-only listener from §8,
    the page, and downloads that resume are in place. The page loads no script
    and makes no third-party request, so it works on a network with no internet.
@@ -63,9 +64,8 @@ the phone were receiving from a screen, which is the opposite direction.
 4. **The first build anyone can run.** `v0.1.2` is published as a GitHub
    pre-release from a tag: the Windows installer, the portable zip and a signed
    APK, with checksums. CI builds all three, so the release holds exactly what
-   the run passed. It is deliberately labeled a preview; the Windows installer
-   is still unsigned, and a store listing is remaining release work, not engine
-   work.
+   the run passed. It was deliberately kept below 1.0; the Windows installer was
+   unsigned, and a store listing is remaining release work, not engine work.
 5. **Two destinations.** `v0.2.0` replaces the three-tab window with Send and
    History, moves identity, the network doctor and every setting behind the
    identity chip, and makes the tray the first thing you fill rather than the
@@ -102,6 +102,26 @@ the phone were receiving from a screen, which is the opposite direction.
    design rather than an inversion, and at night the accent glows through the
    glass. Springs carry the motion, the completion check draws itself once, and
    reduced motion changes state in a single frame. The desktop is untouched.
+10. **The premium pass, `v0.5.0`.** Both apps are repainted rather than
+    rerouted: the phone gets a beacon-only Receive, a Recent panel behind a
+    header capsule, a six-intent Send palette and eight Settings categories on a
+    hold-and-slide dock; the desktop gets the same material, a Preferences
+    window, intent chips above the tray and a launch update check. The release
+    adds the phone's version to the update manifest and ships `versionCode 7`.
+11. **The touch pass, `v0.6.0`.** The phone's three tabs ride in a floating
+    glass capsule that swells, slides 1:1 and springs on release; the frosted
+    glass samples the page behind it on Android 12 and later; a fresh install
+    asks for the phone's name before the receiver starts; Material You is the
+    default palette with Flit green still a choice; Send becomes a compact
+    composer with a visibly locked Apps cell; and discovery gains its bounded
+    subnet scan fallback on both apps. `versionCode 8`.
+12. **The 1.0.0 launch.** No engine or UI feature changes: 1.0.0 is the 0.6
+    surface with the release metadata settled. The Android build is
+    `versionCode 9`, CI runs the Android JVM tests and lint on every push, and
+    the Windows installer ships unsigned on purpose; SmartScreen warns once and
+    the README says how to continue. SignPath Foundation signing is deferred,
+    with the pipeline left dormant behind the unset `FLIT_SIGNPATH` variable.
+    The APK keeps the same release key and `versionCode 9` installs over 8.
 
 ## Known issues
 
