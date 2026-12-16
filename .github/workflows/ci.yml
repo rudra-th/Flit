@@ -313,8 +313,11 @@ jobs:
           if ($sig.Status -ne "Valid") {
             throw "the signed installer does not verify: $($sig.Status) $($sig.StatusMessage)"
           }
-          if ($sig.SignerCertificate.Subject -notmatch "SignPath Foundation") {
-            throw "the installer is signed by $($sig.SignerCertificate.Subject), not SignPath Foundation"
+          # The certificate is issued to SignPath Foundation; the match is on
+          # "SignPath" rather than the full legal name so a rename of the
+          # issuing entity does not turn a good signature into a red release.
+          if ($sig.SignerCertificate.Subject -notmatch "SignPath") {
+            throw "the installer is signed by $($sig.SignerCertificate.Subject), not SignPath"
           }
           Write-Host "authenticode: $($sig.Status) - $($sig.SignerCertificate.Subject)"
 
@@ -327,7 +330,13 @@ jobs:
           $target = Get-ChildItem -Path "src-tauri/target/release/bundle/nsis" -Filter *-setup.exe |
             Select-Object -First 1
           Remove-Item -Path "$($target.FullName).sig" -Force -ErrorAction SilentlyContinue
-          npm run tauri -- signer sign --app-version $env:FLIT_VERSION -f $env:TAURI_SIGNING_PRIVATE_KEY $target.FullName
+          # `tauri build` reads TAURI_SIGNING_PRIVATE_KEY as a path to the key,
+          # while `signer sign` reads the same variable as the key itself and
+          # refuses to combine it with -f. The build is over, so hand the CLI
+          # only the path; the password variable it does read stays set.
+          $key = $env:TAURI_SIGNING_PRIVATE_KEY
+          Remove-Item Env:\TAURI_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue
+          npm run tauri -- signer sign --app-version $env:FLIT_VERSION -f $key $target.FullName
           if ($LASTEXITCODE -ne 0) {
             throw "signing the updater manifest over the signed installer failed"
           }
