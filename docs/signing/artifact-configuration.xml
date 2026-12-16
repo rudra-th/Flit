@@ -1,0 +1,29 @@
+<!--
+  SignPath artifact configuration for the Flit NSIS installer.
+
+  Upload this once, when the SignPath project is created. The name the file
+  matches is the one Tauri writes into build/release/bundle/nsis:
+
+      Flit_<version>_x64-setup.exe
+
+  The release job renames it to Flit-<version>-windows-x64-setup.exe later, so
+  the match happens before the rename.
+
+  The version-resource values were read from a built installer with
+  `(Get-Item ...).VersionInfo`; CompanyName is empty in that resource, so it is
+  deliberately not asserted here.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <pe-file
+    path="Flit_${version}_x64-setup.exe"
+    product-name="Flit"
+    product-version="${version}"
+    file-version="${version}"
+    copyright="Copyright 2026 Flit contributors"
+  >
+    <authenticode-sign />
+  </pe-file>
+</artifact-configuration>
