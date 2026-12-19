@@ -212,6 +212,11 @@ dependencies {
     // and more ways to fail.
     implementation("androidx.documentfile:documentfile:1.1.0")
 
+    // A browser share is a local address; ZXing turns it into a QR code on the
+    // phone so another device can scan it instead of typing the address. Core
+    // is pure Java with no Android or camera permissions attached.
+    implementation("com.google.zxing:core:3.5.3")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     // The policy and settings text is parsed on a plain JVM so the one-time

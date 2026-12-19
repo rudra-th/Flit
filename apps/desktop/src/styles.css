@@ -2568,6 +2568,62 @@ button {
   color: var(--ink-3);
 }
 
+.share-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+  margin-top: 12px;
+}
+
+.share-qr {
+  flex: none;
+  width: 172px;
+  margin: 0;
+  text-align: center;
+}
+
+.share-qr-plate {
+  display: grid;
+  place-items: center;
+  width: 172px;
+  height: 172px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md, 16px);
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(11, 18, 16, 0.08);
+}
+
+.share-qr-plate img {
+  display: block;
+  width: 152px;
+  height: 152px;
+}
+
+.share-qr-loading {
+  display: block;
+  width: 152px;
+  height: 152px;
+  border-radius: 6px;
+  background: #f2f4f3;
+}
+
+.share-qr figcaption {
+  margin-top: 8px;
+  font-size: var(--text-label);
+  line-height: 1.4;
+  color: var(--ink-3);
+}
+
+.share-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.share-copy .share-url {
+  margin-top: 0;
+}
+
 .share-url {
   margin: 12px 0 0;
   padding: 10px 12px;
@@ -2595,7 +2651,18 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-top: 12px;
+  margin-top: 14px;
+}
+
+@media (max-width: 640px) {
+  .share-body {
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .share-copy {
+    width: 100%;
+  }
 }
 
 /* ---------------------------------------------------------------- consent -- */

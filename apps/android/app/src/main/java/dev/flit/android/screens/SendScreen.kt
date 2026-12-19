@@ -1,6 +1,7 @@
 package dev.flit.android.screens
 
 import android.widget.Toast
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +41,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -820,6 +823,7 @@ private fun SharePanel(share: ShareInfo, onStop: () -> Unit) {
     } else {
         "about ${share.minutes} minutes left"
     }
+    val qr = remember(share.url) { qrImageBitmap(share.url, 512) }
 
     GlassSurface(
         modifier = Modifier
@@ -851,17 +855,55 @@ private fun SharePanel(share: ShareInfo, onStop: () -> Unit) {
                     color = onGlass,
                 )
             }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = "$files \u00b7 $left",
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                color = colors.ink2,
-            )
-            Text(
-                text = "Any browser on this Wi\u2011Fi. Nothing to install.",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.ink3,
-            )
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                if (qr != null) {
+                    Column(
+                        modifier = Modifier.width(120.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(120.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White)
+                                .border(1.dp, colors.line, RoundedCornerShape(14.dp))
+                                .padding(8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Image(
+                                bitmap = qr,
+                                contentDescription = "QR code for this share address",
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Scan with the other device's camera",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.ink3,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "$files \u00b7 $left",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = colors.ink2,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Any browser on this Wi\u2011Fi. Nothing to install.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.ink3,
+                    )
+                }
+            }
 
             Row(
                 modifier = Modifier
