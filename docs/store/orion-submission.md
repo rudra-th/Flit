@@ -137,8 +137,11 @@ image should be committed to Orion-Data — only the JSON entry.
 
 ## Optional — Windows (PC) companion entry
 
-Only if you also want Flit's Windows app listed. Use a distinct `id`
-(`flit-windows`) so it does not collide with the Android entry:
+Only if you also want Flit's Windows app listed. Orion stores one platform per
+entry, so Windows needs its own object with a distinct `id` (`flit-windows`).
+It can be submitted in the same issue as the Android entry. `releaseKeyword`
+`setup.exe` selects `Flit-1.0.0-windows-x64-setup.exe` from the release
+(`platform: "Windows"` is the value Orion uses for native Windows apps):
 
 ```json
 {
@@ -151,10 +154,10 @@ Only if you also want Flit's Windows app listed. Use a distinct `id`
   "downloadUrl": "#",
   "repoUrl": "https://github.com/rudra-th/Flit",
   "githubRepo": "rudra-th/Flit",
-  "releaseKeyword": "windows",
+  "releaseKeyword": "setup.exe",
   "packageName": "",
   "category": "Utility",
-  "platform": "PC",
+  "platform": "Windows",
   "size": "Varies",
   "author": "Flit contributors",
   "screenshots": [
