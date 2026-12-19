@@ -49,6 +49,7 @@ fn main() {
             commands::history,
             commands::clear_history,
             commands::open_path,
+            commands::open_url,
             commands::reveal_path,
             commands::read_received_media,
             commands::delete_received_file,
@@ -70,6 +71,7 @@ fn main() {
             commands::auto_accept,
             commands::set_auto_accept,
             commands::set_notifications,
+            commands::set_keep_running,
             commands::set_updates,
             commands::check_update,
             commands::install_update,
@@ -97,11 +99,21 @@ fn main() {
             Ok(())
         })
         // The window has no frame, so its close button is ours: it hides the
-        // window and leaves the receiver listening. Quitting is the tray's job.
+        // window and leaves the receiver listening unless the person turned
+        // "Keep running in the tray" off, in which case closing quits.
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+                let keep_running = window
+                    .app_handle()
+                    .try_state::<Shell>()
+                    .map(|shell| shell.inner.settings().keep_running)
+                    .unwrap_or(true);
+                if keep_running {
+                    api.prevent_close();
+                    let _ = window.hide();
+                } else {
+                    window.app_handle().exit(0);
+                }
             }
         })
         .build(tauri::generate_context!())

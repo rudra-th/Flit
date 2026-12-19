@@ -304,6 +304,26 @@ pub fn open_path(app: AppHandle, shell: State<'_, Shell>, path: String) -> Resul
         .map_err(|err| format!("could not open {}: {err}", path.display()))
 }
 
+/// Open one of the project's GitHub pages in the default browser.
+///
+/// Only URLs under the project's GitHub repository are accepted, so the
+/// webview cannot turn this into a way to launch arbitrary links. The
+/// frontend builds `issues/new?...` links from this prefix.
+#[tauri::command]
+pub fn open_url(app: AppHandle, url: String) -> Result<(), String> {
+    const REPO: &str = "https://github.com/rudra-th/Flit";
+    let allowed = url == REPO
+        || url
+            .strip_prefix(REPO)
+            .is_some_and(|rest| rest.starts_with('/') || rest.starts_with('?'));
+    if !allowed {
+        return Err("refusing to open a link outside the project".to_string());
+    }
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|err| format!("could not open the link: {err}"))
+}
+
 /// Show a received file in the system file manager.
 #[tauri::command]
 pub fn reveal_path(app: AppHandle, shell: State<'_, Shell>, path: String) -> Result<(), String> {
@@ -877,6 +897,13 @@ pub fn set_notifications(shell: State<'_, Shell>, enabled: bool) {
 #[tauri::command]
 pub fn set_updates(shell: State<'_, Shell>, enabled: bool) {
     shell.inner.set_updates(enabled);
+}
+
+/// Choose whether closing the window hides Flit to the tray or quits it.
+/// Persisted, and read on the next close request.
+#[tauri::command]
+pub fn set_keep_running(shell: State<'_, Shell>, enabled: bool) {
+    shell.inner.set_keep_running(enabled);
 }
 
 /// Look for a newer version. `None` means this is the newest one.

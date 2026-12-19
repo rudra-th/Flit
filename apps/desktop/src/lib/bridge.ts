@@ -45,6 +45,8 @@ export interface FlitBridge {
   setDiscovery(enabled: boolean): Promise<Applied>;
   /** Turn operating-system notifications on or off. Immediate. */
   setNotifications(enabled: boolean): Promise<void>;
+  /** Keep Flit running in the tray when the window is closed. Immediate. */
+  setKeepRunning(enabled: boolean): Promise<void>;
   /** Turn automatic update checks on or off. Persisted. */
   setUpdates(enabled: boolean): Promise<void>;
   /** Ask the release page whether it has something newer. `null` is "no". */
@@ -73,6 +75,9 @@ export interface FlitBridge {
   openPath(path: string): Promise<void>;
   /** Show a received file in the system file manager. */
   revealPath(path: string): Promise<void>;
+  /** Open a GitHub issue page in the default browser. Only the project's own
+   * GitHub URLs are accepted by the shell. */
+  openUrl(url: string): Promise<void>;
   /** Read a received photo or video as a data URL the viewer can show. */
   readReceivedMedia(path: string): Promise<MediaPayload>;
   /** Ask where to save a received text as `.txt`. Null when cancelled. */
@@ -171,6 +176,7 @@ const shell: FlitBridge = {
   clearHistory: () => invoke<void>("clear_history"),
   openPath: (path) => invoke<void>("open_path", { path }),
   revealPath: (path) => invoke<void>("reveal_path", { path }),
+  openUrl: (url) => invoke<void>("open_url", { url }),
   readReceivedMedia: (path) =>
     invoke<MediaPayload>("read_received_media", { path }),
   saveTextFile: (label, text) =>
@@ -200,6 +206,8 @@ const shell: FlitBridge = {
   autoAccept: () => invoke<boolean>("auto_accept"),
   setAutoAccept: (enabled) => invoke<void>("set_auto_accept", { enabled }),
   setNotifications: (enabled) => invoke<void>("set_notifications", { enabled }),
+  setKeepRunning: (enabled) =>
+    invoke<void>("set_keep_running", { enabled }),
   setUpdates: (enabled) => invoke<void>("set_updates", { enabled }),
   checkUpdate: () => invoke<UpdateInfo | null>("check_update"),
   installUpdate: () => invoke<void>("install_update"),

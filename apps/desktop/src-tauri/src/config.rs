@@ -47,6 +47,11 @@ pub struct Settings {
     pub notifications: bool,
     /// Whether Flit starts with the desktop.
     pub autostart: bool,
+    /// Whether closing the window hides it to the tray instead of quitting.
+    /// On by default: a receive app that stops listening when its window is
+    /// dismissed would miss transfers. Turning it off makes the close button
+    /// quit.
+    pub keep_running: bool,
     /// Whether to check for updates. On by default, and the one preference
     /// here that reaches the network; Preferences can turn it off.
     pub updates: bool,
@@ -64,6 +69,7 @@ impl Default for Settings {
             discovery: true,
             notifications: true,
             autostart: false,
+            keep_running: true,
             updates: true,
         }
     }

@@ -545,6 +545,23 @@ export default function App() {
    * Turning it on checks at once, because a switch that appears to do nothing
    * is a switch people turn off again.
    */
+  const toggleKeepRunning = useCallback(
+    (enabled: boolean) => {
+      const live = bridgeRef.current;
+      if (!live) return;
+      setSettings((current) =>
+        current === null ? current : { ...current, keepRunning: enabled },
+      );
+      void live.setKeepRunning(enabled).catch((error) => {
+        setSettings((current) =>
+          current === null ? current : { ...current, keepRunning: !enabled },
+        );
+        say(describe(error), "bad");
+      });
+    },
+    [say],
+  );
+
   const toggleUpdates = useCallback(
     (enabled: boolean) => {
       const live = bridgeRef.current;
@@ -1766,7 +1783,7 @@ export default function App() {
         update={update}
         onChange={go}
         onOpenUpdate={() => setSheet("updates")}
-        onOpenIdentity={() => setSheet("device")}
+        onOpenIdentity={() => setSheet("general")}
       />
 
       <main
@@ -1908,6 +1925,7 @@ export default function App() {
           onDiscovery={toggleDiscovery}
           onPorts={savePorts}
           onNotifications={toggleNotifications}
+          onKeepRunning={toggleKeepRunning}
           onUpdates={toggleUpdates}
           onEditPrefs={editPrefs}
           onCheckUpdate={() => {
@@ -1927,6 +1945,11 @@ export default function App() {
           onClearHistory={() => {
             void clearHistory();
           }}
+          onOpenUrl={(url) =>
+            bridgeRef.current === null
+              ? Promise.reject(new Error("Flit is still starting."))
+              : bridgeRef.current.openUrl(url)
+          }
           onClose={() => setSheet(null)}
         />
       ) : null}

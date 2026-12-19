@@ -8,7 +8,16 @@ import {
 } from "react";
 
 import { CopyButton } from "../components/CopyButton";
-import { CloseIcon } from "../components/Icons";
+import {
+  AlertIcon,
+  CloseIcon,
+  DeviceIcon,
+  DownloadIcon,
+  MessageIcon,
+  PulseIcon,
+  SendIcon,
+  StarIcon,
+} from "../components/Icons";
 import { hostPart, percent, shortFingerprint, bytes } from "../lib/format";
 import type { Prefs, ThemeChoice } from "../lib/prefs";
 import type {
@@ -26,28 +35,61 @@ import { DoctorView } from "./DoctorView";
 const MAX_NAME = 32;
 
 const SOURCE_URL = "https://github.com/rudra-th/Flit";
+const ISSUE_URL = `${SOURCE_URL}/issues/new`;
 
-/** The eight places Preferences can be. This is the window's whole map: the
- * rail on the left, the pane on the right, one category at a time. */
+/** The six places Preferences can be. Fewer, clearer groups: one for the
+ * device and its look, one for how transfers behave, and the rest for the
+ * things you change rarely. */
 export type Category =
-  | "device"
-  | "receiving"
-  | "sending"
-  | "appearance"
+  | "general"
+  | "transfers"
   | "network"
   | "updates"
   | "privacy"
   | "about";
 
-const CATEGORIES: { id: Category; label: string }[] = [
-  { id: "device", label: "This device" },
-  { id: "receiving", label: "Receiving" },
-  { id: "sending", label: "Sending" },
-  { id: "appearance", label: "Appearance" },
-  { id: "network", label: "Network" },
-  { id: "updates", label: "Updates" },
-  { id: "privacy", label: "Privacy" },
-  { id: "about", label: "About" },
+const CATEGORIES: {
+  id: Category;
+  label: string;
+  icon: (props: { size?: number }) => ReactNode;
+  lede: string;
+}[] = [
+  {
+    id: "general",
+    label: "General",
+    icon: DeviceIcon,
+    lede: "Name this device and choose how Flit looks.",
+  },
+  {
+    id: "transfers",
+    label: "Transfers",
+    icon: SendIcon,
+    lede: "Decide how Flit asks, accepts and saves what arrives.",
+  },
+  {
+    id: "network",
+    label: "Network",
+    icon: PulseIcon,
+    lede: "Discovery, ports and the checks that keep devices talking.",
+  },
+  {
+    id: "updates",
+    label: "Updates",
+    icon: DownloadIcon,
+    lede: "Check for new versions only when you want them.",
+  },
+  {
+    id: "privacy",
+    label: "Privacy",
+    icon: StarIcon,
+    lede: "What Flit remembers on this device, and what it never sends.",
+  },
+  {
+    id: "about",
+    label: "About",
+    icon: MessageIcon,
+    lede: "Version, license and where the source lives.",
+  },
 ];
 
 const THEMES: { id: ThemeChoice; label: string }[] = [
@@ -389,8 +431,29 @@ function ConfirmAction({
   );
 }
 
-function PaneTitle({ children }: { children: ReactNode }) {
-  return <h3 className="prefs-pane-title">{children}</h3>;
+/** One rounded group of related settings inside a pane. */
+function Card({
+  title,
+  children,
+}: {
+  title?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="prefs-card">
+      {title ? <h4 className="prefs-card-title">{title}</h4> : null}
+      {children}
+    </section>
+  );
+}
+
+function PaneHead({ title, lede }: { title: string; lede: string }) {
+  return (
+    <header className="prefs-pane-head">
+      <h3 className="prefs-pane-title">{title}</h3>
+      <p className="prefs-pane-lede">{lede}</p>
+    </header>
+  );
 }
 
 function Trusted({ policy, devices, onForget }: {
@@ -488,6 +551,7 @@ function diagnostics(
   const lines = [
     `Flit ${status?.version ?? "unknown"} (protocol ${status?.proto ?? "unknown"})`,
     `Device: ${status?.alias ?? "unknown"} \u00b7 ${settings?.deviceType ?? "unknown"}`,
+    `Platform: ${platformName()}`,
     `Fingerprint: ${status?.fingerprint ?? "unknown"}`,
     `Listening: ${status?.addr ?? "unknown"}`,
     `Receive folder: ${status?.root ?? "unknown"}`,
@@ -499,6 +563,9 @@ function diagnostics(
     }`,
     `Updates: ${settings?.updates ? "on" : "off"} \u00b7 ${update.state}`,
     `Appearance: ${prefs.theme} \u00b7 motion ${prefs.reduceMotion ? "reduced" : "full"}`,
+    `Keeps running in the tray when closed: ${
+      settings?.keepRunning === false ? "no" : "yes"
+    }`,
     `Sending: ${prefs.askBeforeSending ? "asks first" : "sends at once"} \u00b7 ${
       prefs.rememberDevice ? "remembers the last device" : "does not remember"
     }`,
@@ -521,6 +588,69 @@ function diagnostics(
   return lines.join("\n");
 }
 
+/** A short OS name for issue reports, read from the user agent already in
+ * the webview. Nothing is sent anywhere until the person submits the issue. */
+function platformName(): string {
+  if (typeof navigator === "undefined") return "unknown";
+  const agent = navigator.userAgent;
+  if (/Android/i.test(agent)) return "Android";
+  if (/Windows/i.test(agent)) return "Windows";
+  if (/Mac OS X|Macintosh/i.test(agent)) return "macOS";
+  if (/Linux/i.test(agent)) return "Linux";
+  return "unknown";
+}
+
+/** A GitHub new-issue link with the template already filled in. The person
+ * still writes the details and presses Submit on GitHub; Flit only opens the
+ * page in the default browser. */
+function feedbackUrl(
+  kind: "feature" | "bug",
+  version: string,
+  report: string,
+): string {
+  const params = new URLSearchParams();
+  if (kind === "feature") {
+    params.set("title", "[Feature] ");
+    params.set(
+      "body",
+      [
+        "## What would make Flit better?",
+        "",
+        "",
+        "## How would you use it?",
+        "",
+        "",
+        "---",
+        `Flit ${version} · ${platformName()}`,
+      ].join("\n"),
+    );
+    params.set("labels", "enhancement");
+  } else {
+    params.set("title", "[Bug] ");
+    params.set(
+      "body",
+      [
+        "## What happened?",
+        "",
+        "",
+        "## Steps to reproduce",
+        "1. ",
+        "2. ",
+        "",
+        "## What did you expect?",
+        "",
+        "",
+        "## Diagnostics",
+        "```",
+        report,
+        "```",
+      ].join("\n"),
+    );
+    params.set("labels", "bug");
+  }
+  return `${ISSUE_URL}?${params.toString()}`;
+}
+
 export function Preferences({
   status,
   policy,
@@ -529,7 +659,7 @@ export function Preferences({
   doctor,
   prefs,
   update,
-  initialCategory = "device",
+  initialCategory = "general",
   onRefreshDoctor,
   onRename,
   onAutoAccept,
@@ -538,6 +668,7 @@ export function Preferences({
   onDiscovery,
   onPorts,
   onNotifications,
+  onKeepRunning,
   onUpdates,
   onEditPrefs,
   onCheckUpdate,
@@ -545,6 +676,7 @@ export function Preferences({
   onOpenFolder,
   onChangeFolder,
   onClearHistory,
+  onOpenUrl,
   onClose,
 }: {
   status: Status | null;
@@ -554,8 +686,8 @@ export function Preferences({
   doctor: Doctor | null;
   prefs: Prefs;
   update: UpdateState;
-  /** Where the window opens: the identity chip asks for This device, the
-   * update chip for Updates, a network hint for Network. */
+  /** Where the window opens: the identity chip asks for General, the update
+   * chip for Updates, a network hint for Network. */
   initialCategory?: Category;
   onRefreshDoctor: () => void;
   onRename: (name: string) => Promise<void>;
@@ -565,6 +697,7 @@ export function Preferences({
   onDiscovery: (enabled: boolean) => void;
   onPorts: (control: number, discovery: number) => void;
   onNotifications: (enabled: boolean) => void;
+  onKeepRunning: (enabled: boolean) => void;
   onUpdates: (enabled: boolean) => void;
   onEditPrefs: (patch: Partial<Prefs>) => void;
   onCheckUpdate: () => void;
@@ -572,10 +705,17 @@ export function Preferences({
   onOpenFolder: () => void;
   onChangeFolder: () => void;
   onClearHistory: () => void;
+  /** Open a GitHub issue page in the default browser. */
+  onOpenUrl: (url: string) => Promise<void>;
   onClose: () => void;
 }) {
   const [category, setCategory] = useState<Category>(initialCategory);
   const [confirm, setConfirm] = useState<"history" | "trusted" | null>(null);
+  const [opening, setOpening] = useState<"feature" | "bug" | null>(null);
+  const [feedback, setFeedback] = useState<{
+    tone: "ok" | "bad";
+    text: string;
+  } | null>(null);
   const panel = useRef<HTMLDivElement>(null);
   const closing = useRef(false);
   const closeRef = useRef(onClose);
@@ -632,6 +772,25 @@ export function Preferences({
   const checking = update.state === "checking";
   const downloading = update.state === "downloading";
   const words = updateWords(update, status?.version ?? null);
+  const version = status?.version ?? "1.0.0";
+  const report = diagnostics(status, settings, doctor, prefs, update);
+
+  const openIssue = async (kind: "feature" | "bug") => {
+    if (opening !== null) return;
+    setOpening(kind);
+    setFeedback(null);
+    try {
+      await onOpenUrl(feedbackUrl(kind, version, report));
+      setFeedback({ tone: "ok", text: "Opened on GitHub \u2014 finish and submit it there." });
+    } catch {
+      setFeedback({
+        tone: "bad",
+        text: "Could not open your browser. The link is in Diagnostics if you need it.",
+      });
+    } finally {
+      setOpening(null);
+    }
+  };
 
   return (
     <div
@@ -649,30 +808,82 @@ export function Preferences({
         tabIndex={-1}
       >
         <header className="prefs-head">
-          <h2 id="prefs-title">Preferences</h2>
+          <div className="prefs-head-title">
+            <h2 id="prefs-title">Settings</h2>
+            <span className="prefs-head-sub">Flit {version}</span>
+          </div>
           <button
             type="button"
             className="btn btn-icon"
             onClick={requestClose}
-            aria-label="Close Preferences"
+            aria-label="Close Settings"
           >
             <CloseIcon size={15} />
           </button>
         </header>
 
+        <div className="prefs-ask">
+          <div className="prefs-ask-copy">
+            <span className="prefs-ask-title">Missing something, or found a bug?</span>
+            <span className="prefs-ask-sub">
+              Opens a pre-filled GitHub issue in your browser. You write the
+              details and submit it there.
+            </span>
+          </div>
+          <div className="prefs-ask-actions">
+            <button
+              type="button"
+              className="btn btn-quiet"
+              disabled={opening !== null}
+              onClick={() => void openIssue("feature")}
+            >
+              <StarIcon size={13} />
+              {opening === "feature" ? "Opening\u2026" : "Request a feature"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-quiet"
+              disabled={opening !== null}
+              onClick={() => void openIssue("bug")}
+            >
+              <AlertIcon size={13} />
+              {opening === "bug" ? "Opening\u2026" : "Submit an issue"}
+            </button>
+          </div>
+          {feedback !== null ? (
+            <p
+              className={
+                feedback.tone === "ok"
+                  ? "prefs-ask-status"
+                  : "prefs-ask-status is-bad"
+              }
+              role={feedback.tone === "bad" ? "alert" : "status"}
+            >
+              {feedback.text}
+            </p>
+          ) : null}
+        </div>
+
         <div className="prefs-body">
-          <nav className="prefs-rail" aria-label="Preferences sections">
-            {CATEGORIES.map((entry) => (
-              <button
-                key={entry.id}
-                type="button"
-                className="prefs-tab"
-                aria-current={entry.id === category ? "page" : undefined}
-                onClick={() => setCategory(entry.id)}
-              >
-                {entry.label}
-              </button>
-            ))}
+          <nav className="prefs-rail" aria-label="Settings sections">
+            {CATEGORIES.map((entry) => {
+              const Icon = entry.icon;
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  className="prefs-tab"
+                  aria-current={entry.id === category ? "page" : undefined}
+                  onClick={() => {
+                    setCategory(entry.id);
+                    setConfirm(null);
+                  }}
+                >
+                  <Icon size={15} />
+                  {entry.label}
+                </button>
+              );
+            })}
           </nav>
 
           <div
@@ -681,390 +892,413 @@ export function Preferences({
             aria-label={current.label}
             key={category}
           >
-            {category === "device" ? (
-              <>
-                <PaneTitle>This device</PaneTitle>
-                <NameHead status={status} onRename={onRename} />
-                <p className="setting-note">
-                  Other devices see this name. Anyone can type any name, so the
-                  fingerprint &mdash; not the name &mdash; is what Flit pins on
-                  the first send.
-                </p>
+            <PaneHead title={current.label} lede={current.lede} />
 
-                <Row
-                  label="Fingerprint"
-                  value={
-                    status === null
-                      ? null
-                      : `${shortFingerprint(status.fingerprint)}\u2026`
-                  }
-                  mono
-                >
-                  {status !== null ? (
-                    <CopyButton text={status.fingerprint} />
+            {category === "general" ? (
+              <>
+                <Card title="Identity">
+                  <NameHead status={status} onRename={onRename} />
+
+                  {settings !== null ? (
+                    <DeviceTypeRow
+                      current={settings.deviceType}
+                      onChoose={onDeviceType}
+                    />
                   ) : null}
-                </Row>
 
-                <Row label="Listening" value={status?.addr ?? null} mono>
-                  {status !== null ? <CopyButton text={status.addr} /> : null}
-                </Row>
-
-                <Row label="Receive folder" value={status?.root ?? null} mono>
-                  <button
-                    type="button"
-                    className="btn btn-quiet"
-                    onClick={onChangeFolder}
+                  <Row
+                    label="Fingerprint"
+                    value={
+                      status === null
+                        ? null
+                        : `${shortFingerprint(status.fingerprint)}\u2026`
+                    }
+                    mono
                   >
-                    Change
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-quiet"
-                    onClick={onOpenFolder}
-                  >
-                    Open
-                  </button>
-                </Row>
+                    {status !== null ? (
+                      <CopyButton text={status.fingerprint} />
+                    ) : null}
+                  </Row>
 
-                {settings !== null ? (
-                  <DeviceTypeRow
-                    current={settings.deviceType}
-                    onChoose={onDeviceType}
+                  <p className="setting-note">
+                    Other devices see this name. Anyone can type any name, so
+                    the fingerprint &mdash; not the name &mdash; is what Flit
+                    pins on the first send.
+                  </p>
+                </Card>
+
+                <Card title="Appearance">
+                  <ChoiceRow
+                    label="Theme"
+                    value={prefs.theme}
+                    choices={THEMES}
+                    onChange={(theme) => onEditPrefs({ theme })}
                   />
-                ) : null}
+                  <p className="setting-note">
+                    System follows Windows and changes with it, even while the
+                    window is open.
+                  </p>
+
+                  <SwitchRow
+                    label="Reduce motion"
+                    detail={prefs.reduceMotion ? "On" : "Off"}
+                    checked={prefs.reduceMotion}
+                    onChange={(enabled) =>
+                      onEditPrefs({ reduceMotion: enabled })
+                    }
+                  />
+                  <p className="setting-note">
+                    Entrances become cuts and progress still moves; nothing
+                    bounces. Windows&rsquo; own reduced-motion setting is
+                    honoured whether this is on or off.
+                  </p>
+                </Card>
+
+                <Card title="Window">
+                  <SwitchRow
+                    label="Keep running in the tray"
+                    detail={
+                      settings?.keepRunning === false
+                        ? "Off \u2014 closing the window quits Flit"
+                        : "On \u2014 closing the window hides it, still receiving"
+                    }
+                    checked={settings?.keepRunning ?? true}
+                    onChange={onKeepRunning}
+                  />
+                  <p className="setting-note">
+                    With this off, the close button quits Flit and other
+                    devices can no longer send to it until you open it again.
+                  </p>
+                </Card>
               </>
             ) : null}
 
-            {category === "receiving" ? (
+            {category === "transfers" ? (
               <>
-                <PaneTitle>Receiving</PaneTitle>
-                <SwitchRow
-                  label="Accept every device without asking"
-                  detail={
-                    policy.autoAccept
-                      ? "On"
-                      : policy.trusted.length > 0
-                        ? `Asks first \u00b7 ${policy.trusted.length} trusted`
-                        : "Asks first"
-                  }
-                  checked={policy.autoAccept}
-                  onChange={onAutoAccept}
-                />
-                <p className="setting-note">
-                  Off is the default. While it is off, Flit asks before each
-                  transfer except for the devices you trust below.
-                </p>
+                <Card title="Receiving">
+                  <SwitchRow
+                    label="Accept every device without asking"
+                    detail={
+                      policy.autoAccept
+                        ? "On"
+                        : policy.trusted.length > 0
+                          ? `Asks first \u00b7 ${policy.trusted.length} trusted`
+                          : "Asks first"
+                    }
+                    checked={policy.autoAccept}
+                    onChange={onAutoAccept}
+                  />
+                  <p className="setting-note">
+                    Off is the default. While it is off, Flit asks before each
+                    transfer except for the devices you trust below.
+                  </p>
 
-                <SwitchRow
-                  label="Tell me when a file arrives"
-                  detail={
-                    settings?.notifications
-                      ? "On"
-                      : "Off \u2014 the window comes forward instead"
-                  }
-                  checked={settings?.notifications ?? true}
-                  onChange={onNotifications}
-                />
-                <p className="setting-note">
-                  One notification when a device asks to send something, and one
-                  when a receive finishes. Nothing for progress you can already
-                  see.
-                </p>
+                  <SwitchRow
+                    label="Tell me when a file arrives"
+                    detail={
+                      settings?.notifications
+                        ? "On"
+                        : "Off \u2014 the window comes forward instead"
+                    }
+                    checked={settings?.notifications ?? true}
+                    onChange={onNotifications}
+                  />
+                  <p className="setting-note">
+                    One notification when a device asks to send something, and
+                    one when a receive finishes. Nothing for progress you can
+                    already see.
+                  </p>
+                </Card>
 
-                <div className="prefs-subhead">Trusted devices</div>
-                <Trusted
-                  policy={policy}
-                  devices={devices}
-                  onForget={onForget}
-                />
+                <Card title="Trusted devices">
+                  <Trusted
+                    policy={policy}
+                    devices={devices}
+                    onForget={onForget}
+                  />
+                </Card>
 
-                <div className="prefs-sep" />
+                <Card title="Sending">
+                  <SwitchRow
+                    label="Ask before sending"
+                    detail={
+                      prefs.askBeforeSending
+                        ? "On \u2014 names the items and the destination"
+                        : "Off \u2014 one click sends"
+                    }
+                    checked={prefs.askBeforeSending}
+                    onChange={(enabled) =>
+                      onEditPrefs({ askBeforeSending: enabled })
+                    }
+                  />
+                  <p className="setting-note">
+                    The confirmation shows the items, where they are going and
+                    how much is moving. Cancel leaves everything in the tray.
+                  </p>
 
-                <SwitchRow
-                  label="Open the folder when a transfer finishes"
-                  detail={prefs.openFolderAfterReceive ? "On" : "Off"}
-                  checked={prefs.openFolderAfterReceive}
-                  onChange={(enabled) =>
-                    onEditPrefs({ openFolderAfterReceive: enabled })
-                  }
-                />
-                <p className="setting-note">
-                  Received files are already saved to the folder above. This
-                  only opens it once the last file is in place.
-                </p>
-              </>
-            ) : null}
+                  <SwitchRow
+                    label="Remember the last device"
+                    detail={
+                      prefs.rememberDevice
+                        ? "On \u2014 selected again when it is nearby"
+                        : "Off"
+                    }
+                    checked={prefs.rememberDevice}
+                    onChange={(enabled) =>
+                      onEditPrefs({ rememberDevice: enabled })
+                    }
+                  />
+                  <p className="setting-note">
+                    Only the fingerprint is remembered, and only as a starting
+                    point for the next send. The key is still what Flit pins.
+                  </p>
+                </Card>
 
-            {category === "sending" ? (
-              <>
-                <PaneTitle>Sending</PaneTitle>
-                <SwitchRow
-                  label="Ask before sending"
-                  detail={
-                    prefs.askBeforeSending
-                      ? "On \u2014 names the items and the destination"
-                      : "Off \u2014 one click sends"
-                  }
-                  checked={prefs.askBeforeSending}
-                  onChange={(enabled) =>
-                    onEditPrefs({ askBeforeSending: enabled })
-                  }
-                />
-                <p className="setting-note">
-                  The confirmation shows the items, where they are going and how
-                  much is moving. Cancel leaves everything in the tray.
-                </p>
+                <Card title="Received files">
+                  <Row label="Receive folder" value={status?.root ?? null} mono>
+                    <button
+                      type="button"
+                      className="btn btn-quiet"
+                      onClick={onChangeFolder}
+                    >
+                      Change
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-quiet"
+                      onClick={onOpenFolder}
+                    >
+                      Open
+                    </button>
+                  </Row>
 
-                <SwitchRow
-                  label="Remember the last device"
-                  detail={
-                    prefs.rememberDevice
-                      ? "On \u2014 selected again when it is nearby"
-                      : "Off"
-                  }
-                  checked={prefs.rememberDevice}
-                  onChange={(enabled) =>
-                    onEditPrefs({ rememberDevice: enabled })
-                  }
-                />
-                <p className="setting-note">
-                  Only the fingerprint is remembered, and only as a starting
-                  point for the next send. The key is still what Flit pins.
-                </p>
-              </>
-            ) : null}
-
-            {category === "appearance" ? (
-              <>
-                <PaneTitle>Appearance</PaneTitle>
-                <ChoiceRow
-                  label="Theme"
-                  value={prefs.theme}
-                  choices={THEMES}
-                  onChange={(theme) => onEditPrefs({ theme })}
-                />
-                <p className="setting-note">
-                  System follows Windows and changes with it, even while the
-                  window is open.
-                </p>
-
-                <SwitchRow
-                  label="Reduce motion"
-                  detail={prefs.reduceMotion ? "On" : "Off"}
-                  checked={prefs.reduceMotion}
-                  onChange={(enabled) =>
-                    onEditPrefs({ reduceMotion: enabled })
-                  }
-                />
-                <p className="setting-note">
-                  Entrances become cuts and progress still moves; nothing
-                  bounces. Windows&rsquo; own reduced-motion setting is honoured
-                  whether this is on or off.
-                </p>
+                  <SwitchRow
+                    label="Open the folder when a transfer finishes"
+                    detail={prefs.openFolderAfterReceive ? "On" : "Off"}
+                    checked={prefs.openFolderAfterReceive}
+                    onChange={(enabled) =>
+                      onEditPrefs({ openFolderAfterReceive: enabled })
+                    }
+                  />
+                  <p className="setting-note">
+                    Received files are already saved to this folder. This only
+                    opens it once the last file is in place.
+                  </p>
+                </Card>
               </>
             ) : null}
 
             {category === "network" ? (
               <>
-                <PaneTitle>Network</PaneTitle>
-                <Row
-                  label="This device"
-                  value={
-                    status === null
-                      ? null
-                      : `${verdict(status)} \u00b7 ${hostPart(status.addr)}`
-                  }
-                />
+                <Card title="Connection">
+                  <Row
+                    label="This device"
+                    value={
+                      status === null
+                        ? null
+                        : `${verdict(status)} \u00b7 ${hostPart(status.addr)}`
+                    }
+                  />
+
+                  {settings !== null ? (
+                    <>
+                      <SwitchRow
+                        label="Discovery"
+                        detail={
+                          settings.discovery
+                            ? "On \u00b7 announced to this network"
+                            : "Off \u00b7 connect by address"
+                        }
+                        checked={settings.discovery}
+                        onChange={onDiscovery}
+                      />
+                      <p className="setting-note">
+                        Off means no announce and no listening for announces.
+                        Addresses and pinned devices still work.
+                      </p>
+                    </>
+                  ) : null}
+                </Card>
 
                 {settings !== null ? (
-                  <>
-                    <SwitchRow
-                      label="Discovery"
-                      detail={
-                        settings.discovery
-                          ? "On \u00b7 announced to this network"
-                          : "Off \u00b7 connect by address"
-                      }
-                      checked={settings.discovery}
-                      onChange={onDiscovery}
-                    />
-                    <p className="setting-note">
-                      Off means no announce and no listening for announces.
-                      Addresses and pinned devices still work.
-                    </p>
-
-                    <div className="prefs-subhead">Ports</div>
+                  <Card title="Ports">
                     <Ports settings={settings} onSave={onPorts} />
-                  </>
+                  </Card>
                 ) : null}
 
-                <div className="prefs-sep" />
-                <DoctorView
-                  doctor={doctor}
-                  onRefresh={onRefreshDoctor}
-                  embedded
-                />
+                <Card title="Network checks">
+                  <DoctorView
+                    doctor={doctor}
+                    onRefresh={onRefreshDoctor}
+                    embedded
+                  />
+                </Card>
               </>
             ) : null}
 
             {category === "updates" ? (
               <>
-                <PaneTitle>Updates</PaneTitle>
-                <SwitchRow
-                  label="Look for new versions"
-                  detail={
-                    settings === null || settings.updates
-                      ? "On"
-                      : "Off \u2014 check yourself when you like"
-                  }
-                  checked={settings?.updates ?? true}
-                  onChange={(enabled) => onUpdates(enabled)}
-                />
-                <p className="setting-note">
-                  One check after the window opens, and never anything before a
-                  launch. It carries no identifier and says nothing about this
-                  device.
-                </p>
+                <Card title="New versions">
+                  <SwitchRow
+                    label="Look for new versions"
+                    detail={
+                      settings === null || settings.updates
+                        ? "On"
+                        : "Off \u2014 check yourself when you like"
+                    }
+                    checked={settings?.updates ?? true}
+                    onChange={(enabled) => onUpdates(enabled)}
+                  />
+                  <p className="setting-note">
+                    One check after the window opens, and never anything before
+                    a launch. It carries no identifier and says nothing about
+                    this device.
+                  </p>
 
-                <div className="setting-row">
-                  <div className="setting-body">
-                    <span className="setting-label">{words.headline}</span>
-                    {words.detail === null ? null : (
-                      <span className="setting-value">{words.detail}</span>
+                  <div className="setting-row">
+                    <div className="setting-body">
+                      <span className="setting-label">{words.headline}</span>
+                      {words.detail === null ? null : (
+                        <span className="setting-value">{words.detail}</span>
+                      )}
+                    </div>
+                    {update.state === "found" ? (
+                      <button
+                        type="button"
+                        className="btn btn-accent"
+                        onClick={onInstallUpdate}
+                      >
+                        Install and restart
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-quiet"
+                        onClick={onCheckUpdate}
+                        disabled={checking || downloading}
+                      >
+                        Check now
+                      </button>
                     )}
                   </div>
-                  {update.state === "found" ? (
-                    <button
-                      type="button"
-                      className="btn btn-accent"
-                      onClick={onInstallUpdate}
-                    >
-                      Install and restart
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn btn-quiet"
-                      onClick={onCheckUpdate}
-                      disabled={checking || downloading}
-                    >
-                      Check now
-                    </button>
-                  )}
-                </div>
 
-                <p className="setting-note">
-                  A download is checked against Flit&rsquo;s own signature before
-                  it runs. The Windows installer is not Authenticode-signed, so
-                  SmartScreen may still warn on a first install.
-                </p>
+                  <p className="setting-note">
+                    A download is checked against Flit&rsquo;s own signature
+                    before it runs. The Windows installer is not
+                    Authenticode-signed, so SmartScreen may still warn on a
+                    first install.
+                  </p>
+                </Card>
               </>
             ) : null}
 
             {category === "privacy" ? (
               <>
-                <PaneTitle>Privacy</PaneTitle>
-
-                {confirm === "history" ? (
-                  <ConfirmAction
-                    question="Remove every row from History? Files already received stay where they are."
-                    confirm="Clear history"
-                    onCancel={() => setConfirm(null)}
-                    onConfirm={() => {
-                      setConfirm(null);
-                      onClearHistory();
-                    }}
-                  />
-                ) : (
-                  <Row
-                    label="History"
-                    value="Received and sent rows in this window"
-                  >
-                    <button
-                      type="button"
-                      className="btn btn-quiet"
-                      onClick={() => setConfirm("history")}
+                <Card title="On this device">
+                  {confirm === "history" ? (
+                    <ConfirmAction
+                      question="Remove every row from History? Files already received stay where they are."
+                      confirm="Clear history"
+                      onCancel={() => setConfirm(null)}
+                      onConfirm={() => {
+                        setConfirm(null);
+                        onClearHistory();
+                      }}
+                    />
+                  ) : (
+                    <Row
+                      label="History"
+                      value="Received and sent rows in this window"
                     >
-                      Clear
-                    </button>
-                  </Row>
-                )}
+                      <button
+                        type="button"
+                        className="btn btn-quiet"
+                        onClick={() => setConfirm("history")}
+                      >
+                        Clear
+                      </button>
+                    </Row>
+                  )}
 
-                {confirm === "trusted" ? (
-                  <ConfirmAction
-                    question={`Forget all ${policy.trusted.length} trusted devices? They will ask again next time.`}
-                    confirm="Forget all"
-                    onCancel={() => setConfirm(null)}
-                    onConfirm={() => {
-                      setConfirm(null);
-                      for (const fingerprint of policy.trusted) {
-                        onForget(fingerprint);
+                  {confirm === "trusted" ? (
+                    <ConfirmAction
+                      question={`Forget all ${policy.trusted.length} trusted devices? They will ask again next time.`}
+                      confirm="Forget all"
+                      onCancel={() => setConfirm(null)}
+                      onConfirm={() => {
+                        setConfirm(null);
+                        for (const fingerprint of policy.trusted) {
+                          onForget(fingerprint);
+                        }
+                      }}
+                    />
+                  ) : (
+                    <Row
+                      label="Trusted devices"
+                      value={
+                        policy.trusted.length === 0
+                          ? "None yet"
+                          : `${policy.trusted.length} can send without asking`
                       }
-                    }}
-                  />
-                ) : (
-                  <Row
-                    label="Trusted devices"
-                    value={
-                      policy.trusted.length === 0
-                        ? "None yet"
-                        : `${policy.trusted.length} can send without asking`
-                    }
-                  >
-                    <button
-                      type="button"
-                      className="btn btn-quiet"
-                      disabled={policy.trusted.length === 0}
-                      onClick={() => setConfirm("trusted")}
                     >
-                      Forget all
-                    </button>
+                      <button
+                        type="button"
+                        className="btn btn-quiet"
+                        disabled={policy.trusted.length === 0}
+                        onClick={() => setConfirm("trusted")}
+                      >
+                        Forget all
+                      </button>
+                    </Row>
+                  )}
+                </Card>
+
+                <Card title="Diagnostics">
+                  <Row
+                    label="Diagnostic report"
+                    value="Version, identity and network checks in one copyable block"
+                  >
+                    <CopyButton text={report} label="Copy" />
                   </Row>
-                )}
-
-                <Row
-                  label="Diagnostics"
-                  value="Version, identity, network checks, one copyable block"
-                >
-                  <CopyButton
-                    text={diagnostics(status, settings, doctor, prefs, update)}
-                    label="Copy"
-                  />
-                </Row>
-
-                <p className="setting-note">
-                  Flit keeps running in the tray when the window is closed, so
-                  this device stays reachable. Nothing about it is sent to a
-                  server.
-                </p>
+                  <p className="setting-note">
+                    Flit keeps running in the tray when the window is closed,
+                    so this device stays reachable. Nothing about it is sent to
+                    a server.
+                  </p>
+                </Card>
               </>
             ) : null}
 
             {category === "about" ? (
               <>
-                <PaneTitle>About</PaneTitle>
-                <Row
-                  label="Version"
-                  value={
-                    status === null
-                      ? null
-                      : `Flit ${status.version}`
-                  }
-                />
-                <Row
-                  label="Protocol"
-                  value={
-                    status === null ? null : `Version ${status.proto}`
-                  }
-                />
-                <Row label="License" value="MIT or Apache-2.0" />
-                <Row label="Source code" value={SOURCE_URL.replace("https://", "")}>
-                  <CopyButton text={SOURCE_URL} label="Copy link" />
-                </Row>
-                <p className="setting-note">
-                  Files move over the local network and are pinned to keys, not
-                  names. Nothing is uploaded, and there is no account.
-                </p>
+                <Card title="Flit">
+                  <Row
+                    label="Version"
+                    value={
+                      status === null ? null : `Flit ${status.version}`
+                    }
+                  />
+                  <Row
+                    label="Protocol"
+                    value={
+                      status === null ? null : `Version ${status.proto}`
+                    }
+                  />
+                  <Row label="License" value="MIT or Apache-2.0" />
+                </Card>
+
+                <Card title="Links">
+                  <Row
+                    label="Source code"
+                    value={SOURCE_URL.replace("https://", "")}
+                  >
+                    <CopyButton text={SOURCE_URL} label="Copy link" />
+                  </Row>
+                  <p className="setting-note">
+                    Files move over the local network and are pinned to keys,
+                    not names. Nothing is uploaded, and there is no account.
+                  </p>
+                </Card>
               </>
             ) : null}
           </div>

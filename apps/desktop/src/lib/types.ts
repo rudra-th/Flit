@@ -75,6 +75,8 @@ export interface Settings {
   discovery: boolean;
   notifications: boolean;
   autostart: boolean;
+  /** Closing the window hides Flit to the tray instead of quitting. */
+  keepRunning: boolean;
   updates: boolean;
 }
 

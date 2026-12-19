@@ -35,7 +35,7 @@ const THIS_MACHINE: Status = {
   addr: "192.168.1.18:47821",
   root: "C:\\Users\\rhea\\Flit",
   proto: 1,
-  version: "0.2.0",
+  version: "1.0.0",
   discovery: { state: "running" },
 };
 
@@ -95,6 +95,7 @@ const DEFAULT_SETTINGS: Settings = {
   discovery: true,
   notifications: true,
   autostart: false,
+  keepRunning: true,
   updates: true,
 };
 
@@ -957,6 +958,12 @@ export function createDemo(): FlitBridge {
 
     async revealPath() {},
 
+    async openUrl(url: string) {
+      // The browser demo cannot hand off to the OS, so a new tab is the
+      // closest thing the dev preview has.
+      window.open(url, "_blank", "noopener,noreferrer");
+    },
+
     async readReceivedMedia(path: string): Promise<MediaPayload> {
       const known = history.some(
         (entry) =>
@@ -1136,6 +1143,10 @@ export function createDemo(): FlitBridge {
       settings.notifications = enabled;
     },
 
+    async setKeepRunning(enabled) {
+      settings.keepRunning = enabled;
+    },
+
     async setUpdates(enabled) {
       settings.updates = enabled;
     },
@@ -1144,7 +1155,7 @@ export function createDemo(): FlitBridge {
      * make the demo claim a version it cannot install. */
     async checkUpdate() {
       if (!updateWanted()) return null;
-      return { version: "0.3.0", current: "0.2.0" };
+      return { version: "1.1.0", current: "1.0.0" };
     },
 
     async installUpdate() {

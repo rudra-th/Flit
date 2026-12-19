@@ -397,6 +397,17 @@ impl Inner {
         save_settings(&self.settings_path, &settings);
     }
 
+    /// Choose whether closing the window keeps Flit running in the tray, and
+    /// write it down. Read on the next close request, no restart needed.
+    pub fn set_keep_running(&self, enabled: bool) {
+        let mut settings = self.lock_settings();
+        if settings.keep_running == enabled {
+            return;
+        }
+        settings.keep_running = enabled;
+        save_settings(&self.settings_path, &settings);
+    }
+
     /// Turn automatic update checks on or off, and write it down.
     pub fn set_updates(&self, enabled: bool) {
         let mut settings = self.lock_settings();
