@@ -23,6 +23,8 @@
   &nbsp;
   <a href="https://github.com/rudra-th/Flit/releases/download/v1.0.0/Flit-1.0.0-android.apk"><img src="https://img.shields.io/badge/Get_it_for_Android-APK-0b6b4f?style=for-the-badge&logo=android&logoColor=white" alt="Get Flit for Android"></a>
   &nbsp;
+  <a href="https://rookieenough.github.io/Orion-Data/app/?id=flit"><img src="https://raw.githubusercontent.com/RookieEnough/Orion-Store/refs/heads/main/assets/orion-badge.png" alt="Get it on Orion Store" height="28"></a>
+  &nbsp;
   <a href="https://getflit.surge.sh"><img src="https://img.shields.io/badge/Website-getflit.surge.sh-0b1210?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Flit website"></a>
 </p>
 
@@ -91,9 +93,8 @@ Windows and Linux desktop, Android, and a browser page for receiving without ins
 </tr>
 </table>
 
-<details>
-<summary><b>Dark theme</b></summary>
-<br>
+<h3 align="center">Dark theme</h3>
+
 <table>
 <tr>
 <td align="center" width="33%"><img src="docs/store/desktop-dark-send.png" alt="Flit for Windows — Send, dark"><br><sub><b>Windows · Send</b></sub></td>
@@ -101,6 +102,7 @@ Windows and Linux desktop, Android, and a browser page for receiving without ins
 <td align="center" width="33%"><img src="docs/store/desktop-dark-settings.png" alt="Flit for Windows — Settings, dark"><br><sub><b>Windows · Settings</b></sub></td>
 </tr>
 </table>
+
 <table>
 <tr>
 <td align="center" width="33%"><img src="docs/store/android-dark-send.png" alt="Flit for Android — Send, dark"><br><sub><b>Android · Send</b></sub></td>
@@ -108,7 +110,6 @@ Windows and Linux desktop, Android, and a browser page for receiving without ins
 <td align="center" width="33%"><img src="docs/store/android-dark-settings.png" alt="Flit for Android — Settings, dark"><br><sub><b>Android · Settings</b></sub></td>
 </tr>
 </table>
-</details>
 
 ---
 
