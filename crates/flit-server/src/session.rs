@@ -50,7 +50,7 @@ const TEXT_RECEIPT_VERSION: u8 = 1;
 /// shells read it to show text as first-class content and to delete it later.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextReceipt {
-    /// Schema version, currently [`TEXT_RECEIPT_VERSION`].
+    /// Schema version, currently `1`.
     pub version: u8,
     /// Label the sender offered for the text.
     pub name: String,

@@ -742,11 +742,9 @@ impl Data {
                     ItemKind::File => HistoryKind::File,
                 };
                 let path = match kind {
-                    HistoryKind::File => Some(
-                        root.join(&item.saved_as)
-                            .to_string_lossy()
-                            .into_owned(),
-                    ),
+                    HistoryKind::File => {
+                        Some(root.join(&item.saved_as).to_string_lossy().into_owned())
+                    }
                     HistoryKind::Text => None,
                 };
                 let text = match kind {
@@ -994,10 +992,9 @@ impl Data {
             let before_paths = entry.paths.len();
             entry.items.retain(|item| {
                 let matches = item.kind == HistoryKind::File
-                    && item
-                        .path
-                        .as_deref()
-                        .is_some_and(|path| received_path_matches(Path::new(path), original, canonical));
+                    && item.path.as_deref().is_some_and(|path| {
+                        received_path_matches(Path::new(path), original, canonical)
+                    });
                 if matches {
                     removed_bytes = removed_bytes.saturating_add(item.bytes);
                 }
@@ -1260,14 +1257,8 @@ fn pump(inner: Arc<Inner>, app: AppHandle) {
                                 if quiet {
                                     crate::tray::reveal(&app);
                                 } else {
-                                    let texts =
-                                        items.iter().filter(|item| item.text).count();
-                                    crate::notify::offer(
-                                        &app,
-                                        sender,
-                                        items.len() - texts,
-                                        texts,
-                                    );
+                                    let texts = items.iter().filter(|item| item.text).count();
+                                    crate::notify::offer(&app, sender, items.len() - texts, texts);
                                 }
                             }
                             EngineEvent::Received { entry, .. } if !quiet => {
@@ -1300,13 +1291,7 @@ fn pump(inner: Arc<Inner>, app: AppHandle) {
                                     .iter()
                                     .filter(|item| is_text(item) && item.error.is_some())
                                     .count();
-                                crate::notify::sent(
-                                    &app,
-                                    files,
-                                    texts,
-                                    failed_files,
-                                    failed_texts,
-                                );
+                                crate::notify::sent(&app, files, texts, failed_files, failed_texts);
                             }
                             _ => {}
                         }
@@ -1494,10 +1479,7 @@ mod tests {
         assert_eq!(rows[0].items.len(), 1);
         assert_eq!(rows[0].items[0].kind, HistoryKind::File);
         assert_eq!(rows[0].items[0].name, "note.txt");
-        assert_eq!(
-            rows[0].items[0].path.as_deref(),
-            Some("C:\\Flit\\note.txt")
-        );
+        assert_eq!(rows[0].items[0].path.as_deref(), Some("C:\\Flit\\note.txt"));
         assert!(rows[0].items[0].text.is_none());
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -1585,7 +1567,10 @@ mod tests {
         let entry = data.record_received(&root, received);
         assert_eq!(entry.files, 1, "only the file counts as a visible file");
         assert_eq!(entry.bytes, 8);
-        assert_eq!(entry.paths, vec![root.join("photo.jpg").to_string_lossy().into_owned()]);
+        assert_eq!(
+            entry.paths,
+            vec![root.join("photo.jpg").to_string_lossy().into_owned()]
+        );
         assert_eq!(entry.items.len(), 2);
         let text = entry
             .items

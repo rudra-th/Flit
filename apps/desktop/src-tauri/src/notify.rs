@@ -127,13 +127,7 @@ fn received_line(files: usize, texts: usize, folder: &str) -> String {
 /// Only raised while the window is out of sight: the stage already says this
 /// when it is in front, and a toast that repeats the screen is a toast people
 /// learn to ignore.
-pub fn sent(
-    app: &AppHandle,
-    files: usize,
-    texts: usize,
-    failed_files: usize,
-    failed_texts: usize,
-) {
+pub fn sent(app: &AppHandle, files: usize, texts: usize, failed_files: usize, failed_texts: usize) {
     show(
         app,
         sent_line(files, texts, failed_files, failed_texts),
@@ -142,12 +136,7 @@ pub fn sent(
 }
 
 /// What a finished send says, without claiming a partial batch was a success.
-fn sent_line(
-    files: usize,
-    texts: usize,
-    failed_files: usize,
-    failed_texts: usize,
-) -> String {
+fn sent_line(files: usize, texts: usize, failed_files: usize, failed_texts: usize) -> String {
     let failed = failed_files + failed_texts;
     let total = files + texts;
     if failed == 0 {
@@ -256,10 +245,7 @@ mod tests {
         assert_eq!(sent_line(1, 1, 0, 0), "1 file and 1 text sent");
         assert_eq!(sent_line(3, 0, 1, 0), "2 files sent · 1 file failed");
         assert_eq!(sent_line(2, 0, 2, 0), "Nothing sent · 2 files failed");
-        assert_eq!(
-            sent_line(1, 1, 0, 1),
-            "1 file sent · 1 text failed"
-        );
+        assert_eq!(sent_line(1, 1, 0, 1), "1 file sent · 1 text failed");
     }
 
     #[test]
@@ -278,8 +264,14 @@ mod tests {
 
     #[test]
     fn an_offer_names_text_and_files_separately() {
-        assert_eq!(offer_line("copper fox", 1, 0), "copper fox wants to send 1 file");
-        assert_eq!(offer_line("copper fox", 0, 1), "copper fox wants to send 1 text");
+        assert_eq!(
+            offer_line("copper fox", 1, 0),
+            "copper fox wants to send 1 file"
+        );
+        assert_eq!(
+            offer_line("copper fox", 0, 1),
+            "copper fox wants to send 1 text"
+        );
         assert_eq!(
             offer_line("", 2, 3),
             "A device wants to send 2 files and 3 texts"

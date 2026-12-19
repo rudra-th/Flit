@@ -352,10 +352,10 @@ pub async fn read_received_media(
     path: String,
 ) -> Result<MediaPayload, String> {
     let chosen = inside_visible_file(&shell, &path)?;
-    let mime = media_mime(&chosen)
-        .ok_or_else(|| "This file can't be previewed here.".to_string())?;
-    let metadata = std::fs::metadata(&chosen)
-        .map_err(|_| "That file is no longer there.".to_string())?;
+    let mime =
+        media_mime(&chosen).ok_or_else(|| "This file can't be previewed here.".to_string())?;
+    let metadata =
+        std::fs::metadata(&chosen).map_err(|_| "That file is no longer there.".to_string())?;
     if metadata.len() > MAX_MEDIA_BYTES {
         return Err("This file is too large to preview here.".to_string());
     }
@@ -401,9 +401,7 @@ pub fn delete_text_receipt(shell: State<'_, Shell>, id: String) -> Result<(), St
         return Err("That text is no longer there.".to_string());
     }
     let root = canonical_root(&shell)?;
-    let inbox = root
-        .join(flit_core::RECEIVE_WORK_DIR)
-        .join("inbox");
+    let inbox = root.join(flit_core::RECEIVE_WORK_DIR).join("inbox");
     let candidate = inbox.join(format!("{id}.json"));
     if candidate.exists() {
         let chosen = candidate
@@ -415,8 +413,8 @@ pub fn delete_text_receipt(shell: State<'_, Shell>, id: String) -> Result<(), St
         if !chosen.starts_with(&root) || chosen.parent() != Some(inbox_canonical.as_path()) {
             return Err("That text is outside the receive folder.".to_string());
         }
-        let metadata = std::fs::metadata(&chosen)
-            .map_err(|_| "That text is no longer there.".to_string())?;
+        let metadata =
+            std::fs::metadata(&chosen).map_err(|_| "That text is no longer there.".to_string())?;
         if !metadata.is_file() {
             return Err("That text is no longer there.".to_string());
         }
