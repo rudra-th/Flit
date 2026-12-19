@@ -368,10 +368,14 @@ impl HistoryEntry {
             .paths
             .iter()
             .map(|path| {
-                let name = std::path::Path::new(path)
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| path.clone());
+                // Split on both separators: old history may carry Windows paths
+                // even when it is read on another platform.
+                let name = path
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .filter(|leaf| !leaf.is_empty())
+                    .unwrap_or(path)
+                    .to_string();
                 HistoryItem {
                     kind: HistoryKind::File,
                     name,
