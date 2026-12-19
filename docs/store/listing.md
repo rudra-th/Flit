@@ -35,12 +35,12 @@ All images are 1:1 usable as direct `raw.githubusercontent.com` links once
 | --- | --- | --- |
 | `flit-icon-512.png` | 512×512 | App icon |
 | `banner.png` | 1200×630 | Feature graphic / social banner |
-| `android-light-send.png` | 1080×1920 | Phone screenshot — Send |
-| `android-light-received.png` | 1080×1920 | Phone screenshot — Received |
-| `android-light-settings.png` | 1080×1920 | Phone screenshot — Settings |
-| `android-dark-send.png` | 1080×1920 | Phone screenshot — Send (dark) |
-| `android-dark-received.png` | 1080×1920 | Phone screenshot — Received (dark) |
-| `android-dark-settings.png` | 1080×1920 | Phone screenshot — Settings (dark) |
+| `android-light-send.png` | 1200×2652 | Phone screenshot — Send |
+| `android-light-received.png` | 1200×2652 | Phone screenshot — Received |
+| `android-light-settings.png` | 1200×2652 | Phone screenshot — Settings |
+| `android-dark-send.png` | 1200×2652 | Phone screenshot — Send (dark) |
+| `android-dark-received.png` | 1200×2652 | Phone screenshot — Received (dark) |
+| `android-dark-settings.png` | 1200×2652 | Phone screenshot — Settings (dark) |
 | `desktop-light-send.png` | 2240×1560 | Windows screenshot — Send (light) |
 | `desktop-light-history.png` | 2240×1560 | Windows screenshot — History (light) |
 | `desktop-light-settings.png` | 2240×1560 | Windows screenshot — Settings (light) |
@@ -88,8 +88,9 @@ Built for real transfers:
 - **Phone and computer together** — a native Android app and a Windows desktop
   app share the same protocol and find each other automatically on the same
   network.
-- **Light and dark** — Material You colours on Android 12+, an adaptive Windows
-  interface, and reduced-motion support.
+- **Light and dark** — Flit's green palette by default (with optional Material
+  You colours on Android 12+), an adaptive Windows interface, and
+  reduced-motion support.
 - **Small extras that help** — pin a device so it stays at the top, send by IP
   address when discovery is blocked, share files to any browser on the network,
   and keep a local history of what was sent and received.
@@ -104,7 +105,7 @@ source at https://github.com/rudra-th/Flit.
 - Resumable sends with end-to-end verification
 - Receiver approval per transfer, remembered by pinned key
 - Pin devices; send by address when discovery is blocked
-- Material You light/dark on Android; adaptive light/dark on Windows
+- Flit green light/dark on Android (optional Material You palette); adaptive light/dark on Windows
 - No account, no cloud, no telemetry
 
 ## Android notes

@@ -116,8 +116,8 @@ data class HomeState(
      * once, from the Received list, and never again after a no.
      */
     val noticesAsked: Boolean = false,
-    /** Flit's own palette, or the wallpaper's on Android 12 and later. */
-    val design: String = Design.MATERIAL_YOU,
+    /** Flit's own palette by default, or the wallpaper's on Android 12+ if chosen. */
+    val design: String = Design.DEFAULT,
     /** Whether this install has no name yet, so the first-run screen owns the app. */
     val needsName: Boolean = false,
     /** What the first-run field holds: a generated name, or one being typed. */

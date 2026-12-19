@@ -50,16 +50,16 @@ internal data class Settings(
      */
     val noticesAsked: Boolean = false,
     /**
-     * Which palette the app draws with: the wallpaper's on a phone that can
-     * honour it, Flit's own everywhere else. A preference, not a consent, and
-     * the screen falls back to [Design.DEFAULT] below Android 12.
+     * Which palette the app draws with: Flit green by default, or the
+     * wallpaper's colours on Android 12 and later when chosen in Settings.
+     * A preference, not a consent, and the screen falls back to
+     * [Design.DEFAULT] below Android 12.
      *
-     * A fresh object prefers Material You because a new install should belong
-     * to the phone it landed on. A file written before this default still has
-     * no field, and [SettingsJson.read] keeps reading that as Flit green, so an
-     * upgrade is never repainted.
+     * A fresh object starts on Flit's own palette. A stored Material You
+     * choice still reads back as Material You, and a file written before the
+     * palette existed has no field and reads as Flit green too.
      */
-    val design: String = Design.MATERIAL_YOU,
+    val design: String = Design.DEFAULT,
     /** Which mode to draw in: the phone's answer, or one chosen here. */
     val theme: String = ThemeMode.SYSTEM,
     /** Whether the springs and fades a finger can feel are turned down. */
@@ -188,8 +188,8 @@ internal object SettingsJson {
         // A value this build does not know is not a reason to lose the rest of
         // the settings; the palette falls back to the one that always works.
         // A file written before the palette existed has no field at all, and
-        // that must read as Flit green: moving the constructor default to
-        // Material You is for new installs, never a repaint of an old choice.
+        // that reads as Flit green. Only an explicit "material" choice selects
+        // Material You; Flit green is the default for every install.
         val design = json.optString("design").trim().let { stored ->
             if (stored == Design.MATERIAL_YOU) Design.MATERIAL_YOU else Design.DEFAULT
         }

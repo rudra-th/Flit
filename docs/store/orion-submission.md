@@ -63,14 +63,15 @@ Add Flit — local file and text transfer between Android and Windows
 Send files, folders and text between your phone and Windows computer straight
 over your own Wi-Fi. No account, no cloud, no cable. Transfers are direct,
 resumable and verified end to end; the receiver approves every send and
-pairing pins device keys rather than names. Light and dark Material You UI on
-Android, adaptive UI on Windows. No telemetry, no ads, free and open source.
+pairing pins device keys rather than names. Light and dark Flit green UI on
+Android (with an optional Material You palette), adaptive UI on Windows. No
+telemetry, no ads, free and open source.
 
 ### Icon (512×512)
 
 https://raw.githubusercontent.com/rudra-th/Flit/main/docs/store/flit-icon-512.png
 
-### Screenshots (1080×1920)
+### Screenshots (1200×2652)
 
 1. https://raw.githubusercontent.com/rudra-th/Flit/main/docs/store/android-light-send.png
 2. https://raw.githubusercontent.com/rudra-th/Flit/main/docs/store/android-light-received.png

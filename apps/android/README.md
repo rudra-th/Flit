@@ -75,9 +75,10 @@ suggestions: switching them on asks for the runtime permission, and refusing
 leaves the switch off. The network panel reports discovery as a fact because the
 engine cannot stop announcing without a restart; the update switch and Check now
 are in Updates; Trusted devices and the identity reset are in Privacy. A new
-install defaults to Material You's wallpaper colours on Android 12 and later and
-to Flit green everywhere else; the Appearance card shows the palette in force,
-and a settings file written before the choice existed stays Flit green.
+install defaults to Flit green on every phone; Material You's wallpaper colours
+are an optional choice on Android 12 and later. The Appearance card shows the
+palette in force, and a settings file written before the choice existed stays
+Flit green.
 
 ## Building
 

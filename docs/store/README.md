@@ -8,7 +8,7 @@ Everything needed to list Flit on the Orion Store. You submit it yourself.
 | `orion-submission.md` | Ready-to-paste Orion-Data issue (title + body + `apps.json` entry), PR instructions, post-publish checks |
 | `flit-icon-512.png` | App icon, 512×512 |
 | `banner.png` | Feature graphic, 1200×630 (matches the landing page OG image) |
-| `android-*.png` | Six Android phone screenshots, 1080×1920 — light and dark, Send / Received / Settings |
+| `android-*.png` | Six Android phone screenshots, 1200×2652 — light and dark, Send / Received / Settings |
 | `desktop-*.png` | Six Windows screenshots, 2240×1560 — light and dark, Send / History / Settings |
 
 ## Checklist

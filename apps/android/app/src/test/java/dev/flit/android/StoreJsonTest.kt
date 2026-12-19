@@ -166,10 +166,10 @@ class StoreJsonTest {
     }
 
     @Test
-    fun `a fresh settings object prefers the wallpaper`() {
-        // New installs start on Material You; only the file written before the
-        // palette existed is pinned to Flit green above.
-        assertEquals(Design.MATERIAL_YOU, Settings().design)
+    fun `a fresh settings object defaults to Flit's own palette`() {
+        // New installs start on Flit green; Material You is only selected when
+        // the person explicitly chooses it.
+        assertEquals(Design.DEFAULT, Settings().design)
     }
 
     @Test
