@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 // ------------------------------------------------------------------ glyphs --
@@ -674,6 +675,294 @@ internal fun CheckGlyph(tint: Color, size: Int = 18) {
             path = check,
             color = tint,
             style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+}
+
+// ----------------------------------------------------------- media glyphs --
+
+/** The triangle that starts a video. */
+@Composable
+internal fun PlayGlyph(tint: Color, size: Dp = 22.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val triangle = Path().apply {
+            moveTo(w * 0.28f, h * 0.18f)
+            lineTo(w * 0.84f, h * 0.50f)
+            lineTo(w * 0.28f, h * 0.82f)
+            close()
+        }
+        drawPath(path = triangle, color = tint)
+    }
+}
+
+/** Two stopped bars. */
+@Composable
+internal fun PauseGlyph(tint: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        val w = size.width
+        val h = size.height
+        val bar = Size(w * 0.18f, h * 0.62f)
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.24f, h * 0.19f),
+            size = bar,
+            cornerRadius = CornerRadius(w * 0.06f),
+        )
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.58f, h * 0.19f),
+            size = bar,
+            cornerRadius = CornerRadius(w * 0.06f),
+        )
+    }
+}
+
+/** A speaker with its sound on. */
+@Composable
+internal fun SoundOnGlyph(tint: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        val stroke = 1.6.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val speaker = Path().apply {
+            moveTo(w * 0.14f, h * 0.40f)
+            lineTo(w * 0.30f, h * 0.40f)
+            lineTo(w * 0.48f, h * 0.24f)
+            lineTo(w * 0.48f, h * 0.76f)
+            lineTo(w * 0.30f, h * 0.60f)
+            lineTo(w * 0.14f, h * 0.60f)
+            close()
+        }
+        drawPath(
+            path = speaker,
+            color = tint,
+            style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+        drawArc(
+            color = tint,
+            startAngle = -45f,
+            sweepAngle = 90f,
+            useCenter = false,
+            topLeft = Offset(w * 0.46f, h * 0.30f),
+            size = Size(w * 0.26f, h * 0.40f),
+            style = Stroke(stroke, cap = StrokeCap.Round),
+        )
+        drawArc(
+            color = tint,
+            startAngle = -45f,
+            sweepAngle = 90f,
+            useCenter = false,
+            topLeft = Offset(w * 0.46f, h * 0.16f),
+            size = Size(w * 0.44f, h * 0.68f),
+            style = Stroke(stroke * 0.9f, cap = StrokeCap.Round),
+        )
+    }
+}
+
+/** A speaker with a slash through it. */
+@Composable
+internal fun SoundOffGlyph(tint: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        val stroke = 1.6.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val speaker = Path().apply {
+            moveTo(w * 0.14f, h * 0.40f)
+            lineTo(w * 0.30f, h * 0.40f)
+            lineTo(w * 0.48f, h * 0.24f)
+            lineTo(w * 0.48f, h * 0.76f)
+            lineTo(w * 0.30f, h * 0.60f)
+            lineTo(w * 0.14f, h * 0.60f)
+            close()
+        }
+        drawPath(
+            path = speaker,
+            color = tint,
+            style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.60f, h * 0.36f),
+            end = Offset(w * 0.86f, h * 0.64f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.86f, h * 0.36f),
+            end = Offset(w * 0.60f, h * 0.64f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+/** Three connected nodes: hand it to another app. */
+@Composable
+internal fun ShareGlyph(tint: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.5.dp.toPx()
+        val right = Offset(w * 0.76f, h * 0.26f)
+        val left = Offset(w * 0.26f, h * 0.50f)
+        val bottom = Offset(w * 0.76f, h * 0.74f)
+        drawLine(tint, left, right, strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(tint, left, bottom, strokeWidth = stroke, cap = StrokeCap.Round)
+        drawCircle(color = tint, radius = w * 0.11f, center = left)
+        drawCircle(color = tint, radius = w * 0.11f, center = right)
+        drawCircle(color = tint, radius = w * 0.11f, center = bottom)
+    }
+}
+
+/** A circled i: the facts about a file. */
+@Composable
+internal fun InfoGlyph(tint: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        val stroke = 1.6.dp.toPx()
+        val w = size.width
+        val h = size.height
+        drawCircle(
+            color = tint,
+            radius = w * 0.38f,
+            center = Offset(w * 0.5f, h * 0.5f),
+            style = Stroke(stroke),
+        )
+        drawCircle(color = tint, radius = w * 0.055f, center = Offset(w * 0.5f, h * 0.33f))
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.5f, h * 0.45f),
+            end = Offset(w * 0.5f, h * 0.68f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+/** An arrow into a tray: copy this file out of Flit. */
+@Composable
+internal fun SaveGlyph(tint: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        val stroke = 1.6.dp.toPx()
+        val w = size.width
+        val h = size.height
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.5f, h * 0.14f),
+            end = Offset(w * 0.5f, h * 0.64f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        val head = Path().apply {
+            moveTo(w * 0.32f, h * 0.46f)
+            lineTo(w * 0.5f, h * 0.66f)
+            lineTo(w * 0.68f, h * 0.46f)
+        }
+        drawPath(
+            path = head,
+            color = tint,
+            style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+        val tray = Path().apply {
+            moveTo(w * 0.18f, h * 0.70f)
+            lineTo(w * 0.18f, h * 0.86f)
+            lineTo(w * 0.82f, h * 0.86f)
+            lineTo(w * 0.82f, h * 0.70f)
+        }
+        drawPath(
+            path = tray,
+            color = tint,
+            style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+}
+
+/** A box with an arrow leaving it: hand off to the system's app. */
+@Composable
+internal fun OpenGlyph(tint: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        val stroke = 1.6.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val box = Path().apply {
+            moveTo(w * 0.50f, h * 0.26f)
+            lineTo(w * 0.20f, h * 0.26f)
+            lineTo(w * 0.20f, h * 0.82f)
+            lineTo(w * 0.76f, h * 0.82f)
+            lineTo(w * 0.76f, h * 0.52f)
+        }
+        drawPath(
+            path = box,
+            color = tint,
+            style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.48f, h * 0.52f),
+            end = Offset(w * 0.84f, h * 0.16f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        val arrow = Path().apply {
+            moveTo(w * 0.58f, h * 0.16f)
+            lineTo(w * 0.84f, h * 0.16f)
+            lineTo(w * 0.84f, h * 0.42f)
+        }
+        drawPath(
+            path = arrow,
+            color = tint,
+            style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+}
+
+/** A bin: remove this arrival for good. */
+@Composable
+internal fun TrashGlyph(tint: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        val stroke = 1.6.dp.toPx()
+        val w = size.width
+        val h = size.height
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.16f, h * 0.30f),
+            end = Offset(w * 0.84f, h * 0.30f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.38f, h * 0.18f),
+            end = Offset(w * 0.62f, h * 0.18f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        val bin = Path().apply {
+            moveTo(w * 0.26f, h * 0.30f)
+            lineTo(w * 0.32f, h * 0.86f)
+            lineTo(w * 0.68f, h * 0.86f)
+            lineTo(w * 0.74f, h * 0.30f)
+        }
+        drawPath(
+            path = bin,
+            color = tint,
+            style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.42f, h * 0.44f),
+            end = Offset(w * 0.44f, h * 0.72f),
+            strokeWidth = stroke * 0.85f,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.58f, h * 0.44f),
+            end = Offset(w * 0.56f, h * 0.72f),
+            strokeWidth = stroke * 0.85f,
+            cap = StrokeCap.Round,
         )
     }
 }

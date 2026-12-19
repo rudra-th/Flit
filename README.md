@@ -274,9 +274,10 @@ folder with nothing sendable in it is refused instead of opening an empty
 session.
 
 `send --text` offers a string instead of a path. It travels inside the manifest,
-so there is no body to stream: the receiver hashes the UTF-8 bytes at commit,
-installs them under `--name` (default `clipboard.txt`), and the result is an
-ordinary file on the other side. An empty string is refused before dialling.
+so there is no body to stream: the receiver verifies the UTF-8 bytes at commit
+and keeps the text in Flit's hidden inbox. `--name` (default `clipboard.txt`) is
+the offered label kept for older receivers, which may save a visible `.txt`
+file instead. An empty string is refused before dialling.
 
 A wrong fingerprint fails during the handshake, before any request is sent: that
 is the whole point of pinning the key inside the certificate.

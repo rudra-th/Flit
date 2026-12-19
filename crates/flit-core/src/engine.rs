@@ -141,7 +141,8 @@ pub struct ItemOutcome {
     pub path: PathBuf,
     /// Name the receiver was asked to save it as.
     pub name: String,
-    /// Where it actually landed, after conflict resolution.
+    /// Where it actually landed, after conflict resolution. For text, the offered
+    /// name the receiver reports for compatibility even though no file is created.
     pub saved_as: Option<String>,
     /// Bytes the receiver verified.
     pub bytes: u64,
@@ -1180,9 +1181,9 @@ impl Engine {
     /// Send one inline text item to an address and a fingerprint.
     ///
     /// The same manual path as [`Engine::send_to`], for a sentence, a link or
-    /// whatever was on the clipboard. The receiver saves it under `name`, so
-    /// the caller should pass a name that reads well as a file
-    /// (`clipboard.txt`), not a label.
+    /// whatever was on the clipboard. A new receiver keeps it as first-class
+    /// text; `name` is the offered label older receivers may still save as a
+    /// file (`clipboard.txt`), so passing a file-like name keeps compatibility.
     pub async fn send_text_to(
         &self,
         addr: SocketAddr,

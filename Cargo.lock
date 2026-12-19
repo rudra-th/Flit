@@ -537,6 +537,7 @@ dependencies = [
  "flit-server",
  "flit-storage",
  "log",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -584,6 +585,7 @@ dependencies = [
  "flit-discovery",
  "if-addrs",
  "log",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "uniffi",

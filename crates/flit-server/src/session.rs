@@ -27,6 +27,7 @@ use flit_api::{
     ManifestItem, RejectedItem, SessionResponse,
 };
 use flit_storage::{conflict_name, safe_join, sanitize_relative};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
 
@@ -38,6 +39,30 @@ use crate::{Received, ReceivedItem};
 /// Public because a shell that walks the receive folder has to skip it: a
 /// `.part` file is work in progress, not something that arrived.
 pub const WORK_DIR: &str = ".flit";
+
+/// Version of the hidden JSON receipt written for every verified text item.
+const TEXT_RECEIPT_VERSION: u8 = 1;
+
+/// Hidden receipt for one text item committed to the local inbox.
+///
+/// The receipt lives under `<root>/.flit/inbox/` and is the only copy kept by
+/// the receiver. It never appears as a visible file in the receive folder;
+/// shells read it to show text as first-class content and to delete it later.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextReceipt {
+    /// Schema version, currently [`TEXT_RECEIPT_VERSION`].
+    pub version: u8,
+    /// Label the sender offered for the text.
+    pub name: String,
+    /// UTF-8 payload, exactly as verified against the manifest hash.
+    pub text: String,
+    /// Announced sender name at commit time. Cosmetic and untrusted.
+    pub sender: Option<String>,
+    /// Sender key fingerprint at commit time, when one was presented.
+    pub fingerprint: Option<String>,
+    /// Seconds since the Unix epoch when the item was committed.
+    pub at: u64,
+}
 
 /// How long an abandoned session may keep its `.part` files.
 const STALE_AFTER: Duration = Duration::from_secs(60 * 60);
@@ -88,8 +113,15 @@ pub struct Item {
     ///
     /// The name the sender asked for and the name on disk differ when two
     /// transfers collide; the shell reports the second, because that is the
-    /// file the person will find.
+    /// file the person will find. Text items keep the offered label here even
+    /// though their payload lives in a hidden inbox receipt.
     pub saved_as: Option<String>,
+    /// Announced sender name when this item was accepted. Cosmetic.
+    pub sender: Option<String>,
+    /// Seconds since the Unix epoch when this item was committed.
+    pub at: Option<u64>,
+    /// Hidden receipt id for a committed text item.
+    pub receipt: Option<String>,
     /// True once committed.
     pub done: bool,
 }
@@ -271,6 +303,7 @@ impl Session {
             return Err(ErrorCode::TooLarge);
         }
 
+        let sender = self.alias.clone();
         self.items.insert(
             item.id.clone(),
             Item {
@@ -285,6 +318,9 @@ impl Session {
                 received: 0,
                 hasher: Sha256::new(),
                 saved_as: None,
+                sender,
+                at: None,
+                receipt: None,
                 done: false,
             },
         );
@@ -293,8 +329,11 @@ impl Session {
 
     /// Verify and move one item into place.
     ///
-    /// Text items are materialized here rather than through `PUT`, because
-    /// their payload already arrived in the manifest.
+    /// Text items are verified here rather than through `PUT`, because their
+    /// payload already arrived in the manifest. A verified text item is kept
+    /// as a hidden inbox receipt, never as a visible file in the receive
+    /// folder; the finish response still names the offered label so senders
+    /// built against the original wire keep working.
     pub fn commit(&mut self, id: &str) -> Commit {
         let Some(mut item) = self.items.remove(id) else {
             return Commit::NotFound;
@@ -304,23 +343,17 @@ impl Session {
             return Commit::NotFound;
         }
 
-        // Text items get their bytes written now; files were streamed.
+        // Hash text once. If writing the receipt fails, a retry keeps the
+        // hashed state and simply tries the write again.
         if item.kind == ItemKind::Text {
             let Some(text) = item.text.as_deref() else {
                 self.items.insert(item.id.clone(), item);
                 return Commit::Mismatch;
             };
-            let written = fs::File::create(&item.part).and_then(|mut file| {
-                file.write_all(text.as_bytes())?;
-                file.sync_all()
-            });
-            if let Err(err) = written {
-                log::warn!("could not write {}: {err}", item.name);
-                self.items.insert(item.id.clone(), item);
-                return Commit::Incomplete;
+            if item.received == 0 {
+                item.hasher.update(text.as_bytes());
+                item.received = text.len() as u64;
             }
-            item.hasher.update(text.as_bytes());
-            item.received = text.len() as u64;
         }
 
         if !item.is_complete() {
@@ -347,17 +380,44 @@ impl Session {
             return Commit::Mismatch;
         }
 
-        match self.install(&item) {
-            Ok(saved_as) => {
-                item.done = true;
-                item.saved_as = Some(saved_as.clone());
-                self.items.insert(item.id.clone(), item);
-                Commit::Verified { saved_as }
+        if item.kind == ItemKind::Text {
+            let at = unix_secs();
+            let saved_as = item.name.clone();
+            match write_text_receipt(
+                &self.root,
+                &item,
+                self.alias.as_deref(),
+                self.owner.as_deref(),
+                at,
+            ) {
+                Ok(receipt) => {
+                    item.done = true;
+                    item.saved_as = Some(saved_as.clone());
+                    item.receipt = Some(receipt);
+                    item.at = Some(at);
+                    self.items.insert(item.id.clone(), item);
+                    Commit::Verified { saved_as }
+                }
+                Err(err) => {
+                    log::warn!("could not store text {}: {err}", item.name);
+                    self.items.insert(item.id.clone(), item);
+                    Commit::Incomplete
+                }
             }
-            Err(err) => {
-                log::warn!("could not commit {}: {err}", item.name);
-                self.items.insert(item.id.clone(), item);
-                Commit::Incomplete
+        } else {
+            match self.install(&item) {
+                Ok(saved_as) => {
+                    item.done = true;
+                    item.saved_as = Some(saved_as.clone());
+                    item.at = Some(unix_secs());
+                    self.items.insert(item.id.clone(), item);
+                    Commit::Verified { saved_as }
+                }
+                Err(err) => {
+                    log::warn!("could not commit {}: {err}", item.name);
+                    self.items.insert(item.id.clone(), item);
+                    Commit::Incomplete
+                }
             }
         }
     }
@@ -374,7 +434,12 @@ impl Session {
         let mut landed: Vec<&Item> = self.items.values().collect();
         // A map has no order; sorting by name makes the event reproducible and
         // shows a folder send the way it was walked.
-        landed.sort_by(|left, right| left.name.cmp(&right.name));
+        landed.sort_by(|left, right| {
+            left.name
+                .cmp(&right.name)
+                .then_with(|| left.saved_as.cmp(&right.saved_as))
+                .then_with(|| left.id.cmp(&right.id))
+        });
         Some(Received {
             offer_id: self.offer_id,
             alias: self.alias.clone(),
@@ -383,9 +448,21 @@ impl Session {
                 .into_iter()
                 .filter_map(|item| {
                     item.saved_as.as_ref().map(|saved_as| ReceivedItem {
+                        id: if item.kind == ItemKind::Text {
+                            item.receipt.clone().unwrap_or_else(|| saved_as.clone())
+                        } else {
+                            saved_as.clone()
+                        },
                         name: item.name.clone(),
                         saved_as: saved_as.clone(),
                         bytes: item.size,
+                        kind: item.kind,
+                        text: match item.kind {
+                            ItemKind::Text => item.text.clone(),
+                            ItemKind::File => None,
+                        },
+                        sender: item.sender.clone(),
+                        at: item.at.unwrap_or(0),
                     })
                 })
                 .collect(),
@@ -481,6 +558,7 @@ impl Sessions {
     pub fn new(root: impl Into<PathBuf>) -> std::io::Result<Self> {
         let root = root.into();
         fs::create_dir_all(root.join(WORK_DIR).join("parts"))?;
+        fs::create_dir_all(root.join(WORK_DIR).join("inbox"))?;
         Ok(Self {
             root,
             map: Mutex::new(HashMap::new()),
@@ -902,6 +980,94 @@ fn new_session_id() -> String {
     hex::encode(bytes)
 }
 
+/// Seconds since the Unix epoch, or zero if the clock is before it.
+fn unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+/// 128 random bits, rendered as lowercase hex, with a time/counter fallback.
+fn new_receipt_id() -> String {
+    let mut bytes = [0u8; 16];
+    if getrandom::getrandom(&mut bytes).is_ok() {
+        return hex::encode(bytes);
+    }
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let nanos = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos() as u64);
+    let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("{nanos:016x}{sequence:016x}")
+}
+
+/// Write one verified text item to the hidden inbox and return its receipt id.
+///
+/// The receipt is written to a temporary sibling, flushed, and renamed into
+/// place so a crash never leaves a half-written JSON file in the inbox.
+fn write_text_receipt(
+    root: &Path,
+    item: &Item,
+    sender: Option<&str>,
+    fingerprint: Option<&str>,
+    at: u64,
+) -> std::io::Result<String> {
+    let Some(text) = item.text.as_deref() else {
+        return Err(std::io::Error::new(
+            ErrorKind::InvalidInput,
+            "text item has no payload",
+        ));
+    };
+    let inbox = root.join(WORK_DIR).join("inbox");
+    fs::create_dir_all(&inbox)?;
+    let receipt = TextReceipt {
+        version: TEXT_RECEIPT_VERSION,
+        name: item.name.clone(),
+        text: text.to_string(),
+        sender: sender.map(str::to_owned),
+        fingerprint: fingerprint.map(str::to_owned),
+        at,
+    };
+    let bytes = serde_json::to_vec(&receipt).map_err(std::io::Error::other)?;
+
+    for _ in 0..16 {
+        let id = new_receipt_id();
+        let temp = inbox.join(format!("{id}.tmp"));
+        let destination = inbox.join(format!("{id}.json"));
+        if destination.exists() {
+            continue;
+        }
+        let mut file = match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+        {
+            Ok(file) => file,
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        };
+        let written = file.write_all(&bytes).and_then(|()| file.sync_all());
+        drop(file);
+        if let Err(err) = written {
+            let _ = fs::remove_file(&temp);
+            return Err(err);
+        }
+        match fs::rename(&temp, &destination) {
+            Ok(()) => return Ok(id),
+            Err(err) => {
+                let _ = fs::remove_file(&temp);
+                if err.kind() == ErrorKind::AlreadyExists {
+                    continue;
+                }
+                return Err(err);
+            }
+        }
+    }
+    Err(std::io::Error::other(
+        "could not allocate a unique receipt name",
+    ))
+}
+
 /// Whether a link failure means "hard links are not available here".
 ///
 /// `Unsupported` is the POSIX answer. Android is the other one: its sandbox
@@ -947,6 +1113,18 @@ mod tests {
             mtime: None,
             kind: ItemKind::File,
             text: None,
+        }
+    }
+
+    fn text_item(id: &str, name: &str, text: &str) -> ManifestItem {
+        ManifestItem {
+            id: id.to_string(),
+            name: name.to_string(),
+            size: 0,
+            sha256: sha(text.as_bytes()),
+            mtime: None,
+            kind: ItemKind::Text,
+            text: Some(text.to_string()),
         }
     }
 
@@ -1110,27 +1288,153 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn text_items_are_written_at_commit() {
+    async fn text_items_are_kept_as_hidden_receipts_at_commit() {
         let root = scratch("text");
         let text = "https://example.com";
-        let item = ManifestItem {
-            id: "t1".into(),
-            name: "clipboard.txt".into(),
-            size: 0,
-            sha256: sha(text.as_bytes()),
-            mtime: None,
-            kind: ItemKind::Text,
-            text: Some(text.into()),
+        let fingerprint = "ab".repeat(32);
+        let context = OfferContext {
+            alias: Some("copper fox".into()),
+            fingerprint: Some(fingerprint.clone()),
+            ..context()
         };
+        let sessions = Sessions::new(&root).unwrap();
+        let (session, response) = sessions
+            .begin(vec![text_item("t1", "clipboard.txt", text)], context, None)
+            .await
+            .expect("session");
+        assert_eq!(response.accepted, vec!["t1".to_string()]);
 
-        let session = open_session(&root, vec![item]).await;
         let mut session = session.lock().await;
         let commit = session.commit("t1");
-        assert!(matches!(commit, Commit::Verified { .. }));
-        assert_eq!(
-            fs::read_to_string(root.join("clipboard.txt")).unwrap(),
-            text
+        assert!(
+            matches!(commit, Commit::Verified { ref saved_as } if saved_as == "clipboard.txt"),
+            "{commit:?}"
         );
+        assert!(
+            !root.join("clipboard.txt").exists(),
+            "text must not materialize as a visible file"
+        );
+
+        let inbox = root.join(WORK_DIR).join("inbox");
+        let entries: Vec<PathBuf> = fs::read_dir(&inbox)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries[0].extension().and_then(|ext| ext.to_str()),
+            Some("json")
+        );
+        let receipt: TextReceipt = serde_json::from_slice(&fs::read(&entries[0]).unwrap()).unwrap();
+        assert_eq!(receipt.version, TEXT_RECEIPT_VERSION);
+        assert_eq!(receipt.name, "clipboard.txt");
+        assert_eq!(receipt.text, text);
+        assert_eq!(receipt.sender.as_deref(), Some("copper fox"));
+        assert_eq!(receipt.fingerprint.as_deref(), Some(fingerprint.as_str()));
+        assert!(receipt.at > 0);
+
+        let received = session.received().expect("text landed");
+        assert_eq!(received.items.len(), 1);
+        let item = &received.items[0];
+        assert_eq!(item.kind, ItemKind::Text);
+        assert_eq!(item.name, "clipboard.txt");
+        assert_eq!(item.saved_as, "clipboard.txt");
+        assert_eq!(item.text.as_deref(), Some(text));
+        assert_eq!(item.bytes, text.len() as u64);
+        assert_eq!(item.sender.as_deref(), Some("copper fox"));
+        assert_eq!(item.at, receipt.at);
+        assert!(!item.id.is_empty());
+        assert_eq!(
+            entries[0].file_name().and_then(|name| name.to_str()),
+            Some(format!("{}.json", item.id).as_str())
+        );
+        assert_eq!(received.bytes(), text.len() as u64);
+
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[tokio::test]
+    async fn mixed_offers_install_files_and_keep_each_text_receipt() {
+        let root = scratch("text-mixed");
+        let sessions = Sessions::new(&root).unwrap();
+        let file_bytes = b"pdf bytes";
+        let (session, response) = sessions
+            .begin(
+                vec![
+                    file_item("f1", "report.pdf", file_bytes),
+                    text_item("t1", "clipboard.txt", "first note"),
+                    text_item("t2", "clipboard.txt", "second note"),
+                ],
+                context(),
+                None,
+            )
+            .await
+            .expect("session");
+        assert_eq!(response.accepted.len(), 3);
+
+        let mut guard = session.lock().await;
+        feed(guard.items.get_mut("f1").unwrap(), file_bytes);
+        assert!(matches!(
+            guard.commit("f1"),
+            Commit::Verified { ref saved_as } if saved_as == "report.pdf"
+        ));
+        assert!(matches!(
+            guard.commit("t1"),
+            Commit::Verified { ref saved_as } if saved_as == "clipboard.txt"
+        ));
+        assert!(matches!(
+            guard.commit("t2"),
+            Commit::Verified { ref saved_as } if saved_as == "clipboard.txt"
+        ));
+
+        assert_eq!(fs::read(root.join("report.pdf")).unwrap(), file_bytes);
+        assert!(!root.join("clipboard.txt").exists());
+
+        let inbox = root.join(WORK_DIR).join("inbox");
+        let receipts: Vec<PathBuf> = fs::read_dir(&inbox)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(receipts.len(), 2);
+        let mut stored_texts: Vec<String> = receipts
+            .iter()
+            .map(|path| {
+                serde_json::from_slice::<TextReceipt>(&fs::read(path).unwrap())
+                    .unwrap()
+                    .text
+            })
+            .collect();
+        stored_texts.sort();
+        assert_eq!(stored_texts, vec!["first note", "second note"]);
+
+        let received = guard.received().expect("everything landed");
+        assert_eq!(received.items.len(), 3);
+        assert_eq!(received.bytes(), (file_bytes.len() + 21) as u64);
+        let file = received
+            .items
+            .iter()
+            .find(|item| item.kind == ItemKind::File)
+            .unwrap();
+        assert_eq!(file.name, "report.pdf");
+        assert_eq!(file.text, None);
+        assert_eq!(file.sender, None);
+
+        let texts: Vec<_> = received
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::Text)
+            .collect();
+        assert_eq!(texts.len(), 2);
+        let mut ids: Vec<String> = texts.iter().map(|item| item.id.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 2, "each text item gets its own receipt id");
+        let mut payloads: Vec<&str> = texts
+            .iter()
+            .filter_map(|item| item.text.as_deref())
+            .collect();
+        payloads.sort();
+        assert_eq!(payloads, vec!["first note", "second note"]);
 
         fs::remove_dir_all(&root).ok();
     }

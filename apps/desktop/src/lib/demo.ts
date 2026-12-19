@@ -15,9 +15,12 @@ import type {
   Doctor,
   EngineEvent,
   HistoryEntry,
+  HistoryItem,
   ItemOutcome,
+  MediaPayload,
   NetInterface,
   Offer,
+  Offered,
   Peer,
   Settings,
   Share,
@@ -159,11 +162,163 @@ const CHECKS: Check[] = [
   },
 ];
 
+const RECEIVED_TEXT_LINK =
+  "https://example.com/q3-handover\n\nFloor plans, the shoot schedule and the vendor contacts are all in this folder. The gate code is 4471 — don't put it in the shared doc.";
+
+const RECEIVED_TEXT_NOTES =
+  "West entrance moves 2 m east.\n\n- Keep the ramp clear\n- Revised drawings by Thursday\n- Ask Rhea about the gate key";
+
+/** Bytes a receiver would verify for text: its UTF-8 length. */
+function textBytes(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
+/** A stable receipt id shaped like the shell's random hex ids. */
+function receiptId(seed: string, salt: number): string {
+  let hash = (2166136261 ^ salt) >>> 0;
+  for (const ch of seed) {
+    hash ^= ch.codePointAt(0) ?? 0;
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  let second = Math.imul(hash ^ 0x9e3779b9, 2654435761) >>> 0;
+  second = (second ^ (second >>> 13)) >>> 0;
+  return (
+    hash.toString(16).padStart(8, "0") +
+    second.toString(16).padStart(8, "0")
+  );
+}
+
+/** The text body a simulated offer carries. The real manifest includes the
+ * text; the demo offer only names the item, so it supplies a stand-in. */
+function demoOfferText(item: Offered): string {
+  return item.name === "handover-link.txt"
+    ? "https://example.com/q3-handover"
+    : `This note arrived as text (${item.name}).`;
+}
+
+/** A stand-in image for demo media rows: the real shell reads bytes from disk,
+ * the browser has none, so it draws a labelled plate instead. */
+function demoMedia(name: string): MediaPayload {
+  let hash = 0;
+  for (const ch of name) {
+    hash = (Math.imul(hash, 31) + (ch.codePointAt(0) ?? 0)) >>> 0;
+  }
+  const hueA = hash % 360;
+  const hueB = (hueA + 48) % 360;
+  const safe = name.replace(/[<>&"]/g, "");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hueA} 32% 28%)"/><stop offset="1" stop-color="hsl(${hueB} 38% 54%)"/></linearGradient></defs><rect width="1280" height="800" fill="url(#g)"/><circle cx="1010" cy="190" r="120" fill="rgba(255,255,255,0.16)"/><circle cx="190" cy="640" r="170" fill="rgba(0,0,0,0.14)"/><text x="64" y="720" font-family="system-ui, sans-serif" font-size="40" fill="rgba(255,255,255,0.92)">${safe}</text></svg>`;
+  return {
+    mime: "image/svg+xml",
+    data: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+  };
+}
+
 function seedHistory(): HistoryEntry[] {
   const now = Date.now();
+  const atSaved = now - 12 * 60_000;
+  const atText = now - 5 * 60_000;
+  const atMixed = now - 55 * 60_000;
+  const atShoot = now - 3 * 60 * 60_000;
+  const atFolder = now - 26 * 60 * 60_000;
+  const atFailed = now - 8 * 24 * 60 * 60_000;
+
+  const linkBytes = textBytes(RECEIVED_TEXT_LINK);
+  const notesBytes = textBytes(RECEIVED_TEXT_NOTES);
+
+  const mixedPaths = [
+    "C:/Users/rhea/Downloads/Flit/site visit/plan-a.jpg",
+    "C:/Users/rhea/Downloads/Flit/site visit/plan-b.jpg",
+    "C:/Users/rhea/Downloads/Flit/site visit/walkthrough.mp4",
+  ];
+  const mixedBytes = 3_100_000 + 2_400_000 + 8_200_000 + notesBytes;
+  const mixedItems: HistoryItem[] = [
+    {
+      kind: "file",
+      name: "site visit/plan-a.jpg",
+      text: null,
+      sender: PEERS[0].alias,
+      at: atMixed,
+      bytes: 3_100_000,
+      path: mixedPaths[0],
+      id: "site visit/plan-a.jpg",
+    },
+    {
+      kind: "file",
+      name: "site visit/plan-b.jpg",
+      text: null,
+      sender: PEERS[0].alias,
+      at: atMixed,
+      bytes: 2_400_000,
+      path: mixedPaths[1],
+      id: "site visit/plan-b.jpg",
+    },
+    {
+      kind: "file",
+      name: "site visit/walkthrough.mp4",
+      text: null,
+      sender: PEERS[0].alias,
+      at: atMixed,
+      bytes: 8_200_000,
+      path: mixedPaths[2],
+      id: "site visit/walkthrough.mp4",
+    },
+    {
+      kind: "text",
+      name: "meeting-notes.txt",
+      text: RECEIVED_TEXT_NOTES,
+      sender: PEERS[0].alias,
+      at: atMixed,
+      bytes: notesBytes,
+      path: null,
+      id: receiptId("meeting-notes.txt", Math.floor(atMixed / 1000)),
+    },
+  ];
+
+  const shootPaths = [
+    "C:/Users/rhea/Downloads/Flit/studio shoot/one.jpg",
+    "C:/Users/rhea/Downloads/Flit/studio shoot/two.jpg",
+    "C:/Users/rhea/Downloads/Flit/studio shoot/three.jpg",
+    "C:/Users/rhea/Downloads/Flit/studio shoot/four.jpg",
+  ];
+  const shootItems: HistoryItem[] = shootPaths.map((path, index) => ({
+    kind: "file",
+    name: `studio shoot/${["one", "two", "three", "four"][index]}.jpg`,
+    text: null,
+    sender: "Rhea – Pixel 9",
+    at: atShoot,
+    bytes: 6_600_000,
+    path,
+    id: `studio shoot/${["one", "two", "three", "four"][index]}.jpg`,
+  }));
+
   const rows: HistoryEntry[] = [
     {
-      at: now - 12 * 60_000,
+      at: atText,
+      direction: "received",
+      peer: "Rhea – Pixel 9",
+      fingerprint: PEERS[1].fingerprint,
+      addr: "",
+      files: 0,
+      bytes: linkBytes,
+      ms: 0,
+      ok: true,
+      error: null,
+      paths: [],
+      items: [
+        {
+          kind: "text",
+          name: "handover-link.txt",
+          text: RECEIVED_TEXT_LINK,
+          sender: "Rhea – Pixel 9",
+          at: atText,
+          bytes: linkBytes,
+          path: null,
+          id: receiptId("handover-link.txt", Math.floor(atText / 1000)),
+        },
+      ],
+    },
+    {
+      at: atSaved,
       direction: "sent",
       peer: PEERS[0].alias,
       fingerprint: PEERS[0].fingerprint,
@@ -174,9 +329,49 @@ function seedHistory(): HistoryEntry[] {
       ok: true,
       error: null,
       paths: ["C:/Users/rhea/Music/session-raw.wav"],
+      items: [
+        {
+          kind: "file",
+          name: "session-raw.wav",
+          text: null,
+          sender: null,
+          at: atSaved,
+          bytes: 412_000_000,
+          path: "C:/Users/rhea/Music/session-raw.wav",
+          id: "",
+        },
+      ],
     },
     {
-      at: now - 26 * 60 * 60_000,
+      at: atMixed,
+      direction: "received",
+      peer: PEERS[0].alias,
+      fingerprint: PEERS[0].fingerprint,
+      addr: "",
+      files: 3,
+      bytes: mixedBytes,
+      ms: 0,
+      ok: true,
+      error: null,
+      paths: mixedPaths,
+      items: mixedItems,
+    },
+    {
+      at: atShoot,
+      direction: "received",
+      peer: "Rhea – Pixel 9",
+      fingerprint: PEERS[1].fingerprint,
+      addr: "",
+      files: 4,
+      bytes: 26_400_000,
+      ms: 0,
+      ok: true,
+      error: null,
+      paths: shootPaths,
+      items: shootItems,
+    },
+    {
+      at: atFolder,
       direction: "sent",
       peer: "Rhea – Pixel 9",
       fingerprint: PEERS[1].fingerprint,
@@ -187,9 +382,21 @@ function seedHistory(): HistoryEntry[] {
       ok: true,
       error: null,
       paths: ["C:/Users/rhea/Pictures/Q3 handover"],
+      items: [
+        {
+          kind: "file",
+          name: "Q3 handover",
+          text: null,
+          sender: null,
+          at: atFolder,
+          bytes: 18_200_000,
+          path: "C:/Users/rhea/Pictures/Q3 handover",
+          id: "",
+        },
+      ],
     },
     {
-      at: now - 8 * 24 * 60 * 60_000,
+      at: atFailed,
       direction: "sent",
       peer: PEERS[2].alias,
       fingerprint: PEERS[2].fingerprint,
@@ -200,24 +407,7 @@ function seedHistory(): HistoryEntry[] {
       ok: false,
       error: "the peer stopped answering after 38 s",
       paths: ["C:/Users/rhea/Q3 handover/floorplan.pdf"],
-    },
-    {
-      at: now - 3 * 60 * 60_000,
-      direction: "received",
-      peer: "Rhea – Pixel 9",
-      fingerprint: PEERS[1].fingerprint,
-      addr: "",
-      files: 4,
-      bytes: 26_400_000,
-      ms: 0,
-      ok: true,
-      error: null,
-      paths: [
-        "C:/Users/rhea/Downloads/Flit/studio shoot/one.jpg",
-        "C:/Users/rhea/Downloads/Flit/studio shoot/two.jpg",
-        "C:/Users/rhea/Downloads/Flit/studio shoot/three.jpg",
-        "C:/Users/rhea/Downloads/Flit/studio shoot/four.jpg",
-      ],
+      items: [],
     },
     // The list is newest-first everywhere else, and a seed that is not is a
     // seed that teaches the wrong order to whoever reads the demo.
@@ -312,6 +502,37 @@ export function createDemo(): FlitBridge {
     for (const listener of listeners) listener(event);
   };
 
+  /** Drop matching received items from history, the way the shell rewrites a
+   * mixed row after one file or text receipt is deleted. */
+  const removeReceivedItems = (matches: (item: HistoryItem) => boolean) => {
+    for (let index = history.length - 1; index >= 0; index -= 1) {
+      const entry = history[index];
+      if (entry.direction !== "received") continue;
+      const before = entry.items ?? [];
+      let removedBytes = 0;
+      const leftovers = before.filter((item) => {
+        if (!matches(item)) return true;
+        removedBytes += item.bytes;
+        return false;
+      });
+      if (leftovers.length === before.length) continue;
+      const paths = leftovers
+        .filter((item) => item.kind === "file" && item.path !== null)
+        .map((item) => item.path as string);
+      if (leftovers.length === 0 && paths.length === 0) {
+        history.splice(index, 1);
+        continue;
+      }
+      history[index] = {
+        ...entry,
+        items: leftovers,
+        paths,
+        files: leftovers.filter((item) => item.kind === "file").length,
+        bytes: Math.max(0, entry.bytes - removedBytes),
+      };
+    }
+  };
+
   /** Remembered and live devices, pinned first, the way the shell builds them. */
   const deviceRows = (): Device[] => {
     const rows: Device[] = [...peers.values()].map((peer) => ({
@@ -394,18 +615,30 @@ export function createDemo(): FlitBridge {
           window.clearInterval(runner.timer);
           runners.delete(id);
           emit({ kind: "transferFinished", id, items: outcomes, ms: duration });
+          const at = Date.now();
+          const rowFiles = outcomes.every((item) => item.path === "") ? 0 : files;
           history.unshift({
-            at: Date.now(),
+            at,
             direction: "sent",
             peer: peer.alias,
             fingerprint: peer.fingerprint,
             addr: peer.addr,
-            files,
+            files: rowFiles,
             bytes,
             ms: duration,
             ok: true,
             error: null,
             paths,
+            items: outcomes.map((item) => ({
+              kind: item.path === "" ? "text" : "file",
+              name: item.name,
+              text: null,
+              sender: null,
+              at,
+              bytes: item.bytes,
+              path: item.path === "" ? null : item.path,
+              id: "",
+            })),
           });
         }
       }, TICK_MS),
@@ -439,21 +672,48 @@ export function createDemo(): FlitBridge {
       const t = Math.min(1, (now - started) / duration);
       if (t >= 1) {
         window.clearInterval(timer);
-        const paths = waiting.items.map(
-          (item) => `C:/Users/rhea/Downloads/Flit/${item.name}`,
-        );
+        const at = now;
+        const items: HistoryItem[] = waiting.items.map((item) => {
+          if (item.text) {
+            return {
+              kind: "text",
+              name: item.name,
+              text: demoOfferText(item),
+              sender: waiting.sender,
+              at,
+              bytes: item.bytes,
+              path: null,
+              id: receiptId(item.name, Math.floor(at / 1000)),
+            };
+          }
+          const path = `C:/Users/rhea/Downloads/Flit/${item.name}`;
+          return {
+            kind: "file",
+            name: item.name,
+            text: null,
+            sender: waiting.sender,
+            at,
+            bytes: item.bytes,
+            path,
+            id: item.name,
+          };
+        });
+        const paths = items
+          .filter((item) => item.path !== null)
+          .map((item) => item.path as string);
         const entry: HistoryEntry = {
-          at: now,
+          at,
           direction: "received",
           peer: waiting.sender,
           fingerprint: waiting.fingerprint,
           addr: "",
-          files,
+          files: items.filter((item) => item.kind === "file").length,
           bytes: waiting.bytes,
           ms: duration,
           ok: true,
           error: null,
           paths,
+          items,
         };
         history.unshift(entry);
         emit({ kind: "received", id: waiting.id, entry });
@@ -696,6 +956,39 @@ export function createDemo(): FlitBridge {
     async openPath() {},
 
     async revealPath() {},
+
+    async readReceivedMedia(path: string): Promise<MediaPayload> {
+      const known = history.some(
+        (entry) =>
+          entry.paths.includes(path) ||
+          (entry.items ?? []).some((item) => item.path === path),
+      );
+      if (!known) throw new Error("That file is no longer there.");
+      return demoMedia(baseName(path));
+    },
+
+    async saveTextFile(label: string, _text: string): Promise<string | null> {
+      // A browser has no save dialog; report where a real save would land.
+      const leaf = (baseName(label).trim() || "message").replace(
+        /[<>:"|?*\u0000-\u001f]/g,
+        "_",
+      );
+      const name = leaf.toLowerCase().endsWith(".txt") ? leaf : `${leaf}.txt`;
+      return `C:/Users/rhea/Downloads/${name}`;
+    },
+
+    async deleteReceivedFile(path: string) {
+      removeReceivedItems((item) => item.kind === "file" && item.path === path);
+    },
+
+    async deleteTextReceipt(id: string) {
+      removeReceivedItems((item) => item.kind === "text" && item.id === id);
+    },
+
+    async shareReceivedFile(_path: string) {
+      opened = { files: 1, deadline: Date.now() + SHARE_LIFETIME };
+      return readShare()!;
+    },
 
     async doctor(): Promise<Doctor> {
       return { checks: CHECKS, interfaces: INTERFACES };

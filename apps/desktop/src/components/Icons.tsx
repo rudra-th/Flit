@@ -216,7 +216,7 @@ export function ClipboardIcon(props: IconProps) {
   );
 }
 
-/** A note that travels as a file: the Message intent, not a chat. */
+/** A note that travels as text: the Message intent, not a chat. */
 export function MessageIcon(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -259,6 +259,127 @@ export function MoreIcon(props: IconProps) {
       <circle cx="5.5" cy="12" r="1.1" fill="currentColor" stroke="none" />
       <circle cx="12" cy="12" r="1.1" fill="currentColor" stroke="none" />
       <circle cx="18.5" cy="12" r="1.1" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function ShareIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12 15V4" />
+      <path d="m8.25 7.75 3.75-3.75 3.75 3.75" />
+      <path d="M5 13.5v4.25a1.75 1.75 0 0 0 1.75 1.75h10.5A1.75 1.75 0 0 0 19 17.75V13.5" />
+    </svg>
+  );
+}
+
+export function DownloadIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12 4.5v9.75" />
+      <path d="m8.25 10.75 3.75 3.75 3.75-3.75" />
+      <path d="M5 19.5h14" />
+    </svg>
+  );
+}
+
+export function TrashIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4.75 7h14.5" />
+      <path d="M9.5 7V5.25A1.25 1.25 0 0 1 10.75 4h2.5a1.25 1.25 0 0 1 1.25 1.25V7" />
+      <path d="m6.75 7 .72 11.25A1.75 1.75 0 0 0 9.22 20h5.56a1.75 1.75 0 0 0 1.75-1.75L17.25 7" />
+      <path d="M10.25 10.75v5.25M13.75 10.75v5.25" />
+    </svg>
+  );
+}
+
+export function ZoomInIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="10.75" cy="10.75" r="6" />
+      <path d="m15.25 15.25 4.5 4.5" />
+      <path d="M8 10.75h5.5M10.75 8v5.5" />
+    </svg>
+  );
+}
+
+export function ZoomOutIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="10.75" cy="10.75" r="6" />
+      <path d="m15.25 15.25 4.5 4.5" />
+      <path d="M8 10.75h5.5" />
+    </svg>
+  );
+}
+
+export function ChevronLeftIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="m14.5 6-6 6 6 6" />
+    </svg>
+  );
+}
+
+export function ChevronRightIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="m9.5 6 6 6-6 6" />
+    </svg>
+  );
+}
+
+export function PlayIcon(props: IconProps) {
+  return (
+    <svg {...base({ ...props, fill: "currentColor", stroke: "none" })}>
+      <path d="M8 5.5v13l10.5-6.5Z" />
+    </svg>
+  );
+}
+
+export function PauseIcon(props: IconProps) {
+  return (
+    <svg {...base({ ...props, fill: "currentColor", stroke: "none" })}>
+      <rect x="7" y="5.5" width="3.5" height="13" rx="1" />
+      <rect x="13.5" y="5.5" width="3.5" height="13" rx="1" />
+    </svg>
+  );
+}
+
+export function VolumeOnIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4.75 9.75h3L12 6.25v11.5l-4.25-3.5h-3Z" />
+      <path d="M15 9.25a4 4 0 0 1 0 5.5M17.5 6.75a7.5 7.5 0 0 1 0 10.5" />
+    </svg>
+  );
+}
+
+export function VolumeOffIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4.75 9.75h3L12 6.25v11.5l-4.25-3.5h-3Z" />
+      <path d="m15.5 9.5 4.5 5M20 9.5l-4.5 5" />
+    </svg>
+  );
+}
+
+export function PhotoIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <rect x="3.75" y="5" width="16.5" height="14" rx="2" />
+      <circle cx="8.5" cy="9.5" r="1.4" />
+      <path d="m4.75 17 4.5-4.5 3 3 2.25-2.25 4.75 4.75" />
+    </svg>
+  );
+}
+
+export function VideoIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <rect x="3.75" y="6" width="11.5" height="12" rx="2" />
+      <path d="m15.25 10.25 5-2.75v9l-5-2.75" />
     </svg>
   );
 }

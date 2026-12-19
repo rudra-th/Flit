@@ -51,7 +51,22 @@ export function IncomingDialog({
   const canRemember = offer.fingerprint !== "";
   const listed = offer.items.slice(0, LISTED);
   const extra = offer.items.length - listed.length;
-  const files = offer.items.length === 1 ? "1 file" : `${offer.items.length} files`;
+  const fileCount = offer.items.filter((item) => !item.text).length;
+  const textCount = offer.items.filter((item) => item.text).length;
+  const files =
+    fileCount === 0
+      ? textCount === 1
+        ? "1 text"
+        : `${textCount} texts`
+      : textCount === 0
+        ? fileCount === 1
+          ? "1 file"
+          : `${fileCount} files`
+        : `${fileCount === 1 ? "1 file" : `${fileCount} files`} and ${
+            textCount === 1 ? "1 text" : `${textCount} texts`
+          }`;
+  const itemLabel = (item: Offer["items"][number]) =>
+    item.text ? "Text message" : item.name;
   const accepting = () => onAnswer(true, canRemember && remember);
 
   const state = transfer?.state ?? "running";
@@ -175,19 +190,31 @@ export function IncomingDialog({
                 ) : (
                   <>
                     {offer.items.length === 1
-                      ? offer.items[0]?.name
-                      : `${offer.items[0]?.name} and ${offer.items.length - 1} more`}{" "}
+                      ? offer.items[0] && itemLabel(offer.items[0])
+                      : `${offer.items[0] ? itemLabel(offer.items[0]) : "Items"} and ${offer.items.length - 1} more`}{" "}
                     · {bytes(transfer.sent)} of {bytes(transfer.total)}
                   </>
                 )
               ) : done >= 100 ? (
-                <>
-                  Saved to{" "}
-                  <span className="consent-folder">
-                    {folder ?? "your receive folder"}
-                  </span>
-                  .
-                </>
+                fileCount === 0 ? (
+                  "Text kept in Flit."
+                ) : textCount === 0 ? (
+                  <>
+                    Saved to{" "}
+                    <span className="consent-folder">
+                      {folder ?? "your receive folder"}
+                    </span>
+                    .
+                  </>
+                ) : (
+                  <>
+                    Files saved to{" "}
+                    <span className="consent-folder">
+                      {folder ?? "your receive folder"}
+                    </span>
+                    ; text kept in Flit.
+                  </>
+                )
               ) : stalledNow ? (
                 "The sender did not start. It may have gone offline."
               ) : (
@@ -262,12 +289,24 @@ export function IncomingDialog({
             </h2>
             <p className="consent-note" id="consent-note">
               {bytes(offer.bytes)} &middot;{" "}
-              {folder === null ? (
-                "Nothing is saved until you accept."
-              ) : (
+              {fileCount === 0 ? (
+                "Nothing is saved until you accept. Text stays in Flit."
+              ) : folder === null ? (
+                textCount === 0 ? (
+                  "Nothing is saved until you accept."
+                ) : (
+                  "Nothing is saved until you accept. Text stays in Flit."
+                )
+              ) : textCount === 0 ? (
                 <>
                   Nothing is saved until you accept. These land in{" "}
                   <span className="consent-folder">{folder}</span>.
+                </>
+              ) : (
+                <>
+                  Nothing is saved until you accept. Files land in{" "}
+                  <span className="consent-folder">{folder}</span>; text stays
+                  in Flit.
                 </>
               )}
             </p>
@@ -275,7 +314,7 @@ export function IncomingDialog({
             <ul className="consent-files">
               {listed.map((item, index) => (
                 <li key={`${item.name}-${index}`}>
-                  <span className="consent-name">{item.name}</span>
+                  <span className="consent-name">{itemLabel(item)}</span>
                   <span className="consent-size">
                     {item.text ? "text" : bytes(item.bytes)}
                   </span>

@@ -51,8 +51,8 @@ import kotlin.math.roundToInt
 /**
  * Everything that crossed, in the order it matters: what landed on this phone
  * first, grouped by the day it landed, then what this session sent. A receive
- * appears once, as the file it left, so the two lists never describe the same
- * byte twice.
+ * appears once, as the file or text it left, so the two lists never describe
+ * the same byte twice.
  *
  * A panel rather than a sheet: the list can be long, and a tall sheet leaves
  * half a header showing above it. This arrives like the next screen and leaves
@@ -63,12 +63,15 @@ import kotlin.math.roundToInt
 internal fun RecentPanel(
     state: HomeState,
     onDismiss: () -> Unit,
+    onOpen: (ReceivedFile) -> Unit,
     onFileActions: (ReceivedFile) -> Unit,
 ) {
     val colors = FlitPalette.colors
     // Lanes are appended as they start; the record reads newest first.
     val sends = state.transfers.filter { it.direction == "send" }.asReversed()
     val counts = "${state.received.size} received \u00b7 ${sends.size} sent"
+    val receivedFiles = state.received.count { !it.isText }
+    val receivedTexts = state.received.count { it.isText }
     BackHandler(onBack = onDismiss)
 
     val listState = rememberLazyListState()
@@ -202,11 +205,7 @@ internal fun RecentPanel(
                     item(key = "recent-received-head") {
                         SectionHeading(
                             title = "Received",
-                            trailing = if (state.received.size == 1) {
-                                "1 file"
-                            } else {
-                                "${state.received.size} files"
-                            },
+                            trailing = Notices.itemCount(receivedFiles, receivedTexts),
                         )
                     }
                     ledgerRows(state.received).forEach { row ->
@@ -215,11 +214,12 @@ internal fun RecentPanel(
                                 DayDivider(row.label, band = pinned)
                             }
                             is LedgerRow.File -> item(
-                                key = "rfile${row.file.name}${row.file.modified}",
+                                key = "rfile${row.file.storedAs}${row.file.modified}",
                             ) {
                                 ReceivedRow(
                                     file = row.file,
-                                    copy = state.copies[row.file.name],
+                                    copy = state.copies[row.file.storedAs],
+                                    onOpen = onOpen,
                                     onActions = onFileActions,
                                 )
                             }

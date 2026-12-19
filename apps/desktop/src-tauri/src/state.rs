@@ -14,13 +14,15 @@ use std::{
 };
 
 use flit_api::{DeviceType, Direction as TransferDirection, ItemKind, Phase as TransferPhase};
-use flit_core::{Engine, EngineConfig, Event, OfferId, OfferOutcome, PeerView, Received};
+use flit_core::{
+    Engine, EngineConfig, Event, OfferId, OfferOutcome, PeerView, Received, TextReceipt,
+};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::{
     config::{Policy, Settings, save_policy, save_settings},
-    dto::{Device, Direction, HistoryEntry, Item, Offered},
+    dto::{Device, Direction, HistoryEntry, HistoryItem, HistoryKind, Item, Offered},
     events::{CHANNEL, EngineEvent},
 };
 
@@ -683,6 +685,9 @@ impl Data {
             }
         };
         history.truncate(MAX_HISTORY);
+        for entry in &mut history {
+            entry.normalize();
+        }
         Self {
             history_ids: vec![NO_ID; history.len()],
             history,
@@ -727,26 +732,65 @@ impl Data {
             .clone()
             .filter(|name| !name.trim().is_empty())
             .unwrap_or_else(|| short_fingerprint(&fingerprint));
+        let at = now_ms();
+        let items: Vec<HistoryItem> = received
+            .items
+            .iter()
+            .map(|item| {
+                let kind = match item.kind {
+                    ItemKind::Text => HistoryKind::Text,
+                    ItemKind::File => HistoryKind::File,
+                };
+                let path = match kind {
+                    HistoryKind::File => Some(
+                        root.join(&item.saved_as)
+                            .to_string_lossy()
+                            .into_owned(),
+                    ),
+                    HistoryKind::Text => None,
+                };
+                let text = match kind {
+                    HistoryKind::Text => item.text.clone(),
+                    HistoryKind::File => None,
+                };
+                HistoryItem {
+                    kind,
+                    name: item.name.clone(),
+                    text,
+                    sender: item.sender.clone(),
+                    at: if item.at > 0 {
+                        item.at.saturating_mul(1000)
+                    } else {
+                        at
+                    },
+                    bytes: item.bytes,
+                    path,
+                    id: item.id.clone(),
+                }
+            })
+            .collect();
+        let paths: Vec<String> = items.iter().filter_map(|item| item.path.clone()).collect();
+        let files = items
+            .iter()
+            .filter(|item| item.kind == HistoryKind::File)
+            .count();
         let entry = HistoryEntry {
-            at: now_ms(),
+            at,
             direction: Direction::Received,
             peer,
             fingerprint,
             // A receive has no address worth keeping: the sender is the one
             // that dialled, and the row is not something that can be repeated.
             addr: String::new(),
-            files: received.items.len(),
+            files,
             bytes: received.bytes(),
             // There is no send clock on this side. A zero reads as a dash in
             // the row, which is honest: the time is unknown, not instant.
             ms: 0,
             ok: true,
             error: None,
-            paths: received
-                .items
-                .iter()
-                .map(|item| root.join(&item.saved_as).to_string_lossy().into_owned())
-                .collect(),
+            paths,
+            items,
         };
         self.history.insert(0, entry.clone());
         self.history_ids.insert(0, NO_ID);
@@ -756,7 +800,8 @@ impl Data {
         entry
     }
 
-    /// Add rows for files in `root` that no history row names.
+    /// Add rows for files and hidden text receipts in `root` that no history
+    /// row names.
     ///
     /// Startup only: it re-sorts the whole list by time and rebuilds the id
     /// map, which is only safe before a send has started.
@@ -765,6 +810,18 @@ impl Data {
             .history
             .iter()
             .flat_map(|entry| entry.paths.iter().map(PathBuf::from))
+            .collect();
+        let known_receipts: HashSet<String> = self
+            .history
+            .iter()
+            .flat_map(|entry| {
+                entry
+                    .items
+                    .iter()
+                    .filter(|item| item.kind == HistoryKind::Text)
+                    .map(|item| item.id.clone())
+            })
+            .filter(|id| !id.is_empty())
             .collect();
 
         let mut groups: HashMap<String, Vec<Landed>> = HashMap::new();
@@ -784,18 +841,34 @@ impl Data {
                 .unwrap_or_default();
             groups.entry(top).or_default().push(file);
         }
-        if groups.is_empty() {
-            return false;
-        }
 
-        let rows: Vec<HistoryEntry> = groups
-            .into_values()
-            .map(|files| HistoryEntry {
-                at: files
-                    .iter()
-                    .map(|file| file.at)
-                    .max()
-                    .unwrap_or_else(now_ms),
+        let mut rows: Vec<HistoryEntry> = Vec::new();
+        for files in groups.into_values() {
+            let at = files
+                .iter()
+                .map(|file| file.at)
+                .max()
+                .unwrap_or_else(now_ms);
+            let items: Vec<HistoryItem> = files
+                .iter()
+                .map(|file| HistoryItem {
+                    kind: HistoryKind::File,
+                    name: file
+                        .path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| file.path.to_string_lossy().into_owned()),
+                    text: None,
+                    sender: None,
+                    at: file.at,
+                    bytes: file.bytes,
+                    path: Some(file.path.to_string_lossy().into_owned()),
+                    id: String::new(),
+                })
+                .collect();
+            let paths: Vec<String> = items.iter().filter_map(|item| item.path.clone()).collect();
+            rows.push(HistoryEntry {
+                at,
                 direction: Direction::Received,
                 // The sender of a file that landed before history existed is
                 // not knowable from the folder; the row says so rather than
@@ -808,13 +881,85 @@ impl Data {
                 ms: 0,
                 ok: true,
                 error: None,
-                paths: files
-                    .into_iter()
-                    .map(|file| file.path.to_string_lossy().into_owned())
-                    .collect(),
-            })
-            .collect();
+                paths,
+                items,
+            });
+        }
 
+        // Hidden text receipts are first-class items too, even when the visible
+        // folder is empty. Malformed or unknown receipts are skipped; a broken
+        // file must never stop history from loading.
+        let inbox = root.join(flit_core::RECEIVE_WORK_DIR).join("inbox");
+        if let Ok(entries) = std::fs::read_dir(&inbox) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                    continue;
+                }
+                let Ok(metadata) = entry.metadata() else {
+                    continue;
+                };
+                if !metadata.is_file() {
+                    continue;
+                }
+                let Some(id) = path
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                else {
+                    continue;
+                };
+                if id.is_empty() || known_receipts.contains(&id) {
+                    continue;
+                }
+                let Ok(bytes) = std::fs::read(&path) else {
+                    continue;
+                };
+                let Ok(receipt) = serde_json::from_slice::<TextReceipt>(&bytes) else {
+                    continue;
+                };
+                if receipt.version != 1 {
+                    continue;
+                }
+                let sender = receipt.sender.filter(|name| !name.trim().is_empty());
+                let fingerprint = receipt
+                    .fingerprint
+                    .filter(|fp| !fp.trim().is_empty())
+                    .unwrap_or_default();
+                let peer = sender
+                    .clone()
+                    .unwrap_or_else(|| short_fingerprint(&fingerprint));
+                let at = receipt.at.saturating_mul(1000);
+                let text_bytes = receipt.text.len() as u64;
+                let item = HistoryItem {
+                    kind: HistoryKind::Text,
+                    name: receipt.name,
+                    text: Some(receipt.text),
+                    sender,
+                    at,
+                    bytes: text_bytes,
+                    path: None,
+                    id: id.clone(),
+                };
+                rows.push(HistoryEntry {
+                    at,
+                    direction: Direction::Received,
+                    peer,
+                    fingerprint,
+                    addr: String::new(),
+                    files: 0,
+                    bytes: text_bytes,
+                    ms: 0,
+                    ok: true,
+                    error: None,
+                    paths: Vec::new(),
+                    items: vec![item],
+                });
+            }
+        }
+
+        if rows.is_empty() {
+            return false;
+        }
         self.history.extend(rows);
         self.history
             .sort_by_key(|entry| std::cmp::Reverse(entry.at));
@@ -822,6 +967,117 @@ impl Data {
         // Every row is from disk now, and the indices moved.
         self.history_ids = vec![NO_ID; self.history.len()];
         true
+    }
+
+    /// Remove one received visible file from history after it was deleted.
+    ///
+    /// Matches by the path the window passed (the exact string stored in
+    /// history) or by the canonical path captured before deletion. A mixed row
+    /// keeps its remaining text items; a row with nothing left disappears.
+    pub fn remove_received_file(&mut self, original: &Path, canonical: &Path) -> bool {
+        let history = std::mem::take(&mut self.history);
+        let ids = std::mem::take(&mut self.history_ids);
+        let mut kept_history = Vec::with_capacity(history.len());
+        let mut kept_ids = Vec::with_capacity(ids.len());
+        let mut changed = false;
+
+        for (mut entry, id) in history.into_iter().zip(ids) {
+            if entry.direction != Direction::Received
+                || (entry.paths.is_empty() && entry.items.is_empty())
+            {
+                kept_history.push(entry);
+                kept_ids.push(id);
+                continue;
+            }
+            let mut removed_bytes = 0u64;
+            let before_items = entry.items.len();
+            let before_paths = entry.paths.len();
+            entry.items.retain(|item| {
+                let matches = item.kind == HistoryKind::File
+                    && item
+                        .path
+                        .as_deref()
+                        .is_some_and(|path| received_path_matches(Path::new(path), original, canonical));
+                if matches {
+                    removed_bytes = removed_bytes.saturating_add(item.bytes);
+                }
+                !matches
+            });
+            entry
+                .paths
+                .retain(|path| !received_path_matches(Path::new(path), original, canonical));
+            if entry.items.len() != before_items || entry.paths.len() != before_paths {
+                changed = true;
+                entry.bytes = entry.bytes.saturating_sub(removed_bytes);
+                entry.files = entry
+                    .items
+                    .iter()
+                    .filter(|item| item.kind == HistoryKind::File)
+                    .count();
+                if entry.paths.is_empty() && entry.items.is_empty() {
+                    continue;
+                }
+            }
+            kept_history.push(entry);
+            kept_ids.push(id);
+        }
+
+        self.history = kept_history;
+        self.history_ids = kept_ids;
+        if changed {
+            self.save();
+        }
+        changed
+    }
+
+    /// Remove a text item from history after its hidden receipt was deleted.
+    pub fn remove_received_text(&mut self, receipt_id: &str) -> bool {
+        if receipt_id.is_empty() {
+            return false;
+        }
+        let history = std::mem::take(&mut self.history);
+        let ids = std::mem::take(&mut self.history_ids);
+        let mut kept_history = Vec::with_capacity(history.len());
+        let mut kept_ids = Vec::with_capacity(ids.len());
+        let mut changed = false;
+
+        for (mut entry, id) in history.into_iter().zip(ids) {
+            if entry.direction != Direction::Received {
+                kept_history.push(entry);
+                kept_ids.push(id);
+                continue;
+            }
+            let mut removed_bytes = 0u64;
+            let before_items = entry.items.len();
+            entry.items.retain(|item| {
+                let matches = item.kind == HistoryKind::Text && item.id == receipt_id;
+                if matches {
+                    removed_bytes = removed_bytes.saturating_add(item.bytes);
+                }
+                !matches
+            });
+            if entry.items.len() != before_items {
+                changed = true;
+                entry.bytes = entry.bytes.saturating_sub(removed_bytes);
+                entry.files = entry
+                    .items
+                    .iter()
+                    .filter(|item| item.kind == HistoryKind::File)
+                    .count();
+                if entry.items.is_empty() && entry.paths.is_empty() {
+                    continue;
+                }
+            }
+            kept_history.push(entry);
+            kept_ids.push(id);
+        }
+
+        self.history = kept_history;
+        self.history_ids = kept_ids;
+        if changed {
+            self.save();
+        }
+        changed
     }
 
     /// Forget every row, and write the empty list.
@@ -857,16 +1113,47 @@ impl Data {
             return;
         };
 
-        let (files, bytes, ok, error, ms) = match ending {
-            Ending::Finished { items, ms } => (
-                items.len(),
-                items.iter().map(|item| item.bytes).sum(),
-                items.iter().all(|item| item.error.is_none()),
-                items.iter().find_map(|item| item.error.clone()),
+        let (files, bytes, ok, error, ms, items) = match ending {
+            Ending::Finished {
+                items: outcomes,
+                ms,
+            } => {
+                let items: Vec<HistoryItem> = outcomes
+                    .iter()
+                    .map(|item| {
+                        // Inline text offers carry no local path.
+                        let is_text = item.path.is_empty();
+                        HistoryItem {
+                            kind: if is_text {
+                                HistoryKind::Text
+                            } else {
+                                HistoryKind::File
+                            },
+                            name: item.name.clone(),
+                            text: None,
+                            sender: None,
+                            at: send.at,
+                            bytes: item.bytes,
+                            path: if is_text {
+                                None
+                            } else {
+                                Some(item.path.clone())
+                            },
+                            id: String::new(),
+                        }
+                    })
+                    .collect();
+                let files = items
+                    .iter()
+                    .filter(|item| item.kind == HistoryKind::File)
+                    .count();
+                let bytes = outcomes.iter().map(|item| item.bytes).sum();
+                let ok = outcomes.iter().all(|item| item.error.is_none());
+                let error = outcomes.iter().find_map(|item| item.error.clone());
                 // The transfer's own clock, not the queue's: a person deciding
                 // whether to accept is not part of how long it took.
-                ms,
-            ),
+                (files, bytes, ok, error, ms, items)
+            }
             // Nothing streamed, so the wall clock is the only honest span.
             Ending::Failed(reason) => (
                 send.files,
@@ -874,6 +1161,7 @@ impl Data {
                 false,
                 Some(reason),
                 now_ms().saturating_sub(send.at),
+                Vec::new(),
             ),
             Ending::Cancelled => (
                 send.files,
@@ -881,6 +1169,7 @@ impl Data {
                 false,
                 Some("Cancelled before it finished.".to_string()),
                 now_ms().saturating_sub(send.at),
+                Vec::new(),
             ),
         };
 
@@ -898,6 +1187,7 @@ impl Data {
                 ok,
                 error,
                 paths: send.paths,
+                items,
             },
         );
         self.history_ids.insert(0, id);
@@ -970,14 +1260,27 @@ fn pump(inner: Arc<Inner>, app: AppHandle) {
                                 if quiet {
                                     crate::tray::reveal(&app);
                                 } else {
-                                    crate::notify::offer(&app, sender, items.len());
+                                    let texts =
+                                        items.iter().filter(|item| item.text).count();
+                                    crate::notify::offer(
+                                        &app,
+                                        sender,
+                                        items.len() - texts,
+                                        texts,
+                                    );
                                 }
                             }
                             EngineEvent::Received { entry, .. } if !quiet => {
+                                let texts = entry
+                                    .items
+                                    .iter()
+                                    .filter(|item| item.kind == HistoryKind::Text)
+                                    .count();
                                 crate::notify::received(
                                     &app,
                                     inner.engine.root(),
                                     entry.files,
+                                    texts,
                                     &entry.paths,
                                     entry.at,
                                 );
@@ -986,9 +1289,24 @@ fn pump(inner: Arc<Inner>, app: AppHandle) {
                             // `Received`. A send that finished out of sight is
                             // worth the same one line a receive gets.
                             EngineEvent::TransferFinished { items, .. } if !quiet => {
-                                let failed =
-                                    items.iter().filter(|item| item.error.is_some()).count();
-                                crate::notify::sent(&app, items.len(), failed);
+                                let is_text = |item: &Item| item.path.trim().is_empty();
+                                let files = items.iter().filter(|item| !is_text(item)).count();
+                                let texts = items.iter().filter(|item| is_text(item)).count();
+                                let failed_files = items
+                                    .iter()
+                                    .filter(|item| !is_text(item) && item.error.is_some())
+                                    .count();
+                                let failed_texts = items
+                                    .iter()
+                                    .filter(|item| is_text(item) && item.error.is_some())
+                                    .count();
+                                crate::notify::sent(
+                                    &app,
+                                    files,
+                                    texts,
+                                    failed_files,
+                                    failed_texts,
+                                );
                             }
                             _ => {}
                         }
@@ -1015,6 +1333,17 @@ pub fn now_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as u64)
         .unwrap_or(0)
+}
+
+/// Whether a stored history path names the received file being deleted.
+///
+/// The window passes the exact stored path, while the filesystem hands back a
+/// canonical one; either match is the same file. The file may already be gone
+/// when this runs, so canonicalisation is only a fallback.
+fn received_path_matches(stored: &Path, original: &Path, canonical: &Path) -> bool {
+    stored == original
+        || stored == canonical
+        || stored.canonicalize().is_ok_and(|path| path == canonical)
 }
 
 /// One file found in the receive folder, with the facts a row needs.
@@ -1136,6 +1465,149 @@ mod tests {
         // Nothing is added a second time, which is what makes "Clear history"
         // survive a restart.
         assert!(!data.backfill_received(&root));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn old_received_rows_derive_file_items_on_load() {
+        let dir = std::env::temp_dir().join(format!("flit-old-history-{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("history.json");
+        let old = r#"[{
+            "at": 1700000000000,
+            "direction": "received",
+            "peer": "copper fox",
+            "fingerprint": "abc",
+            "addr": "",
+            "files": 1,
+            "bytes": 5,
+            "ms": 0,
+            "ok": true,
+            "error": null,
+            "paths": ["C:\\Flit\\note.txt"]
+        }]"#;
+        std::fs::write(&path, old).unwrap();
+
+        let data = Data::load(path);
+        let rows = data.history();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].items.len(), 1);
+        assert_eq!(rows[0].items[0].kind, HistoryKind::File);
+        assert_eq!(rows[0].items[0].name, "note.txt");
+        assert_eq!(
+            rows[0].items[0].path.as_deref(),
+            Some("C:\\Flit\\note.txt")
+        );
+        assert!(rows[0].items[0].text.is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn hidden_text_receipts_are_backfilled_and_deleted() {
+        let dir = std::env::temp_dir().join(format!("flit-text-backfill-{}", now_ms()));
+        let root = dir.join("Flit");
+        let inbox = root.join(".flit").join("inbox");
+        std::fs::create_dir_all(&inbox).unwrap();
+        let receipt = TextReceipt {
+            version: 1,
+            name: "clipboard.txt".to_string(),
+            text: "hello from the inbox".to_string(),
+            sender: Some("copper fox".to_string()),
+            fingerprint: Some("abc123".to_string()),
+            at: 1_700_000_000,
+        };
+        std::fs::write(
+            inbox.join("deadbeef.json"),
+            serde_json::to_vec(&receipt).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(inbox.join("broken.json"), b"{ not json").unwrap();
+        std::fs::write(inbox.join("working.tmp"), b"{}").unwrap();
+
+        let mut data = Data::load(dir.join("history.json"));
+        assert!(data.backfill_received(&root));
+        let rows = data.history();
+        assert_eq!(rows.len(), 1, "only the valid receipt becomes a row");
+        let row = &rows[0];
+        assert_eq!(row.direction, Direction::Received);
+        assert_eq!(row.peer, "copper fox");
+        assert_eq!(row.files, 0);
+        assert_eq!(row.bytes, receipt.text.len() as u64);
+        assert_eq!(row.paths.len(), 0, "text is never a visible file path");
+        assert_eq!(row.at, 1_700_000_000_000);
+        assert_eq!(row.items.len(), 1);
+        let item = &row.items[0];
+        assert_eq!(item.kind, HistoryKind::Text);
+        assert_eq!(item.name, "clipboard.txt");
+        assert_eq!(item.text.as_deref(), Some(receipt.text.as_str()));
+        assert_eq!(item.id, "deadbeef");
+        assert!(item.path.is_none());
+        assert!(!data.backfill_received(&root), "already in history");
+
+        assert!(data.remove_received_text("deadbeef"));
+        assert!(data.history().is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_mixed_receive_records_text_without_a_visible_path() {
+        let dir = std::env::temp_dir().join(format!("flit-mixed-receive-{}", now_ms()));
+        let root = dir.join("Flit");
+        std::fs::create_dir_all(&root).unwrap();
+        let received = Received {
+            offer_id: 7,
+            alias: Some("copper fox".to_string()),
+            fingerprint: Some("abc".to_string()),
+            items: vec![
+                flit_core::ReceivedItem {
+                    id: "photo.jpg".to_string(),
+                    name: "photo.jpg".to_string(),
+                    saved_as: "photo.jpg".to_string(),
+                    bytes: 3,
+                    kind: ItemKind::File,
+                    text: None,
+                    sender: Some("copper fox".to_string()),
+                    at: 1_700_000_000,
+                },
+                flit_core::ReceivedItem {
+                    id: "deadbeef".to_string(),
+                    name: "message.txt".to_string(),
+                    saved_as: "message.txt".to_string(),
+                    bytes: 5,
+                    kind: ItemKind::Text,
+                    text: Some("hello".to_string()),
+                    sender: Some("copper fox".to_string()),
+                    at: 1_700_000_001,
+                },
+            ],
+        };
+        let mut data = Data::load(dir.join("history.json"));
+        let entry = data.record_received(&root, received);
+        assert_eq!(entry.files, 1, "only the file counts as a visible file");
+        assert_eq!(entry.bytes, 8);
+        assert_eq!(entry.paths, vec![root.join("photo.jpg").to_string_lossy().into_owned()]);
+        assert_eq!(entry.items.len(), 2);
+        let text = entry
+            .items
+            .iter()
+            .find(|item| item.kind == HistoryKind::Text)
+            .unwrap();
+        assert_eq!(text.path, None);
+        assert_eq!(text.id, "deadbeef");
+        assert_eq!(text.at, 1_700_000_001_000);
+
+        // Deleting the received file leaves the text item in the mixed row.
+        let original = root.join("photo.jpg");
+        let canonical = original.clone();
+        assert!(data.remove_received_file(&original, &canonical));
+        let rows = data.history();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].files, 0);
+        assert_eq!(rows[0].paths.len(), 0);
+        assert_eq!(rows[0].items.len(), 1);
+        assert_eq!(rows[0].items[0].kind, HistoryKind::Text);
+        assert!(data.remove_received_text("deadbeef"));
+        assert!(data.history().is_empty());
         std::fs::remove_dir_all(&dir).ok();
     }
 }

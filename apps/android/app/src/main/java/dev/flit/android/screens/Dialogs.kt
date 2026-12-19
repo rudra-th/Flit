@@ -9,17 +9,25 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -219,6 +227,187 @@ internal fun RenameDialog(
 private const val MAX_NAME_CHARS = 32
 
 /**
+ * A received text, kept in the hidden inbox and read here as text.
+ *
+ * The full text is selectable and scrolls in its own pane, so a long note
+ * never pushes the actions off a small screen. Copy, Share, Save as `.txt`
+ * and Delete are the four things a person might want; none of them is a file
+ * operation until the person explicitly chooses Save.
+ */
+@Composable
+internal fun TextSheetDialog(
+    file: ReceivedFile,
+    onDismiss: () -> Unit,
+    onCopy: () -> Boolean,
+    onShare: () -> Boolean,
+    onSave: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val colors = FlitPalette.colors
+    val accent = MaterialTheme.colorScheme.primary
+    val reduceMotion = rememberReduceMotion()
+    var entered by remember(file.storedAs) { mutableStateOf(false) }
+    LaunchedEffect(file.storedAs) { entered = true }
+    val reveal by animateFloatAsState(
+        targetValue = if (entered || reduceMotion) 1f else 0f,
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 200),
+        label = "text-sheet-in",
+    )
+    var copied by remember(file.storedAs) { mutableStateOf(false) }
+    val scrim = remember { MutableInteractionSource() }
+    val sender = file.sender.trim()
+    val meta = listOfNotNull(
+        sender.takeIf { it.isNotEmpty() }?.let { "From $it" },
+        "received " + whenChanged(file.modified.toLong()),
+    ).joinToString(" \u00b7 ")
+    // A receipt can hold a large note (the wire caps a manifest at 64 MiB).
+    // Laying out millions of characters in one Text would stall the sheet, so
+    // the pane shows a generous prefix while Copy, Share and Save keep the
+    // full text.
+    val shown = remember(file.storedAs, file.text) {
+        if (file.text.length <= TEXT_SHEET_DISPLAY_CHARS) {
+            file.text
+        } else {
+            file.text.take(TEXT_SHEET_DISPLAY_CHARS)
+        }
+    }
+    val clipped = file.text.length > shown.length
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        DialogDim()
+        Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clickable(
+                        interactionSource = scrim,
+                        indication = null,
+                        onClickLabel = "Close",
+                    ) {
+                        onDismiss()
+                    },
+            )
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp, vertical = 20.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 560.dp)
+                        .heightIn(max = maxHeight)
+                        .graphicsLayer {
+                            alpha = reveal
+                            scaleX = 0.97f + 0.03f * reveal
+                            scaleY = 0.97f + 0.03f * reveal
+                        }
+                        .clip(RoundedCornerShape(30.dp))
+                        .background(dialogPlate())
+                        .padding(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 18.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .background(
+                                    accent.copy(alpha = 0.10f),
+                                    RoundedCornerShape(14.dp),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            TextGlyph(tint = accent)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Text",
+                                style = MaterialTheme.typography.titleLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = meta,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.ink3,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f))
+                            .padding(14.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        SelectionContainer {
+                            Text(
+                                text = shown.ifEmpty { "(empty)" },
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                    if (clipped) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Showing the first $TEXT_SHEET_DISPLAY_CHARS " +
+                                "characters. Copy, Share and Save use the full text.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.ink3,
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        DialogButton(
+                            label = if (copied) "Copied" else "Copy",
+                            filled = false,
+                            onClick = { if (onCopy()) copied = true },
+                        )
+                        DialogButton(
+                            label = "Share",
+                            filled = false,
+                            onClick = { onShare() },
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        DialogButton(
+                            label = "Save as .txt",
+                            filled = false,
+                            onClick = onSave,
+                        )
+                        DialogButton(
+                            label = "Delete",
+                            filled = true,
+                            danger = true,
+                            onClick = onDelete,
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row {
+                        DialogButton(label = "Close", filled = true, onClick = onDismiss)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Largest slice of a long text laid out in the sheet's Text node. */
+private const val TEXT_SHEET_DISPLAY_CHARS = 100_000
+
+/**
  * What can be done with a received file. The name is the title; the actions
  * are full-width capsules, and the destructive one wears the error colour.
  * Cancel stays visible: a plate with a delete on it should not depend on the
@@ -244,7 +433,7 @@ internal fun FileActionsDialog(
             color = colors.ink3,
         )
         Spacer(Modifier.height(18.dp))
-        if (!file.folder) {
+        if (!file.folder && !file.isText) {
             Row {
                 DialogButton(label = "Share", filled = false, onClick = onShare)
             }
@@ -266,11 +455,11 @@ internal fun FileActionsDialog(
 }
 
 /**
- * A message, sent as a file.
+ * A message, sent as text.
  *
- * The engine has one payload path, so a note is saved on the other device as
- * an ordinary text file. The dialog says that instead of pretending a chat
- * exists on the other side.
+ * The wire still labels a typed note with the offered name for older
+ * receivers, but a current Flit keeps it as first-class text. The dialog says
+ * that plainly instead of promising a file or pretending a chat exists.
  */
 @Composable
 internal fun MessageDialog(
@@ -283,8 +472,8 @@ internal fun MessageDialog(
         DialogTitle("Write a message")
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "The other device saves it as message.txt. A link, an " +
-                "address, a note \u2014 it arrives as text.",
+            text = "The other device receives it as text. A link, an address, " +
+                "a note \u2014 it arrives as text you can read, copy, or save.",
             style = MaterialTheme.typography.bodyMedium,
             color = FlitPalette.colors.ink2,
         )

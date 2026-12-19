@@ -151,6 +151,32 @@ export interface Offer {
   bytes: number;
 }
 
+/** What one item of a transfer was: a saved file, or first-class text. */
+export type HistoryKind = "file" | "text";
+
+/** One item inside a history row. Mirrors `HistoryItem` in `dto.rs`.
+ *
+ * Text is kept in the hidden inbox, never as a visible file, so a text item
+ * has no `path`; its `id` is the receipt id. Files carry their visible path
+ * and use their saved name as `id`. */
+export interface HistoryItem {
+  kind: HistoryKind;
+  /** Name offered by the sender (the display label for text). */
+  name: string;
+  /** Full verified text for a text item; null for files and old rows. */
+  text: string | null;
+  /** Name the sender announced, when one was recorded. */
+  sender: string | null;
+  /** When the item landed, in milliseconds since the Unix epoch. */
+  at: number;
+  /** Payload bytes (UTF-8 bytes for text). */
+  bytes: number;
+  /** Visible file on disk for a file item; null for text. */
+  path: string | null;
+  /** Stable identity: hidden receipt id for text, saved name for files. */
+  id: string;
+}
+
 export interface HistoryEntry {
   at: number;
   /** `sent` rows can be repeated; `received` rows can be opened. */
@@ -164,6 +190,16 @@ export interface HistoryEntry {
   ok: boolean;
   error: string | null;
   paths: string[];
+  /** Per-item metadata. The shell fills this in for older rows on load, so
+   * rows it returns always carry it; fixtures written before 1.0 may not. */
+  items?: HistoryItem[];
+}
+
+/** A received photo or video, already encoded as a data URL the webview can
+ * display directly. */
+export interface MediaPayload {
+  mime: string;
+  data: string;
 }
 
 export interface Check {
@@ -205,8 +241,10 @@ export interface TrayEntry {
   isDir: boolean;
   files: number;
   bytes: number;
-  /** Set when this row is text pasted from the clipboard rather than a path:
-   * the payload the receiver saves as `name`. Absent for files and folders. */
+  /** Set when this row is typed or pasted text rather than a path. `name` is
+   * still offered on the wire for older receivers; a new receiver keeps the
+   * text in its hidden inbox without creating a visible file. Absent for files
+   * and folders. */
   text?: string;
 }
 

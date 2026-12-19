@@ -72,8 +72,8 @@ export function MessageDialog({
         <p className="consent-kicker">Message</p>
         <h2 id="message-title">Send a message</h2>
         <p className="consent-note" id="message-note">
-          It arrives as a text file named message.txt, in the same folder as
-          everything else. Nothing is sent until the tray is sent.
+          It arrives as text on the other device, kept inside Flit rather than
+          saved as a file. Nothing is sent until the tray is sent.
         </p>
 
         <label className="address-field" htmlFor="message-text">

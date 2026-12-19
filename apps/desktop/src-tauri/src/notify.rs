@@ -57,49 +57,115 @@ pub fn listen(app: &AppHandle) {
 }
 
 /// A device is asking to send something.
-pub fn offer(app: &AppHandle, from: &str, files: usize) {
+pub fn offer(app: &AppHandle, from: &str, files: usize, texts: usize) {
+    show(
+        app,
+        offer_line(from, files, texts),
+        &[("target", Value::from("offer"))],
+    );
+}
+
+/// What an offer asks for, naming text honestly rather than as a file.
+fn offer_line(from: &str, files: usize, texts: usize) -> String {
     let who = if from.trim().is_empty() {
         "A device"
     } else {
         from
     };
-    show(
-        app,
-        format!("{who} wants to send {}", count(files)),
-        &[("target", Value::from("offer"))],
-    );
+    format!("{who} wants to send {}", items_phrase(files, texts))
 }
 
-/// Files landed. Where they went is the only thing worth adding to the count.
-pub fn received(app: &AppHandle, root: &Path, files: usize, saved: &[String], at: u64) {
-    let folder = saved
-        .first()
-        .map(|path| landing(root, Path::new(path)))
-        .unwrap_or_else(|| "your receive folder".to_string());
+/// Files and/or text landed.
+///
+/// Only visible files are said to be saved to a folder. Text lives in Flit's
+/// own inbox and a toast claiming it was "saved to Downloads\Flit" would send
+/// someone looking for a file that was never written.
+pub fn received(
+    app: &AppHandle,
+    root: &Path,
+    files: usize,
+    texts: usize,
+    saved: &[String],
+    at: u64,
+) {
+    let folder = if files > 0 {
+        saved
+            .first()
+            .map(|path| landing(root, Path::new(path)))
+            .unwrap_or_else(|| "your receive folder".to_string())
+    } else {
+        String::new()
+    };
     show(
         app,
-        format!("{} saved to {folder}", count(files)),
+        received_line(files, texts, &folder),
         &[("target", Value::from("received")), ("at", Value::from(at))],
     );
 }
 
-/// Files left this computer.
+/// What a receive says, covering files only, text only and mixed offers.
+fn received_line(files: usize, texts: usize, folder: &str) -> String {
+    let where_ = if folder.is_empty() {
+        "your receive folder"
+    } else {
+        folder
+    };
+    match (files, texts) {
+        (0, 0) => "Received".to_string(),
+        (f, 0) => format!("{} saved to {where_}", count(f)),
+        (0, t) => format!("{} received", count_texts(t)),
+        (f, t) => format!(
+            "{} saved to {where_} · {} received",
+            count(f),
+            count_texts(t)
+        ),
+    }
+}
+
+/// Files and/or text left this computer.
 ///
 /// Only raised while the window is out of sight: the stage already says this
 /// when it is in front, and a toast that repeats the screen is a toast people
 /// learn to ignore.
-pub fn sent(app: &AppHandle, files: usize, failed: usize) {
-    show(app, sent_line(files, failed), &[]);
+pub fn sent(
+    app: &AppHandle,
+    files: usize,
+    texts: usize,
+    failed_files: usize,
+    failed_texts: usize,
+) {
+    show(
+        app,
+        sent_line(files, texts, failed_files, failed_texts),
+        &[],
+    );
 }
 
 /// What a finished send says, without claiming a partial batch was a success.
-fn sent_line(files: usize, failed: usize) -> String {
+fn sent_line(
+    files: usize,
+    texts: usize,
+    failed_files: usize,
+    failed_texts: usize,
+) -> String {
+    let failed = failed_files + failed_texts;
+    let total = files + texts;
     if failed == 0 {
-        format!("{} sent", count(files))
-    } else if failed >= files {
-        format!("Nothing sent · {} failed", count(files))
+        format!("{} sent", items_phrase(files, texts))
+    } else if failed >= total {
+        format!(
+            "Nothing sent · {} failed",
+            items_phrase(failed_files, failed_texts)
+        )
     } else {
-        format!("{} sent · {} failed", count(files - failed), count(failed))
+        format!(
+            "{} sent · {} failed",
+            items_phrase(
+                files - failed_files.min(files),
+                texts - failed_texts.min(texts)
+            ),
+            items_phrase(failed_files, failed_texts)
+        )
     }
 }
 
@@ -120,10 +186,29 @@ fn show(app: &AppHandle, line: String, target: &[(&str, Value)]) {
 /// `1 file`, `3 files`. A count of one with an `s` on it is the kind of detail
 /// that makes an app feel machine-written.
 fn count(files: usize) -> String {
-    if files == 1 {
-        "1 file".to_string()
+    plural(files, "file", "files")
+}
+
+/// `1 text`, `3 texts`.
+fn count_texts(texts: usize) -> String {
+    plural(texts, "text", "texts")
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    if n == 1 {
+        format!("1 {one}")
     } else {
-        format!("{files} files")
+        format!("{n} {many}")
+    }
+}
+
+/// `1 file`, `2 texts`, `1 file and 2 texts`.
+fn items_phrase(files: usize, texts: usize) -> String {
+    match (files, texts) {
+        (0, 0) => "nothing".to_string(),
+        (f, 0) => count(f),
+        (0, t) => count_texts(t),
+        (f, t) => format!("{} and {}", count(f), count_texts(t)),
     }
 }
 
@@ -159,14 +244,46 @@ mod tests {
         assert_eq!(count(1), "1 file");
         assert_eq!(count(0), "0 files");
         assert_eq!(count(4), "4 files");
+        assert_eq!(count_texts(1), "1 text");
+        assert_eq!(count_texts(0), "0 texts");
     }
 
     #[test]
     fn a_finished_send_says_what_left_and_what_did_not() {
-        assert_eq!(sent_line(3, 0), "3 files sent");
-        assert_eq!(sent_line(1, 0), "1 file sent");
-        assert_eq!(sent_line(3, 1), "2 files sent · 1 file failed");
-        assert_eq!(sent_line(2, 2), "Nothing sent · 2 files failed");
+        assert_eq!(sent_line(3, 0, 0, 0), "3 files sent");
+        assert_eq!(sent_line(1, 0, 0, 0), "1 file sent");
+        assert_eq!(sent_line(0, 1, 0, 0), "1 text sent");
+        assert_eq!(sent_line(1, 1, 0, 0), "1 file and 1 text sent");
+        assert_eq!(sent_line(3, 0, 1, 0), "2 files sent · 1 file failed");
+        assert_eq!(sent_line(2, 0, 2, 0), "Nothing sent · 2 files failed");
+        assert_eq!(
+            sent_line(1, 1, 0, 1),
+            "1 file sent · 1 text failed"
+        );
+    }
+
+    #[test]
+    fn a_receive_never_claims_text_was_saved_to_a_folder() {
+        assert_eq!(
+            received_line(2, 0, "Downloads\\Flit"),
+            "2 files saved to Downloads\\Flit"
+        );
+        assert_eq!(received_line(0, 1, ""), "1 text received");
+        assert_eq!(received_line(0, 3, ""), "3 texts received");
+        assert_eq!(
+            received_line(1, 1, "Downloads\\Flit"),
+            "1 file saved to Downloads\\Flit · 1 text received"
+        );
+    }
+
+    #[test]
+    fn an_offer_names_text_and_files_separately() {
+        assert_eq!(offer_line("copper fox", 1, 0), "copper fox wants to send 1 file");
+        assert_eq!(offer_line("copper fox", 0, 1), "copper fox wants to send 1 text");
+        assert_eq!(
+            offer_line("", 2, 3),
+            "A device wants to send 2 files and 3 texts"
+        );
     }
 
     #[test]

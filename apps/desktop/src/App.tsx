@@ -4,6 +4,8 @@ import { getCurrentWindow, ProgressBarStatus } from "@tauri-apps/api/window";
 import { DropIcon } from "./components/Icons";
 import { AddressDialog, type AddressTarget } from "./components/AddressDialog";
 import { IncomingDialog } from "./components/IncomingDialog";
+import { MediaViewer } from "./components/MediaViewer";
+import { TextViewer } from "./components/TextViewer";
 import { TopBar, type View } from "./components/TopBar";
 import {
   getBridge,
@@ -11,7 +13,13 @@ import {
   watchDrag,
   type FlitBridge,
 } from "./lib/bridge";
-import { hostPart, percent, bytes } from "./lib/format";
+import { baseName, hostPart, percent, bytes } from "./lib/format";
+import {
+  collectReceivedMedia,
+  forgetMedia,
+  mediaKindFor,
+  type ReceivedMediaItem,
+} from "./lib/media";
 import { loadPrefs, updatePrefs, type Prefs } from "./lib/prefs";
 import { applyReduceMotion, applyTheme } from "./lib/theme";
 import type {
@@ -20,6 +28,7 @@ import type {
   DeviceType,
   EngineEvent,
   HistoryEntry,
+  HistoryItem,
   ItemOutcome,
   Offer,
   OpenTarget,
@@ -104,6 +113,18 @@ export default function App() {
   const [stageIds, setStageIds] = useState<number[]>([]);
   /** A row a notification sent the person to, until it has been shown. */
   const [focusAt, setFocusAt] = useState<number | null>(null);
+  /** The received text open in its sheet, if any. */
+  const [textView, setTextView] = useState<{
+    entry: HistoryEntry;
+    item: HistoryItem;
+  } | null>(null);
+  /** The received photo or video open in the viewer, by path. */
+  const [mediaPath, setMediaPath] = useState<string | null>(null);
+  const mediaItems = useMemo(() => collectReceivedMedia(history), [history]);
+  const mediaIndex =
+    mediaPath === null
+      ? -1
+      : mediaItems.findIndex((item) => item.path === mediaPath);
   /** The browser share whose address is on screen, if one is open. */
   const [share, setShare] = useState<Share | null>(null);
   /** The share picker is being answered; a second click would open another. */
@@ -127,6 +148,12 @@ export default function App() {
 
   useEffect(() => applyTheme(prefs.theme), [prefs.theme]);
   useEffect(() => applyReduceMotion(prefs.reduceMotion), [prefs.reduceMotion]);
+
+  // A viewer whose file disappeared (deleted, or history cleared) closes
+  // instead of showing an empty stage.
+  useEffect(() => {
+    if (mediaPath !== null && mediaIndex < 0) setMediaPath(null);
+  }, [mediaPath, mediaIndex]);
 
   // Follow the OS only while the choice is System. The listener is removed
   // when the choice is fixed, so a system change cannot override the person.
@@ -191,6 +218,15 @@ export default function App() {
     setToast({ text, tone });
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 4600);
+  }, []);
+
+  /** Stable media loader for the viewer and list thumbnails: the shell is read
+   * through the ref, so the callback never changes and effects do not re-run. */
+  const loadReceivedMedia = useCallback((path: string) => {
+    const live = bridgeRef.current;
+    return live
+      ? live.readReceivedMedia(path)
+      : Promise.reject(new Error("Flit is still starting."));
   }, []);
 
   const cancelSend = useCallback(
@@ -560,8 +596,10 @@ export default function App() {
   }, [addPaths, say]);
 
   /** Stage a typed or pasted message. The tray holds one, because two would
-   * both arrive as message.txt and one would be renamed for no reason a person
-   * could explain; a second message replaces the first. */
+   * share the same offered label and one would be renamed for no reason a
+   * person could explain; a second message replaces the first. The offered
+   * label stays on the wire for older receivers; this build's receiver keeps
+   * the text in its hidden inbox without creating a visible file. */
   const addText = useCallback((text: string, name = "message.txt") => {
     if (text.trim().length === 0) return;
     const size = new TextEncoder().encode(text).length;
@@ -829,7 +867,7 @@ export default function App() {
             );
           } else {
             say(
-              `${refused.length} of ${event.items.length} files were refused: ${
+              `The receiver refused ${refused.length} of ${event.items.length} items: ${
                 refused[0].error ?? "the receiver said no"
               }`,
               "bad",
@@ -1367,15 +1405,25 @@ export default function App() {
     [say],
   );
 
-  /** Open a received file, or say why it could not be opened. */
+  /** Open a received item: text in its sheet, a photo or video in the viewer,
+   * anything else in the desktop's default app. */
   const openReceived = useCallback(
-    async (entry: HistoryEntry) => {
+    async (entry: HistoryEntry, item: HistoryItem | null) => {
       const live = bridgeRef.current;
-      const path = entry.paths[0];
-      if (!live || !path) {
+      if (item?.kind === "text") {
+        setTextView({ entry, item });
+        return;
+      }
+      const path = item?.path ?? entry.paths[0];
+      if (!path) {
         say("That transfer has no file to open.", "bad");
         return;
       }
+      if (mediaKindFor(path) !== null) {
+        setMediaPath(path);
+        return;
+      }
+      if (!live) return;
       try {
         await live.openPath(path);
       } catch (error) {
@@ -1387,9 +1435,9 @@ export default function App() {
 
   /** Show a received file where it landed, so it can be moved or renamed. */
   const revealReceived = useCallback(
-    async (entry: HistoryEntry) => {
+    async (entry: HistoryEntry, item: HistoryItem | null) => {
       const live = bridgeRef.current;
-      const path = entry.paths[0];
+      const path = item?.path ?? entry.paths[0];
       if (!live || !path) {
         say("That transfer has no file to show.", "bad");
         return;
@@ -1403,13 +1451,117 @@ export default function App() {
     [say],
   );
 
+  /** Save the text sheet's contents only when the person asked, through the
+   * shell's save dialog. Cancel writes nothing and says nothing. */
+  const saveText = useCallback(
+    async (label: string, text: string) => {
+      const live = bridgeRef.current;
+      if (!live) return;
+      try {
+        const saved = await live.saveTextFile(label, text);
+        if (saved !== null) say(`Saved as ${baseName(saved)}.`);
+      } catch (error) {
+        say(describe(error), "bad");
+      }
+    },
+    [say],
+  );
+
+  /** Delete the hidden receipt for the text sheet on screen. */
+  const deleteText = useCallback(async () => {
+    const live = bridgeRef.current;
+    if (!live || textView === null) return false;
+    try {
+      await live.deleteTextReceipt(textView.item.id);
+      setTextView(null);
+      await reload();
+      say("Text deleted.");
+      return true;
+    } catch (error) {
+      say(describe(error), "bad");
+      return false;
+    }
+  }, [reload, say, textView]);
+
+  /** Delete the file in the media viewer and move to its neighbor, or close
+   * when it was the last one. */
+  const deleteMedia = useCallback(
+    async (item: ReceivedMediaItem) => {
+      const live = bridgeRef.current;
+      if (!live) return false;
+      try {
+        await live.deleteReceivedFile(item.path);
+        forgetMedia(item.path);
+        const index = mediaItems.findIndex((other) => other.path === item.path);
+        const remaining = mediaItems.filter((other) => other.path !== item.path);
+        if (remaining.length === 0) {
+          setMediaPath(null);
+        } else {
+          setMediaPath(remaining[Math.min(index, remaining.length - 1)].path);
+        }
+        await reload();
+        say("File deleted.");
+        return true;
+      } catch (error) {
+        say(describe(error), "bad");
+        return false;
+      }
+    },
+    [mediaItems, reload, say],
+  );
+
+  /** Open the viewer's file in the desktop's default app. */
+  const openMedia = useCallback(
+    async (item: ReceivedMediaItem) => {
+      const live = bridgeRef.current;
+      if (!live) return;
+      try {
+        await live.openPath(item.path);
+      } catch (error) {
+        say(describe(error), "bad");
+      }
+    },
+    [say],
+  );
+
+  /** Show the viewer's file in the file manager. */
+  const revealMedia = useCallback(
+    async (item: ReceivedMediaItem) => {
+      const live = bridgeRef.current;
+      if (!live) return;
+      try {
+        await live.revealPath(item.path);
+      } catch (error) {
+        say(describe(error), "bad");
+      }
+    },
+    [say],
+  );
+
+  /** Hand the viewer's file to Flit's browser share, then show its address on
+   * the Send screen where the existing share panel lives. */
+  const shareMedia = useCallback(
+    async (item: ReceivedMediaItem) => {
+      const live = bridgeRef.current;
+      if (!live) return;
+      const opened = await live.shareReceivedFile(item.path);
+      shareEpoch.current += 1;
+      setShare(opened);
+      setMediaPath(null);
+      go("send");
+    },
+    [go],
+  );
+
   const clearHistory = useCallback(async () => {
     const live = bridgeRef.current;
     if (!live) return;
     try {
       await live.clearHistory();
       setHistory([]);
-      say("History cleared. The files are still where they landed.");
+      say(
+        "History cleared. Files are still where they landed, and received texts stay in Flit.",
+      );
     } catch (error) {
       say(describe(error), "bad");
     }
@@ -1689,14 +1841,15 @@ export default function App() {
             history={history}
             focus={focusAt}
             onFocused={() => setFocusAt(null)}
+            loadMedia={loadReceivedMedia}
             onResend={(entry) => {
               void resend(entry);
             }}
-            onOpen={(entry) => {
-              void openReceived(entry);
+            onOpen={(entry, item) => {
+              void openReceived(entry, item);
             }}
-            onReveal={(entry) => {
-              void revealReceived(entry);
+            onReveal={(entry, item) => {
+              void revealReceived(entry, item);
             }}
             onClear={() => {
               void clearHistory();
@@ -1704,6 +1857,38 @@ export default function App() {
           />
         )}
       </main>
+
+      {textView !== null ? (
+        <TextViewer
+          text={textView.item.text ?? ""}
+          sender={
+            textView.item.sender?.trim() || textView.entry.peer.trim() || null
+          }
+          at={textView.item.at > 0 ? textView.item.at : textView.entry.at}
+          defaultName={textView.item.name || "message.txt"}
+          onSave={saveText}
+          onDelete={deleteText}
+          onClose={() => setTextView(null)}
+          onToast={say}
+        />
+      ) : null}
+
+      {mediaPath !== null && mediaIndex >= 0 ? (
+        <MediaViewer
+          items={mediaItems}
+          index={mediaIndex}
+          onIndexChange={(next) =>
+            setMediaPath(mediaItems[next]?.path ?? null)
+          }
+          onClose={() => setMediaPath(null)}
+          onDelete={deleteMedia}
+          onOpen={openMedia}
+          onReveal={revealMedia}
+          onShare={shareMedia}
+          onToast={say}
+          loadMedia={loadReceivedMedia}
+        />
+      ) : null}
 
       {sheet !== null ? (
         <Preferences
@@ -1862,9 +2047,11 @@ function SendConfirm({
         <ul className="consent-files">
           {shown.map((entry, index) => (
             <li key={`${entry.path}-${index}`}>
-              <span className="consent-name">{entry.name}</span>
+              <span className="consent-name">
+                {entry.text === undefined ? entry.name : "Text message"}
+              </span>
               <span className="consent-size">
-                {entry.text === undefined ? bytes(entry.bytes) : "Message"}
+                {entry.text === undefined ? bytes(entry.bytes) : "text"}
               </span>
             </li>
           ))}
@@ -1911,16 +2098,20 @@ function pinnedFailure(target: AddressTarget | null, reason: unknown): string {
   return message;
 }
 
-/** What to say when everything arrived. Files and pasted text read differently:
- * one is "saved it", the other is "it is on the other side, named". */
+/** What to say when everything arrived. Files are saved; text is delivered,
+ * and never described as a named file because a new receiver keeps it inside
+ * Flit rather than writing a visible `.txt`. */
 function savedNote(items: ItemOutcome[]): string {
-  const text = items.length > 0 && items.every((item) => item.path === "");
-  if (text) {
-    return items.length === 1
-      ? `Saved as ${items[0].name} at the receiver.`
-      : `${items.length} text items saved at the receiver.`;
+  const texts = items.filter((item) => item.path === "").length;
+  const files = items.length - texts;
+  if (files === 0) {
+    return texts === 1 ? "Text delivered." : `${texts} texts delivered.`;
   }
-  return `${items.length === 1 ? "File" : `${items.length} files`} saved at the receiver.`;
+  const filePart = files === 1 ? "File saved" : `${files} files saved`;
+  if (texts === 0) return `${filePart} at the receiver.`;
+  const textPart =
+    texts === 1 ? "1 text delivered" : `${texts} texts delivered`;
+  return `${filePart} and ${textPart}.`;
 }
 
 /** The screen is part of the URL, so a deep link from the tray and a screenshot

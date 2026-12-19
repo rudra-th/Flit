@@ -1,6 +1,12 @@
 import { bytes } from "../lib/format";
 import type { TrayEntry } from "../lib/types";
-import { CloseIcon, DropIcon, FileIcon, FolderIcon } from "./Icons";
+import {
+  CloseIcon,
+  DropIcon,
+  FileIcon,
+  FolderIcon,
+  MessageIcon,
+} from "./Icons";
 
 /** What is about to go. A full-width panel under the devices, because the two
  * halves of the decision — where and what — belong in one column and one size.
@@ -57,10 +63,16 @@ export function Tray({
             {entries.map((entry) => (
               <div className="tray-item" key={keyOf(entry)}>
                 <span className="tray-icon" aria-hidden>
-                  {entry.isDir ? <FolderIcon size={13} /> : <FileIcon size={13} />}
+                  {entry.text !== undefined ? (
+                    <MessageIcon size={13} />
+                  ) : entry.isDir ? (
+                    <FolderIcon size={13} />
+                  ) : (
+                    <FileIcon size={13} />
+                  )}
                 </span>
                 <span className="name" title={entry.text ?? entry.path}>
-                  {entry.name}
+                  {entry.text !== undefined ? "Message" : entry.name}
                   {entry.text !== undefined ? (
                     <span className="peek"> · {peek(entry.text)}</span>
                   ) : null}

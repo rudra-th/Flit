@@ -312,7 +312,7 @@ export function SendView({
             type="button"
             className="intent"
             onClick={() => setMessaging(true)}
-            title="Write or paste a note that travels as a text file"
+            title="Write or paste a note that arrives as text"
           >
             <MessageIcon size={14} />
             Message

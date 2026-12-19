@@ -1356,6 +1356,7 @@ dependencies = [
 name = "flit-desktop"
 version = "1.0.0"
 dependencies = [
+ "base64 0.22.1",
  "flit-api",
  "flit-core",
  "flit-crypto",

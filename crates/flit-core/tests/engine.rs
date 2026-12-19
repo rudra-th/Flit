@@ -155,7 +155,7 @@ async fn a_send_between_two_engines_verifies_and_installs_the_file() {
 }
 
 #[tokio::test]
-async fn a_text_send_arrives_as_a_verified_file() {
+async fn a_text_send_arrives_as_a_hidden_receipt() {
     let (receiver, receiver_root, receiver_identity) = start_engine(35, "text-receiver").await;
     let (sender, sender_root, _) = start_engine(36, "text-sender").await;
 
@@ -180,10 +180,24 @@ async fn a_text_send_arrives_as_a_verified_file() {
                 && items[0].saved_as.as_deref() == Some("clipboard.txt")
                 && items[0].error.is_none()
     ));
-    assert_eq!(
-        std::fs::read_to_string(receiver_root.join("clipboard.txt")).unwrap(),
-        "https://example.com/q3"
+    assert!(
+        !receiver_root.join("clipboard.txt").exists(),
+        "text must arrive as first-class text, not a visible file"
     );
+    let inbox = receiver_root
+        .join(flit_core::RECEIVE_WORK_DIR)
+        .join("inbox");
+    let receipts: Vec<PathBuf> = std::fs::read_dir(&inbox)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(receipts.len(), 1);
+    let receipt: flit_server::TextReceipt =
+        serde_json::from_slice(&std::fs::read(&receipts[0]).unwrap()).unwrap();
+    assert_eq!(receipt.name, "clipboard.txt");
+    assert_eq!(receipt.text, "https://example.com/q3");
+    assert_eq!(receipt.version, 1);
+    assert!(receipt.at > 0);
     assert_eq!(sender.running().await, Vec::new());
 
     sender.stop().await;

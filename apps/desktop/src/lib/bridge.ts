@@ -17,6 +17,7 @@ import type {
   Doctor,
   EngineEvent,
   HistoryEntry,
+  MediaPayload,
   OpenTarget,
   Peer,
   Settings,
@@ -72,11 +73,22 @@ export interface FlitBridge {
   openPath(path: string): Promise<void>;
   /** Show a received file in the system file manager. */
   revealPath(path: string): Promise<void>;
+  /** Read a received photo or video as a data URL the viewer can show. */
+  readReceivedMedia(path: string): Promise<MediaPayload>;
+  /** Ask where to save a received text as `.txt`. Null when cancelled. */
+  saveTextFile(label: string, text: string): Promise<string | null>;
+  /** Delete one received file and drop it from history. */
+  deleteReceivedFile(path: string): Promise<void>;
+  /** Delete one received text receipt and drop it from history. */
+  deleteTextReceipt(id: string): Promise<void>;
+  /** Share one received file through the read-only browser page. */
+  shareReceivedFile(path: string): Promise<Share>;
   doctor(): Promise<Doctor>;
   /** Expand dropped paths into what the tray shows. */
   inspect(paths: string[]): Promise<TrayEntry[]>;
   sendToPeer(deviceId: string, paths: string[]): Promise<number>;
-  /** Offer text — a link, a note — as one item the receiver saves as `name`. */
+  /** Offer text — a link, a note — as one item. `name` is the offered label
+   * kept for older receivers; a new receiver keeps the text in Flit. */
   sendTextToPeer(deviceId: string, text: string, name: string): Promise<number>;
   sendToAddress(addr: string, fingerprint: string, paths: string[]): Promise<number>;
   /** Offer text to a typed address. The fingerprint still has to match. */
@@ -159,6 +171,15 @@ const shell: FlitBridge = {
   clearHistory: () => invoke<void>("clear_history"),
   openPath: (path) => invoke<void>("open_path", { path }),
   revealPath: (path) => invoke<void>("reveal_path", { path }),
+  readReceivedMedia: (path) =>
+    invoke<MediaPayload>("read_received_media", { path }),
+  saveTextFile: (label, text) =>
+    invoke<string | null>("save_text_file", { label, text }),
+  deleteReceivedFile: (path) =>
+    invoke<void>("delete_received_file", { path }),
+  deleteTextReceipt: (id) => invoke<void>("delete_text_receipt", { id }),
+  shareReceivedFile: (path) =>
+    invoke<Share>("share_received_file", { path }),
   doctor: () => invoke<Doctor>("doctor"),
   inspect: (paths) => invoke<TrayEntry[]>("inspect_paths", { paths }),
   sendToPeer: (deviceId, paths) =>

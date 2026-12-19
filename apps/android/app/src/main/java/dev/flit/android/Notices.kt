@@ -59,12 +59,12 @@ internal object Notices {
         manager.createNotificationChannel(
             NotificationChannel(
                 SAVED,
-                "Received files",
+                "Received items",
                 // Already happened, nothing to do: the list is there when the
                 // person opens it.
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "Where a received file landed"
+                description = "Files and text that arrived in Flit"
                 setShowBadge(false)
             },
         )
@@ -94,14 +94,13 @@ internal object Notices {
                 Manifest.permission.POST_NOTIFICATIONS,
             ) == PackageManager.PERMISSION_GRANTED
 
-    /** A device is asking to send something. */
-    fun offer(context: Context, from: String, files: Int) {
+    /** A device is asking to send something: files, text, or both. */
+    fun offer(context: Context, from: String, files: Int, texts: Int) {
         if (!allowed(context)) return
         channels(context)
-        val who = from.trim().ifEmpty { "A device" }
         val toast = base(context, OFFERS)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("$who wants to send ${count(files)}")
+            .setContentTitle(offerLine(from, files, texts))
             .setContentText("Tap to accept or decline.")
             .setContentIntent(tap(context, OFFER_ID, TARGET_OFFER))
             .setAutoCancel(true)
@@ -109,25 +108,53 @@ internal object Notices {
         post(context, OFFER_ID, toast)
     }
 
-    /** Files landed. The folder is the only thing worth adding to the count. */
-    fun saved(context: Context, files: Int, folder: String?, enabled: Boolean) {
+    /** What arrived. Text is never claimed as a file saved to a folder. */
+    fun saved(context: Context, files: Int, texts: Int, folder: String?, enabled: Boolean) {
         if (!enabled) return
         if (!allowed(context)) return
         channels(context)
-        val where = folder?.trim().orEmpty()
-        val title = if (where.isEmpty()) {
-            "${count(files)} saved"
-        } else {
-            "${count(files)} saved to $where"
-        }
-        val toast = base(context, SAVED)
+        val title = savedLine(files, texts, folder)
+        val builder = base(context, SAVED)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(title)
             .setContentIntent(tap(context, SAVED_ID, TARGET_RECEIVED))
             .setAutoCancel(true)
-            .build()
-        post(context, SAVED_ID, toast)
+        if (texts > 0) {
+            builder.setContentText(
+                if (files > 0) "Open Flit to see what arrived." else "Open Flit to read it.",
+            )
+        }
+        post(context, SAVED_ID, builder.build())
     }
+
+    /** The ask, in words that keep files and text distinct. Tested on a JVM. */
+    internal fun offerLine(from: String, files: Int, texts: Int): String {
+        val who = from.trim().ifEmpty { "A device" }
+        return "$who wants to send " + itemCount(files, texts)
+    }
+
+    /** The arrival, without pretending text was written to a folder. */
+    internal fun savedLine(files: Int, texts: Int, folder: String?): String {
+        val where = folder?.trim().orEmpty()
+        return when {
+            texts <= 0 -> if (where.isEmpty()) {
+                "${count(files)} saved"
+            } else {
+                "${count(files)} saved to $where"
+            }
+            files <= 0 -> if (texts == 1) "1 text received" else "$texts texts received"
+            else -> "${count(files)} and ${textCount(texts)} received"
+        }
+    }
+
+    /** `1 file`, `2 texts`, or `2 files and 1 text`. */
+    internal fun itemCount(files: Int, texts: Int): String = when {
+        files > 0 && texts > 0 -> "${count(files)} and ${textCount(texts)}"
+        texts > 0 -> textCount(texts)
+        else -> count(files)
+    }
+
+    internal fun textCount(texts: Int): String = if (texts == 1) "1 text" else "$texts texts"
 
     /** The question was answered, or ran out: the notification goes with it. */
     fun clearOffer(context: Context) {

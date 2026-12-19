@@ -100,6 +100,7 @@ class MainActivity : ComponentActivity() {
                         onClearTarget = home::clearTarget,
                         onRemoveReceived = home::removeReceived,
                         onUndoRemove = home::undoRemoveReceived,
+                        onSaveReceived = home::saveReceived,
                         onAnswerOffer = home::answerOffer,
                         onDoneReceiving = home::doneReceiving,
                         onSetAutoAccept = home::setAutoAccept,

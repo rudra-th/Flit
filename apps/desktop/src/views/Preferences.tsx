@@ -789,8 +789,8 @@ export function Preferences({
                   }
                 />
                 <p className="setting-note">
-                  A receive is already saved to the folder above. This only
-                  opens it once the last file is in place.
+                  Received files are already saved to the folder above. This
+                  only opens it once the last file is in place.
                 </p>
               </>
             ) : null}

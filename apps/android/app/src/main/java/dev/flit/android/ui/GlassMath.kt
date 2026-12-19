@@ -82,8 +82,15 @@ object GlassMath {
     }
 
     /** One sentence for the moment a receive lands, singular or plural. */
-    fun savedLine(files: Int): String =
-        if (files == 1) "Saved \u00b7 1 file" else "Saved \u00b7 $files files"
+    fun savedLine(files: Int, texts: Int = 0): String = when {
+        texts <= 0 ->
+            if (files == 1) "Saved \u00b7 1 file" else "Saved \u00b7 $files files"
+        files <= 0 -> "Received \u00b7 " + if (texts == 1) "1 text" else "$texts texts"
+        else -> "Received \u00b7 " +
+            (if (files == 1) "1 file" else "$files files") +
+            " and " +
+            (if (texts == 1) "1 text" else "$texts texts")
+    }
 
     /** Entrance delay, capped so a long list never becomes a waterfall. */
     fun staggerDelay(index: Int, stepMs: Long = 40L, cap: Int = 6): Long =

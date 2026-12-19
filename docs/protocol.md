@@ -339,8 +339,15 @@ Prepare a session. The body is a **streamed NDJSON manifest**: one
 
 A `text` item carries its payload in the manifest itself: `size` is zero and
 `sha256` is taken over the UTF-8 bytes. It is validated with the rest of the
-manifest, written at commit, and needs no `PUT`; from then on it is an ordinary
-file, verified and installed like any other.
+manifest at prepare and needs no `PUT`.
+
+At `finish` the receiver verifies the UTF-8 bytes against that hash. A receiver
+with first-class text keeps verified text in hidden local inbox storage
+(`.flit/inbox/`, one JSON receipt per item) instead of creating a visible file.
+The wire response does not change: the item is reported with `verified: true`
+and `saved_as` equal to the offered `name` (for example `clipboard.txt`), so
+existing senders keep working. Older receivers may still materialize text as an
+ordinary `.txt` file; senders must not depend on either receiver behavior.
 
 Response `201`:
 
@@ -507,6 +514,13 @@ Response:
 }
 ```
 
+For a `text` item (§6.3) the receiver verifies the inline UTF-8 bytes against
+the manifest `sha256` the same way, but a receiver with first-class text commits
+them to hidden local inbox storage (`.flit/inbox/`) as text rather than
+installing a visible file. The response still reports `verified: true` and
+`saved_as` set to the offered `name`, for sender compatibility. Receivers that
+predate this behavior may instead install a visible `.txt` file.
+
 A `verified: false` item is not renamed and is reported to the sender. The
 sender may re-send that item's byte range and finish again.
 
@@ -539,7 +553,9 @@ same state.
 
 ### 6.9 `POST /api/v1/text`
 
-Send text or a link as a first-class item.
+Reserved for a future protocol revision and **not implemented** by this
+version's receiver. Text is carried today as a `kind: "text"` manifest item in
+§6.3; senders must not call this endpoint.
 
 ```json
 { "text": "https://example.com", "label": "from clipboard" }

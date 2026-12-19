@@ -12,10 +12,12 @@ use std::{
     time::Duration,
 };
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use flit_api::MULTICAST_GROUP;
 use flit_core::{DiscoveryState, collect_targets};
 use if_addrs::IfAddr;
 use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::UpdaterExt;
 use tokio::{net::TcpStream, time::timeout};
@@ -23,8 +25,8 @@ use tokio::{net::TcpStream, time::timeout};
 use crate::{
     config::Settings,
     dto::{
-        Applied, Check, Device, Discovery, Doctor, HistoryEntry, NetInterface, Peer, SetFolder,
-        ShareInfo, Status, TrayEntry, UpdateInfo, UpdateProgress,
+        Applied, Check, Device, Discovery, Doctor, HistoryEntry, MediaPayload, NetInterface, Peer,
+        SetFolder, ShareInfo, Status, TrayEntry, UpdateInfo, UpdateProgress,
     },
     state::Shell,
 };
@@ -311,6 +313,195 @@ pub fn reveal_path(app: AppHandle, shell: State<'_, Shell>, path: String) -> Res
         .map_err(|err| format!("could not show {}: {err}", path.display()))
 }
 
+/// The largest file the viewer will pull into the webview as a data URL.
+///
+/// Images are normally a few megabytes and short clips tens; an unbounded read
+/// would let one huge video stall the window and exhaust memory. Anything past
+/// this is refused with a sentence the viewer can show.
+const MAX_MEDIA_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Map a file extension to the MIME type the webview needs to display it.
+///
+/// Only formats the desktop webview renders natively are listed. Anything else
+/// (including `.flit` JSON receipts) is refused by [`read_received_media`].
+fn media_mime(path: &Path) -> Option<&'static str> {
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    match extension.as_str() {
+        "jpg" | "jpeg" | "jfif" => Some("image/jpeg"),
+        "png" => Some("image/png"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "bmp" => Some("image/bmp"),
+        "avif" => Some("image/avif"),
+        "mp4" | "m4v" => Some("video/mp4"),
+        "webm" => Some("video/webm"),
+        "mov" => Some("video/quicktime"),
+        "ogv" => Some("video/ogg"),
+        _ => None,
+    }
+}
+
+/// Read a received image or video into a data URL for the in-app viewer.
+///
+/// The path must resolve to a visible file inside the active receive folder;
+/// hidden receipts under `.flit` are not media and are refused. The file is
+/// only read, never modified, and nothing leaves this machine.
+#[tauri::command]
+pub async fn read_received_media(
+    shell: State<'_, Shell>,
+    path: String,
+) -> Result<MediaPayload, String> {
+    let chosen = inside_visible_file(&shell, &path)?;
+    let mime = media_mime(&chosen)
+        .ok_or_else(|| "This file can't be previewed here.".to_string())?;
+    let metadata = std::fs::metadata(&chosen)
+        .map_err(|_| "That file is no longer there.".to_string())?;
+    if metadata.len() > MAX_MEDIA_BYTES {
+        return Err("This file is too large to preview here.".to_string());
+    }
+    let bytes = std::fs::read(&chosen)
+        .map_err(|err| format!("could not read {}: {err}", chosen.display()))?;
+    let encoded = STANDARD.encode(bytes);
+    Ok(MediaPayload {
+        mime: mime.to_string(),
+        data: format!("data:{mime};base64,{encoded}"),
+    })
+}
+
+/// Delete one visible received file and drop it from history.
+#[tauri::command]
+pub fn delete_received_file(shell: State<'_, Shell>, path: String) -> Result<(), String> {
+    let canonical = inside_visible_file(&shell, &path)?;
+    std::fs::remove_file(&canonical)
+        .map_err(|err| format!("could not delete {}: {err}", canonical.display()))?;
+    shell
+        .inner
+        .data()
+        .remove_received_file(Path::new(&path), &canonical);
+    Ok(())
+}
+
+/// Whether a receipt id names one file directly inside the hidden inbox.
+fn valid_receipt_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+}
+
+/// Delete one received text receipt and drop it from history.
+///
+/// Text has no visible file; its only copy is the hidden JSON receipt created
+/// by the receiver. The id is checked to be a bare filename stem so it can
+/// never walk out of `.flit/inbox`.
+#[tauri::command]
+pub fn delete_text_receipt(shell: State<'_, Shell>, id: String) -> Result<(), String> {
+    if !valid_receipt_id(&id) {
+        return Err("That text is no longer there.".to_string());
+    }
+    let root = canonical_root(&shell)?;
+    let inbox = root
+        .join(flit_core::RECEIVE_WORK_DIR)
+        .join("inbox");
+    let candidate = inbox.join(format!("{id}.json"));
+    if candidate.exists() {
+        let chosen = candidate
+            .canonicalize()
+            .map_err(|_| "That text is no longer there.".to_string())?;
+        let inbox_canonical = inbox
+            .canonicalize()
+            .map_err(|_| "That text is no longer there.".to_string())?;
+        if !chosen.starts_with(&root) || chosen.parent() != Some(inbox_canonical.as_path()) {
+            return Err("That text is outside the receive folder.".to_string());
+        }
+        let metadata = std::fs::metadata(&chosen)
+            .map_err(|_| "That text is no longer there.".to_string())?;
+        if !metadata.is_file() {
+            return Err("That text is no longer there.".to_string());
+        }
+        std::fs::remove_file(&chosen)
+            .map_err(|err| format!("could not delete that text: {err}"))?;
+    }
+    shell.inner.data().remove_received_text(&id);
+    Ok(())
+}
+
+/// Save a text item as a `.txt` file only after the person picks a path.
+///
+/// No file is written by receiving text; this runs only on an explicit
+/// **Save as `.txt`** action. Returns the chosen path, or `None` when the save
+/// dialog was dismissed.
+#[tauri::command]
+pub async fn save_text_file(
+    app: AppHandle,
+    label: String,
+    text: String,
+) -> Result<Option<String>, String> {
+    let default_name = text_file_name(&label);
+    let Some(picked) = app
+        .dialog()
+        .file()
+        .set_title("Save text")
+        .set_file_name(default_name)
+        .add_filter("Text", &["txt"])
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let mut path = picked.into_path().map_err(|err| err.to_string())?;
+    if path.extension().is_none() {
+        path = path.with_extension("txt");
+    }
+    std::fs::write(&path, text.as_bytes())
+        .map_err(|err| format!("could not save {}: {err}", path.display()))?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+/// A safe default filename for "Save as `.txt`", derived from the offered
+/// label without allowing path separators or reserved characters.
+fn text_file_name(label: &str) -> String {
+    let leaf = label.rsplit(['/', '\\']).next().unwrap_or(label).trim();
+    let cleaned: String = leaf
+        .chars()
+        .map(|ch| {
+            if ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '|' | '?' | '*') {
+                '_'
+            } else {
+                ch
+            }
+        })
+        .collect();
+    let cleaned = cleaned.trim().trim_matches('.').trim();
+    if cleaned.is_empty() {
+        return "message.txt".to_string();
+    }
+    if cleaned.to_ascii_lowercase().ends_with(".txt") {
+        cleaned.to_string()
+    } else {
+        format!("{cleaned}.txt")
+    }
+}
+
+/// Share one received file through the existing read-only browser share.
+///
+/// Only a visible file inside the receive folder is accepted; hidden text
+/// receipts are never exposed this way.
+#[tauri::command]
+pub async fn share_received_file(
+    shell: State<'_, Shell>,
+    path: String,
+) -> Result<ShareInfo, String> {
+    let chosen = inside_visible_file(&shell, &path)?;
+    let target = shell
+        .inner
+        .engine
+        .open_share(vec![chosen])
+        .await
+        .map_err(|err| err.to_string())?;
+    Ok(ShareInfo::from(&target))
+}
+
 /// Resolve a path the window asked to open, refusing anything outside the
 /// receive folder.
 ///
@@ -321,16 +512,47 @@ fn inside_receive_folder(shell: &Shell, path: &str) -> Result<PathBuf, String> {
     if path.trim().is_empty() {
         return Err("That row has no file to open.".to_string());
     }
-    let root = shell.inner.engine.root().to_path_buf();
-    // The receiver creates the folder when the first file lands; opening a
-    // path that does not exist yet is an error dialog on every platform.
-    std::fs::create_dir_all(&root).map_err(|err| err.to_string())?;
-    let root = root.canonicalize().map_err(|err| err.to_string())?;
+    let root = canonical_root(shell)?;
     let chosen = PathBuf::from(path)
         .canonicalize()
         .map_err(|_| "That file is no longer there.".to_string())?;
     if !chosen.starts_with(&root) {
         return Err("That file is outside the receive folder.".to_string());
+    }
+    Ok(chosen)
+}
+
+/// The active receive folder, created if needed and canonicalised.
+fn canonical_root(shell: &Shell) -> Result<PathBuf, String> {
+    let root = shell.inner.engine.root().to_path_buf();
+    // The receiver creates the folder when the first file lands; opening a
+    // path that does not exist yet is an error dialog on every platform.
+    std::fs::create_dir_all(&root).map_err(|err| err.to_string())?;
+    root.canonicalize().map_err(|err| err.to_string())
+}
+
+/// Resolve a path that must be a visible received file: inside the receive
+/// folder, not inside `.flit`, and a regular file.
+fn inside_visible_file(shell: &Shell, path: &str) -> Result<PathBuf, String> {
+    let chosen = inside_receive_folder(shell, path)?;
+    let root = canonical_root(shell)?;
+    let relative = chosen
+        .strip_prefix(&root)
+        .map_err(|_| "That file is outside the receive folder.".to_string())?;
+    if relative.as_os_str().is_empty() {
+        return Err("That is the receive folder itself.".to_string());
+    }
+    if relative
+        .components()
+        .next()
+        .is_some_and(|first| first.as_os_str() == flit_core::RECEIVE_WORK_DIR)
+    {
+        return Err("That file is not a received file.".to_string());
+    }
+    let metadata =
+        std::fs::metadata(&chosen).map_err(|_| "That file is no longer there.".to_string())?;
+    if !metadata.is_file() {
+        return Err("Only received files can be opened this way.".to_string());
     }
     Ok(chosen)
 }
@@ -476,9 +698,10 @@ pub async fn send_to_peer(
 /// Send the clipboard as one text item to a device from the peer list.
 ///
 /// Text has no local path and nothing to stream: the engine hands it over inside
-/// the manifest, and the receiver saves it as an ordinary file. No paths are
-/// recorded, which is what makes "send that again" honestly unavailable for a
-/// pasted link instead of silently empty.
+/// the manifest, and a new receiver keeps it as text in its hidden inbox rather
+/// than creating a visible file. No paths are recorded, which is what makes
+/// "send that again" honestly unavailable for a pasted link instead of silently
+/// empty.
 #[tauri::command]
 pub async fn send_text_to_peer(
     shell: State<'_, Shell>,
@@ -1049,5 +1272,38 @@ mod tests {
     #[test]
     fn no_interfaces_means_no_answer() {
         assert_eq!(choose_ipv4(None, &[]), None);
+    }
+
+    #[test]
+    fn a_text_save_name_is_safe_and_ends_in_txt() {
+        assert_eq!(text_file_name("message.txt"), "message.txt");
+        assert_eq!(text_file_name("clipboard"), "clipboard.txt");
+        assert_eq!(text_file_name("../../evil"), "evil.txt");
+        assert_eq!(text_file_name("C:\\Temp\\note.TXT"), "note.TXT");
+        assert_eq!(text_file_name("a/b/c"), "c.txt");
+        assert_eq!(text_file_name("   "), "message.txt");
+        assert_eq!(text_file_name(".."), "message.txt");
+        assert_eq!(text_file_name("bad:name?.txt"), "bad_name_.txt");
+    }
+
+    #[test]
+    fn only_media_extensions_are_previewable() {
+        assert_eq!(media_mime(Path::new("photo.JPG")), Some("image/jpeg"));
+        assert_eq!(media_mime(Path::new("clip.mp4")), Some("video/mp4"));
+        assert_eq!(media_mime(Path::new("secret.json")), None);
+        assert_eq!(media_mime(Path::new("notes.txt")), None);
+        assert_eq!(media_mime(Path::new("noext")), None);
+    }
+
+    #[test]
+    fn receipt_ids_cannot_walk_out_of_the_inbox() {
+        assert!(valid_receipt_id("deadbeef0123"));
+        assert!(valid_receipt_id("a-b_c"));
+        assert!(!valid_receipt_id(""));
+        assert!(!valid_receipt_id("../history"));
+        assert!(!valid_receipt_id("a/b"));
+        assert!(!valid_receipt_id("a\\b"));
+        assert!(!valid_receipt_id("a.json"));
+        assert!(!valid_receipt_id("a b"));
     }
 }

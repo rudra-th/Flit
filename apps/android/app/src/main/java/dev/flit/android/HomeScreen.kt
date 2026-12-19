@@ -97,8 +97,10 @@ import dev.flit.android.ui.*
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Space the floating tab bar needs at the bottom of a scrolling list. The bar
@@ -146,6 +148,7 @@ fun HomeScreen(
     onClearTarget: () -> Unit,
     onRemoveReceived: (ReceivedFile) -> Unit,
     onUndoRemove: () -> Unit,
+    onSaveReceived: (ReceivedFile) -> Unit,
     onAnswerOffer: (List<String>, Boolean) -> Unit,
     onDoneReceiving: () -> Unit,
     onSetAutoAccept: (Boolean) -> Unit,
@@ -191,6 +194,10 @@ fun HomeScreen(
     var texting by remember { mutableStateOf(false) }
     /** The ledger row whose actions are on the table, if any. */
     var fileActions by remember { mutableStateOf<ReceivedFile?>(null) }
+    /** The received text being read, copied or saved, if any. */
+    var textSheet by remember { mutableStateOf<ReceivedFile?>(null) }
+    /** The media row the in-app viewer opened at, by its stored path. */
+    var viewerAt by rememberSaveable { mutableStateOf<String?>(null) }
     /**
      * The transfer whose completion has already been celebrated. It lives above
      * the tab content on purpose: leaving Send must not make the check draw and
@@ -211,6 +218,7 @@ fun HomeScreen(
      */
     var hiddenSend by rememberSaveable { mutableStateOf(0L) }
     val snacks = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     // Notification access is asked once, at the moment the person asks for a
     // notice: switching the preference on, or the first offer that would have
@@ -310,7 +318,7 @@ fun HomeScreen(
             return@LaunchedEffect
         }
         val result = snacks.showSnackbar(
-            message = "Deleted " + removed.name,
+            message = if (removed.isText) "Deleted text" else "Deleted " + removed.name,
             actionLabel = "Undo",
             duration = SnackbarDuration.Indefinite,
         )
@@ -730,9 +738,23 @@ fun HomeScreen(
             RecentPanel(
                 state = state,
                 onDismiss = { recentOpen = false },
+                onOpen = { file ->
+                    when {
+                        file.isText -> textSheet = file
+                        file.isMedia -> viewerAt = file.storedAs
+                        file.folder -> Unit
+                        else -> runCatching {
+                            openReceived(context, resolveReceived(context, file.storedAs))
+                        }
+                    }
+                },
                 onFileActions = { file ->
-                    recentOpen = false
-                    fileActions = file
+                    if (file.isText) {
+                        textSheet = file
+                    } else {
+                        recentOpen = false
+                        fileActions = file
+                    }
                 },
             )
         }
@@ -743,13 +765,90 @@ fun HomeScreen(
                 onDismiss = { fileActions = null },
                 onShare = {
                     fileActions = null
-                    shareReceived(context, resolveReceived(context, file.name))
+                    if (!file.isText) {
+                        runCatching {
+                            shareReceived(context, resolveReceived(context, file.storedAs))
+                        }
+                    }
                 },
                 onDelete = {
                     fileActions = null
                     onRemoveReceived(file)
                 },
             )
+        }
+
+        textSheet?.let { file ->
+            TextSheetDialog(
+                file = file,
+                onDismiss = { textSheet = null },
+                onCopy = {
+                    val ok = copyText(context, file.text)
+                    if (!ok) {
+                        Toast.makeText(context, "Could not copy the text.", Toast.LENGTH_SHORT)
+                            .show()
+                    }
+                    ok
+                },
+                onShare = {
+                    val ok = shareText(context, file.text)
+                    if (!ok) {
+                        Toast.makeText(context, "Nothing on this phone shares text.", Toast.LENGTH_SHORT)
+                            .show()
+                    }
+                    ok
+                },
+                onSave = {
+                    val app = context.applicationContext
+                    scope.launch {
+                        val saved = withContext(Dispatchers.IO) {
+                            saveText(app, file.name, file.text)
+                        }
+                        Toast.makeText(
+                            context,
+                            if (saved != null) {
+                                "Saved as $saved"
+                            } else {
+                                "Could not save the text."
+                            },
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
+                onDelete = {
+                    textSheet = null
+                    recentOpen = false
+                    onRemoveReceived(file)
+                },
+            )
+        }
+
+        viewerAt?.let { storedAs ->
+            val media = mediaList(state.received)
+            if (media.isEmpty()) {
+                LaunchedEffect(Unit) { viewerAt = null }
+            } else {
+                MediaViewer(
+                    files = media,
+                    startStoredAs = storedAs,
+                    onClose = { viewerAt = null },
+                    onShare = { file ->
+                        runCatching {
+                            shareReceived(context, resolveReceived(context, file.storedAs))
+                        }
+                    },
+                    onOpenWith = { file ->
+                        runCatching {
+                            openReceived(context, resolveReceived(context, file.storedAs))
+                        }
+                    },
+                    onSave = onSaveReceived,
+                    onDelete = { file ->
+                        viewerAt = null
+                        onRemoveReceived(file)
+                    },
+                )
+            }
         }
 
         if (state.offer != null || state.accepted != null) {

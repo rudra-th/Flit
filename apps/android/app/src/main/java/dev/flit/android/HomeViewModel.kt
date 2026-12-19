@@ -55,12 +55,12 @@ data class HomeState(
     val payload: List<PayloadItem> = emptyList(),
     /** The sends this session has started, oldest first. */
     val transfers: List<TransferUi> = emptyList(),
-    /** What has landed in the receive folder. */
+    /** What has landed in the receive folder, including hidden text receipts. */
     val received: List<ReceivedFile> = emptyList(),
     /**
-     * Where each received file was also copied, by name: the folder it went
-     * to, or the folder that refused it. A file with no entry had nowhere to
-     * go on this phone.
+     * Where each received file was also copied, by [ReceivedFile.storedAs]:
+     * the folder it went to, or the folder that refused it. A file with no
+     * entry had nowhere to go on this phone; text is never copied.
      */
     val copies: Map<String, CopyNote> = emptyMap(),
     /** The chosen receive folder's own name, or null for Flit's folders. */
@@ -229,6 +229,8 @@ data class AcceptedOffer(
     val alias: String,
     val first: String,
     val items: Int,
+    val files: Int,
+    val texts: Int,
     val bytes: Long,
 )
 
@@ -237,7 +239,8 @@ data class AcceptedOffer(
  *
  * Files are held as the `content://` URI they were picked from; nothing is
  * copied until a send actually starts. A typed message has no URI: its text is
- * the payload, and the receiver saves it as `name`.
+ * the payload, and `name` is the label the wire still carries for it while a
+ * new receiver keeps it as first-class text.
  */
 data class PayloadItem(
     /** Stable across recompositions, so a row's remove button knows its row. */
@@ -688,7 +691,12 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { current ->
                     current.copy(
                         transfers = merge(current.transfers, event),
-                        received = landed ?: current.received,
+                        // A row waiting out its undo window is still on disk,
+                        // so a fresh read must not put it back in front of the
+                        // person as if it had never been removed.
+                        received = landed?.filterNot {
+                            it.storedAs == current.removed?.storedAs
+                        } ?: current.received,
                         // A receive that stopped is no longer something the
                         // sheet can show as progress. Closing it leaves the
                         // failed lane, which names what happened.
@@ -779,7 +787,12 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 // A question the person can already see needs no toast, and a
                 // toast on top of a sheet is two ways to answer one question.
                 if (!visible) {
-                    Notices.offer(app, offer.alias, offer.items.size)
+                    Notices.offer(
+                        app,
+                        offer.alias,
+                        files = offer.items.count { it.kind != "text" },
+                        texts = offer.items.count { it.kind == "text" },
+                    )
                 }
             }
 
@@ -1324,8 +1337,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Stage a typed message. The tray holds one: a second replaces the first,
-     * because two would both arrive as message.txt and one would be renamed for
-     * no reason a person could explain.
+     * because two would both carry the same offered label and one would be
+     * renamed for no reason a person could explain. The offered name stays
+     * `message.txt` on the wire for older receivers; new ones keep it as text.
      */
     fun addText(text: String, name: String = "message.txt") {
         if (text.isBlank()) return
@@ -1825,11 +1839,19 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 current.copy(
                     offer = null,
                     accepted = if (accepting) {
+                        val firstItem = offer.items.firstOrNull()
+                        val texts = offer.items.count { it.kind == "text" }
                         AcceptedOffer(
                             id = offer.id,
                             alias = offer.alias,
-                            first = offer.items.firstOrNull()?.name.orEmpty(),
+                            first = if (firstItem?.kind == "text") {
+                                "Text"
+                            } else {
+                                firstItem?.name.orEmpty()
+                            },
                             items = offer.items.size,
+                            files = offer.items.size - texts,
+                            texts = texts,
                             bytes = offer.bytes.toLong(),
                         )
                     } else {
@@ -2034,27 +2056,34 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 writerFor(settings).writeAll(files)
             }
             // The engine has no event for a receive on this side of the FFI,
-            // so the folder itself is the signal: names that were not here on
-            // the last read are the ones that just landed.
+            // so the folder itself is the signal: stored paths that were not
+            // here on the last read are the ones that just landed.
             val seen = seenReceived
-            seenReceived = files.map { it.name }.toSet()
+            seenReceived = files.map { it.storedAs }.toSet()
             if (seen != null) {
-                val fresh = files.filterNot { it.name in seen }
+                val fresh = files.filterNot { it.storedAs in seen }
                 // The person is looking at the list; a toast about a row that
                 // just appeared in front of them is noise.
                 if (fresh.isNotEmpty() && !visible) {
-                    // The folder is named only when every one of them actually
-                    // reached it: a copy that was refused is still a received
-                    // file, but it is not in the folder the toast would claim.
-                    val folder = if (fresh.all { notes[it.name]?.ok == true }) {
-                        notes[fresh.first().name]?.folder?.takeIf { it.isNotBlank() }
+                    val arrivedFiles = fresh.filterNot { it.isText }
+                    val arrivedTexts = fresh.count { it.isText }
+                    // The folder is named only when every file actually reached
+                    // it: a copy that was refused is still a received file, but
+                    // it is not in the folder the toast would claim. Text is
+                    // never copied out, so it does not affect the file folder.
+                    val folder = if (arrivedFiles.isNotEmpty() &&
+                        arrivedFiles.all { notes[it.storedAs]?.ok == true }
+                    ) {
+                        notes[arrivedFiles.first().storedAs]?.folder
+                            ?.takeIf { it.isNotBlank() }
                     } else {
                         null
                     }
                     Notices.saved(
                         app,
-                        fresh.size,
-                        folder,
+                        files = arrivedFiles.size,
+                        texts = arrivedTexts,
+                        folder = folder,
                         enabled = _state.value.notifyTransfers,
                     )
                 }
@@ -2063,7 +2092,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             // re-read before the delete commits: it is still on disk.
             _state.update { current ->
                 current.copy(
-                    received = files.filterNot { it.name == current.removed?.name },
+                    received = files.filterNot {
+                        it.storedAs == current.removed?.storedAs
+                    },
                     copies = notes,
                     receiveTreeName = settings.receiveTreeName,
                 )
@@ -2084,6 +2115,38 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         writer = made
         writerKey = key
         return made
+    }
+
+    /**
+     * Explicit Save from the media viewer.
+     *
+     * Files normally copy out as they arrive; this asks the same writer again
+     * (retrying a failed destination), and on older phones without the public
+     * MediaStore collections falls back to Flit's own Downloads folder. The
+     * outcome is always spoken as a notice, never silently swallowed.
+     */
+    fun saveReceived(file: ReceivedFile) {
+        if (file.folder || file.isText) return
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val settings = withContext(Dispatchers.IO) { store.settings() }
+            val note = withContext(Dispatchers.IO) {
+                writerFor(settings).writeAll(listOf(file))[file.storedAs]
+            }
+            if (note != null) {
+                _state.update { it.copy(copies = it.copies + (file.storedAs to note)) }
+                say(if (note.ok) "Saved to ${note.folder}" else "Could not save to ${note.folder}")
+                return@launch
+            }
+            val saved = withContext(Dispatchers.IO) { saveReceivedToAppDownloads(app, file) }
+            if (saved != null) {
+                val made = CopyNote(saved, ok = true)
+                _state.update { it.copy(copies = it.copies + (file.storedAs to made)) }
+                say("Saved to $saved")
+            } else {
+                say("Could not save ${file.name}.")
+            }
+        }
     }
 
     /**
@@ -2156,7 +2219,12 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun removeReceived(file: ReceivedFile) {
         commitPendingDelete()
-        _state.update { it.copy(removed = file, received = it.received - file) }
+        _state.update {
+            it.copy(
+                removed = file,
+                received = it.received.filterNot { row -> row.storedAs == file.storedAs },
+            )
+        }
         deleteJob = viewModelScope.launch {
             delay(UNDO_MS)
             commitPendingDelete()
@@ -2176,9 +2244,16 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         val file = _state.value.removed ?: return
         deleteJob?.cancel()
         deleteJob = null
-        _state.update { it.copy(removed = null, received = it.received - file) }
+        _state.update {
+            it.copy(
+                removed = null,
+                received = it.received.filterNot { row -> row.storedAs == file.storedAs },
+            )
+        }
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { deleteReceived(getApplication(), file.name) }
+            withContext(Dispatchers.IO) {
+                deleteReceived(getApplication(), file.storedAs)
+            }
         }
     }
 
@@ -2214,7 +2289,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         // A row still waiting out its undo window deletes for real now: the
         // snackbar it belonged to dies with the screen.
         _state.value.removed?.let { pending ->
-            runCatching { deleteReceived(getApplication(), pending.name) }
+            runCatching { deleteReceived(getApplication(), pending.storedAs) }
         }
         val open = engine
         engine = null

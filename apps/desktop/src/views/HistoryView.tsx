@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { HistoryHead, HistoryRow } from "../components/HistoryRow";
 import { bytes, when } from "../lib/format";
-import type { HistoryEntry } from "../lib/types";
+import { historyKinds, itemsPhrase } from "../lib/history";
+import type { MediaLoader } from "../lib/media";
+import type { HistoryEntry, HistoryItem } from "../lib/types";
 
 type Filter = "all" | "sent" | "received";
 
@@ -21,6 +23,7 @@ export function HistoryView({
   history,
   focus,
   onFocused,
+  loadMedia,
   onResend,
   onOpen,
   onReveal,
@@ -33,9 +36,11 @@ export function HistoryView({
   /** Called once the row has been pointed at, so the same toast can point at it
    * again later. */
   onFocused?: () => void;
+  /** Reads received photo/video previews for the row cards. */
+  loadMedia?: MediaLoader;
   onResend: (entry: HistoryEntry) => void;
-  onOpen: (entry: HistoryEntry) => void;
-  onReveal: (entry: HistoryEntry) => void;
+  onOpen: (entry: HistoryEntry, item: HistoryItem | null) => void;
+  onReveal: (entry: HistoryEntry, item: HistoryItem | null) => void;
   onClear: () => void;
 }) {
   const [now, setNow] = useState(() => Date.now());
@@ -98,16 +103,17 @@ export function HistoryView({
   const shown = filter === "all" ? history : filter === "sent" ? sent : received;
 
   const totalBytes = shown.reduce((sum, entry) => sum + entry.bytes, 0);
-  const totalFiles = shown.reduce((sum, entry) => sum + entry.files, 0);
+  const counts = historyKinds(shown);
+  const itemPhrase = itemsPhrase(counts.files, counts.texts);
 
   const note =
     history.length === 0
-      ? "Nothing has moved yet. Files you send and files you receive both appear here."
+      ? "Nothing has moved yet. Files and text you send or receive both appear here."
       : filter === "sent"
-        ? `${sent.length} sent · ${totalFiles} files · ${bytes(totalBytes)}`
+        ? `${sent.length} sent · ${itemPhrase} · ${bytes(totalBytes)}`
         : filter === "received"
-          ? `${received.length} received · ${totalFiles} files · ${bytes(totalBytes)}`
-          : `${history.length} transfers · ${totalFiles} files · ${bytes(totalBytes)}`;
+          ? `${received.length} received · ${itemPhrase} · ${bytes(totalBytes)}`
+          : `${history.length} transfers · ${itemPhrase} · ${bytes(totalBytes)}`;
 
   return (
     <div className="page">
@@ -163,6 +169,7 @@ export function HistoryView({
                   entry={entry}
                   now={now}
                   lit={lit !== null && entry.at === lit}
+                  loadMedia={loadMedia}
                   onResend={onResend}
                   onOpen={onOpen}
                   onReveal={onReveal}
@@ -175,8 +182,9 @@ export function HistoryView({
 
       <p className="foot-note">
         History is kept on this machine only, and clearing it never deletes a
-        file. Re-sending needs the files to still be where they were; a missing
-        one is reported per item.
+        file or a received text. Re-sending sends the files from where they
+        were; a missing one is reported per item, and sent text isn&rsquo;t
+        kept in history to send again.
         {history.length > 0 ? ` Last transfer ${when(history[0].at, now)}.` : ""}
       </p>
 
@@ -248,7 +256,8 @@ function ConfirmClear({
         <h2 id="clear-history-title">Clear history?</h2>
         <p className="consent-note" id="clear-history-note">
           {count} {count === 1 ? "row" : "rows"} will be removed from this
-          window. Files already received stay where they are.
+          window. Files already received stay where they are, and received
+          texts stay in Flit.
         </p>
         <div className="consent-actions">
           <button

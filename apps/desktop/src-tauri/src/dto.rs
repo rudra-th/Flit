@@ -205,7 +205,8 @@ pub struct Item {
     pub path: String,
     /// Name the receiver was asked to save it as.
     pub name: String,
-    /// Where it landed, after conflict resolution.
+    /// Where it landed, after conflict resolution. For text, the offered name
+    /// reported for sender compatibility even though no file is created.
     pub saved_as: Option<String>,
     /// Bytes the receiver verified.
     pub bytes: u64,
@@ -274,6 +275,44 @@ pub enum Direction {
     Received,
 }
 
+/// What one item of a transfer was.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HistoryKind {
+    /// A visible file in the receive folder (or a local file on a send).
+    #[default]
+    File,
+    /// Verified inline text, kept in the hidden inbox rather than as a file.
+    Text,
+}
+
+/// One item inside a history row, as the window shows it.
+///
+/// Older history rows only stored `paths`; [`HistoryEntry::normalize`] fills
+/// `items` from those paths on load so the window can treat every row the same
+/// way without losing what was already written.
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct HistoryItem {
+    /// File or first-class text.
+    pub kind: HistoryKind,
+    /// Name offered by the sender (the display label for text).
+    pub name: String,
+    /// Full inline text for a text item; `None` for files and old rows.
+    pub text: Option<String>,
+    /// Name the sender announced, when one was recorded.
+    pub sender: Option<String>,
+    /// When the item landed, in milliseconds since the Unix epoch.
+    pub at: u64,
+    /// Payload bytes (UTF-8 bytes for text).
+    pub bytes: u64,
+    /// Visible file on disk for a file item; `None` for text.
+    pub path: Option<String>,
+    /// Stable identity: the hidden receipt id for text, the saved name for
+    /// files. Empty on rows backfilled from disk before ids existed.
+    pub id: String,
+}
+
 /// One past send, as the history file stores it.
 #[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -289,9 +328,9 @@ pub struct HistoryEntry {
     pub fingerprint: String,
     /// Address it went to, as `ip:port`.
     pub addr: String,
-    /// Files the send covered.
+    /// Visible files the transfer covered (for sent rows, items offered).
     pub files: usize,
-    /// Bytes the receiver verified.
+    /// Bytes the receiver verified, counting inline text.
     pub bytes: u64,
     /// How long the transfer itself took, in milliseconds.
     ///
@@ -303,8 +342,60 @@ pub struct HistoryEntry {
     pub ok: bool,
     /// Why it failed, or the first item the receiver refused.
     pub error: Option<String>,
-    /// What the user chose, kept so a past send can be repeated.
+    /// What the user chose for a send, kept so a past send can be repeated.
+    /// For a receive this is the visible files that landed, never a hidden text
+    /// receipt.
     pub paths: Vec<String>,
+    /// Per-item metadata, newest shape. Absent in history written before 1.0.
+    pub items: Vec<HistoryItem>,
+}
+
+impl HistoryEntry {
+    /// Fill `items` for a received row written before item metadata existed.
+    ///
+    /// Old received rows only named visible files in `paths`; every one of them
+    /// stays a file card. Sent rows keep `items` empty, since their paths are
+    /// local sources and "send that again" reads `paths`, not `items`.
+    pub fn normalize(&mut self) {
+        if self.direction != Direction::Received || !self.items.is_empty() {
+            return;
+        }
+        if self.paths.is_empty() {
+            return;
+        }
+        let at = self.at;
+        self.items = self
+            .paths
+            .iter()
+            .map(|path| {
+                let name = std::path::Path::new(path)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.clone());
+                HistoryItem {
+                    kind: HistoryKind::File,
+                    name,
+                    text: None,
+                    sender: None,
+                    at,
+                    // Old history did not record per-file sizes; the row's
+                    // total in `bytes` remains the honest sum.
+                    bytes: 0,
+                    path: Some(path.clone()),
+                    id: String::new(),
+                }
+            })
+            .collect();
+    }
+}
+
+/// A received image or video, ready for the webview to display.
+#[derive(Debug, Clone, Serialize)]
+pub struct MediaPayload {
+    /// MIME type derived from the validated file extension.
+    pub mime: String,
+    /// A `data:` URL with the encoded bytes.
+    pub data: String,
 }
 
 /// One row of the network doctor.

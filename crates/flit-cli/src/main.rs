@@ -96,7 +96,7 @@ enum Command {
         /// Fingerprint from discovery, a QR code, or `flit identity`.
         #[arg(long)]
         fingerprint: String,
-        /// Name to save as, instead of the local file name.
+        /// Offered name for a file or text, instead of the local file name.
         #[arg(long)]
         name: Option<String>,
         /// PIN for first contact.

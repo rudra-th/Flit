@@ -21,8 +21,8 @@ pub use consent::{Offer, OfferContext, OfferDecision, OfferGate};
 pub use http::{ResponseBody, State};
 pub use pin::{MAX_ATTEMPTS, PinError, PinGuard};
 pub use session::{
-    ACTIVE_WINDOW, ADMISSION_WINDOW, Commit, Item, PREPARE_ATTEMPTS, Session, Sessions, WORK_DIR,
-    is_sha256,
+    ACTIVE_WINDOW, ADMISSION_WINDOW, Commit, Item, PREPARE_ATTEMPTS, Session, Sessions,
+    TextReceipt, WORK_DIR, is_sha256,
 };
 pub use share::{
     BrowserShare, DEFAULT_SHARE_TTL, MAX_SHARE_FILES, SHARE_PORT, ShareError, ShareFile,
@@ -36,7 +36,7 @@ use std::{
     time::Duration,
 };
 
-use flit_api::{DEFAULT_ALIAS, DeviceType, Info, PROTO_VERSION, Phase, TLS_PORT, caps};
+use flit_api::{DEFAULT_ALIAS, DeviceType, Info, ItemKind, PROTO_VERSION, Phase, TLS_PORT, caps};
 use flit_crypto::{Identity, TlsError};
 use hyper::{Request, body::Incoming, service::service_fn};
 use hyper_util::rt::TokioIo;
@@ -65,20 +65,35 @@ pub fn implemented_caps() -> Vec<String> {
     ]
 }
 
-/// One file that finished arriving.
+/// One file or text item that finished arriving.
 ///
 /// `name` is what the sender asked for and `saved_as` is what is on disk; they
 /// differ when two transfers offered the same name and the second one landed as
 /// `report (2).pdf`. The shell shows the second, because that is the file the
 /// person will find.
+///
+/// Text items are not written as visible files. Their `saved_as` carries the
+/// offered label for sender compatibility, `text` holds the verified payload
+/// and `id` is the hidden receipt id under `.flit/inbox/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceivedItem {
+    /// Stable identity: the hidden receipt id for text, or `saved_as` for files.
+    pub id: String,
     /// Name the sender asked for, relative to the destination root.
     pub name: String,
-    /// Where it actually landed, relative to the destination root.
+    /// Where a file landed, relative to the destination root; for text, the
+    /// offered label (the payload itself lives in the hidden inbox).
     pub saved_as: String,
     /// Bytes the receiver verified.
     pub bytes: u64,
+    /// File or inline text.
+    pub kind: ItemKind,
+    /// Verified UTF-8 payload for a text item; `None` for files.
+    pub text: Option<String>,
+    /// Name the sender announced when this item was accepted. Cosmetic.
+    pub sender: Option<String>,
+    /// Seconds since the Unix epoch when this item was committed.
+    pub at: u64,
 }
 
 /// A whole transfer that finished arriving.

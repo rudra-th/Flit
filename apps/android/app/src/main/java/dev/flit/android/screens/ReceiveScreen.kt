@@ -18,6 +18,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -52,10 +53,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -117,12 +122,17 @@ internal fun ReceiveScreen(
     // and the line stays for a beat. The lane's id is remembered above the
     // tab, because a tab change disposes this screen.
     var savedFiles by remember { mutableStateOf(0) }
+    // -1 means the lane did not come through a consent sheet, so the screen
+    // cannot prove how much of it was text and says only "Saved".
+    var savedTexts by remember { mutableStateOf(-1) }
     var holding by remember { mutableStateOf(false) }
     LaunchedEffect(newest?.id) {
         val lane = newest ?: return@LaunchedEffect
         if (lane.id.toLong() == heldSaved) return@LaunchedEffect
         onHeldSaved(lane.id.toLong())
-        savedFiles = lane.files
+        val accepted = state.accepted?.takeIf { it.id == lane.id }
+        savedFiles = accepted?.files ?: lane.files
+        savedTexts = accepted?.texts ?: -1
         holding = true
         FlitHaptics.confirm(view)
         delay(FlitValues.BeaconSavedHoldMs)
@@ -232,6 +242,7 @@ internal fun ReceiveScreen(
                 active = active,
                 failed = failed,
                 savedFiles = savedFiles,
+                savedTexts = savedTexts,
                 onRetryEngine = onRetryEngine,
                 onOpenRecent = onOpenRecent,
                 onDismissTransfer = onDismissTransfer,
@@ -373,6 +384,7 @@ private fun BeaconStatus(
     active: TransferUi?,
     failed: TransferUi?,
     savedFiles: Int,
+    savedTexts: Int,
     onRetryEngine: () -> Unit,
     onOpenRecent: () -> Unit,
     onDismissTransfer: () -> Unit,
@@ -430,7 +442,11 @@ private fun BeaconStatus(
         }
 
         BeaconStage.Saved -> Text(
-            text = GlassMath.savedLine(savedFiles),
+            text = if (savedTexts >= 0) {
+                GlassMath.savedLine(savedFiles, savedTexts)
+            } else {
+                "Saved"
+            },
             style = MaterialTheme.typography.titleMedium,
             color = accent,
         )
@@ -632,9 +648,13 @@ private fun Avatar(alias: String?) {
 }
 
 /**
- * One received file: its extension in mono, its name, its size and its day.
- * Tap opens it in the app that owns its type; long-press offers share and
- * delete, because those two are worth doing but not worth a visible affordance.
+ * One received item.
+ *
+ * A text arrival is a card of its own: a text glyph, a short preview, who
+ * sent it and when. It never presents the offered wire label as a `.txt`
+ * file, because a current receiver keeps it in the hidden inbox. A file row
+ * keeps its extension monogram, name, size and day. Tap opens the item in the
+ * right place; long-press offers its actions.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -642,44 +662,83 @@ internal fun ReceivedRow(
     file: ReceivedFile,
     /** Where else this file was written, or why it could not be. */
     copy: CopyNote?,
+    onOpen: (ReceivedFile) -> Unit,
     onActions: (ReceivedFile) -> Unit,
 ) {
     val colors = FlitPalette.colors
     val context = LocalContext.current
     val accent = MaterialTheme.colorScheme.primary
 
+    if (file.isText) {
+        val sender = file.sender.trim()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .pressCombinedClick(
+                    onClickLabel = "Read text",
+                    onClick = { onOpen(file) },
+                    onLongClickLabel = "Text actions",
+                    onLongClick = { onActions(file) },
+                )
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .background(accent.copy(alpha = 0.10f), RoundedCornerShape(13.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                TextGlyph(tint = accent)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (sender.isEmpty()) "Text" else "Text from $sender",
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = textPreview(file.text).ifEmpty { "(empty)" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.ink2,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "received " + whenChanged(file.modified.toLong()),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = colors.ink3,
+                )
+            }
+        }
+        return
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             .pressCombinedClick(
-                onClickLabel = "Open ${file.name}",
-                onClick = { if (!file.folder) openReceived(context, resolveReceived(context, file.name)) },
+                onClickLabel = when {
+                    file.isImage -> "View image ${file.name}"
+                    file.isVideo -> "Play video ${file.name}"
+                    else -> "Open ${file.name}"
+                },
+                onClick = { onOpen(file) },
                 onLongClickLabel = "More actions",
                 onLongClick = { onActions(file) },
             )
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .background(accent.copy(alpha = 0.10f), RoundedCornerShape(13.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = if (file.folder) {
-                    "DIR"
-                } else {
-                    file.name.substringAfterLast('.', "").uppercase().ifEmpty { "FILE" }
-                },
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-                letterSpacing = 0.4.sp,
-                color = accent,
-                maxLines = 1,
-            )
-        }
+        FileBadge(file = file, accent = accent)
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -712,6 +771,78 @@ internal fun ReceivedRow(
             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
             color = colors.ink3,
         )
+    }
+}
+
+/**
+ * The 40 dp square at the start of a file row.
+ *
+ * Images and videos get a decoded thumbnail, or their extension monogram when
+ * the frame cannot be read or is still on its way; videos also wear their
+ * length in the corner. Folders and ordinary files keep the monogram.
+ */
+@Composable
+private fun FileBadge(file: ReceivedFile, accent: Color) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val targetPx = with(density) { 40.dp.roundToPx() }.coerceAtLeast(32)
+    var loaded by remember(file.storedAs, file.modified) { mutableStateOf<ThumbResult?>(null) }
+
+    LaunchedEffect(file.storedAs, file.modified, targetPx) {
+        if (file.isMedia) {
+            loaded = runCatching {
+                ReceivedThumbnails.load(context.applicationContext, file, targetPx)
+            }.getOrNull()
+        }
+    }
+
+    val bitmap = loaded?.bitmap
+    val duration = loaded?.durationMs
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(RoundedCornerShape(13.dp))
+            .background(accent.copy(alpha = 0.10f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (bitmap != null && !bitmap.isRecycled) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text(
+                text = if (file.folder) {
+                    "DIR"
+                } else {
+                    file.name.substringAfterLast('.', "").uppercase().ifEmpty { "FILE" }
+                },
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                letterSpacing = 0.4.sp,
+                color = accent,
+                maxLines = 1,
+            )
+        }
+        if (file.isVideo && duration != null) {
+            Text(
+                text = formatDuration(duration),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 9.sp,
+                    lineHeight = 11.sp,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = Color.White,
+                maxLines = 1,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(2.dp)
+                    .background(Color.Black.copy(alpha = 0.68f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 3.dp, vertical = 1.dp),
+            )
+        }
     }
 }
 

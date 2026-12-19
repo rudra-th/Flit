@@ -7,9 +7,13 @@ import { CheckIcon, CopyIcon } from "./Icons";
 export function CopyButton({
   text,
   label = "Copy",
+  accessibleLabel,
 }: {
   text: string;
   label?: string;
+  /** A short spoken name when the copied text is long or multiline and reading
+   * the whole payload in a button label would be noise. */
+  accessibleLabel?: string;
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -26,7 +30,9 @@ export function CopyButton({
       onClick={async () => {
         if (await copyText(text)) setCopied(true);
       }}
-      aria-label={copied ? "Copied" : `${label}: ${text}`}
+      aria-label={
+        copied ? "Copied" : (accessibleLabel ?? `${label}: ${text}`)
+      }
     >
       {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
       {copied ? "Copied" : label}

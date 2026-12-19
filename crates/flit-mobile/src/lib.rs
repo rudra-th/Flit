@@ -80,15 +80,26 @@ pub struct TransferEvent {
     pub rate_bps: u64,
 }
 
-/// A file or folder that landed in the receive folder.
+/// A file, folder or text that landed in the receive folder.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ReceivedFile {
+    /// Display name: the relative path for a file or folder, or the label the
+    /// sender offered for a text item.
     pub name: String,
-    /// Bytes on disk; for a folder, the sum of its files.
+    /// Bytes on disk; for a folder, the sum of its files; for text, UTF-8 bytes.
     pub bytes: u64,
     /// Seconds since the Unix epoch, for sorting.
     pub modified: u64,
     pub folder: bool,
+    /// `file` or `text`.
+    pub kind: String,
+    /// Verified inline payload for text items; empty for files.
+    pub text: String,
+    /// Announced sender for a text receipt; empty when unknown or for files.
+    pub sender: String,
+    /// Path relative to the receive root: `name` for files, or the hidden
+    /// `.flit/inbox/<id>.json` receipt for text.
+    pub stored_as: String,
 }
 
 /// What the app is told about a send while it happens.
@@ -427,8 +438,9 @@ impl MobileEngine {
 
     /// Send one text item — a link, a note — to a device from the peer list.
     ///
-    /// The receiver saves it as an ordinary file named `name`. Text is a file
-    /// with no bytes to stream, so the counter settles as soon as it lands.
+    /// A new receiver keeps it as text in its hidden local inbox; older ones
+    /// may save a visible file named `name`. Text has no bytes to stream, so
+    /// the counter settles as soon as it lands.
     pub fn send_text(
         &self,
         device_id: String,
@@ -750,12 +762,29 @@ fn transfer_event(event: Event) -> Option<TransferEvent> {
 
 /// The receive folder, newest first. Partial files are not shown: a `.part`
 /// with no name beside it is work in progress, not a file that arrived.
+///
+/// Verified text items live as hidden JSON receipts under `.flit/inbox/` and
+/// are merged into the same list as first-class text rows. They never appear
+/// as files in the receive root.
 fn list_received(root: &Path) -> Vec<ReceivedFile> {
+    let mut files = list_visible(root);
+    files.extend(list_text_receipts(root));
+    files.sort_by(|a, b| {
+        b.modified
+            .cmp(&a.modified)
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.stored_as.cmp(&b.stored_as))
+    });
+    files
+}
+
+/// Visible files and folders in the receive root.
+fn list_visible(root: &Path) -> Vec<ReceivedFile> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
 
-    let mut files: Vec<ReceivedFile> = entries
+    entries
         .filter_map(|entry| entry.ok())
         .filter_map(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -773,18 +802,61 @@ fn list_received(root: &Path) -> Vec<ReceivedFile> {
                     metadata.len()
                 },
                 modified: modified_secs(&metadata),
+                kind: "file".to_string(),
+                text: String::new(),
+                sender: String::new(),
+                stored_as: name.clone(),
                 name,
                 folder,
             })
         })
-        .collect();
+        .collect()
+}
 
-    files.sort_by(|a, b| {
-        b.modified
-            .cmp(&a.modified)
-            .then_with(|| a.name.cmp(&b.name))
-    });
-    files
+/// Verified text receipts kept under `<root>/.flit/inbox/`.
+fn list_text_receipts(root: &Path) -> Vec<ReceivedFile> {
+    let inbox = root.join(flit_core::RECEIVE_WORK_DIR).join("inbox");
+    let Ok(entries) = std::fs::read_dir(&inbox) else {
+        return Vec::new();
+    };
+
+    entries
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| {
+            let stored_name = entry.file_name().to_string_lossy().into_owned();
+            if !stored_name.ends_with(".json") {
+                return None;
+            }
+            let metadata = entry.metadata().ok()?;
+            if !metadata.is_file() {
+                return None;
+            }
+            let bytes = std::fs::read(entry.path()).ok()?;
+            let receipt: flit_core::TextReceipt = serde_json::from_slice(&bytes).ok()?;
+            if receipt.version != 1 {
+                return None;
+            }
+            let modified = if receipt.at > 0 {
+                receipt.at
+            } else {
+                modified_secs(&metadata)
+            };
+            Some(ReceivedFile {
+                bytes: receipt.text.len() as u64,
+                modified,
+                folder: false,
+                kind: "text".to_string(),
+                name: if receipt.name.trim().is_empty() {
+                    "Text".to_string()
+                } else {
+                    receipt.name
+                },
+                text: receipt.text,
+                sender: receipt.sender.unwrap_or_default(),
+                stored_as: format!("{}/inbox/{stored_name}", flit_core::RECEIVE_WORK_DIR),
+            })
+        })
+        .collect()
 }
 
 /// Bytes under `path`, summed. A folder the app cannot read counts as zero
@@ -926,6 +998,67 @@ mod tests {
         let name = random_name().unwrap();
         assert!(!name.trim().is_empty());
         assert!(name.chars().count() <= flit_crypto::MAX_NAME_CHARS);
+    }
+
+    #[test]
+    fn list_received_merges_files_and_hidden_text_receipts() {
+        let root = std::env::temp_dir().join(format!(
+            "flit-received-list-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let inbox = root.join(flit_core::RECEIVE_WORK_DIR).join("inbox");
+        std::fs::create_dir_all(&inbox).unwrap();
+        std::fs::write(root.join("photo.jpg"), b"jpeg").unwrap();
+        std::fs::write(root.join("clipboard.txt"), b"old visible file").unwrap();
+        std::fs::write(root.join(".hidden"), b"skip").unwrap();
+        std::fs::write(root.join("half.part"), b"skip").unwrap();
+
+        let receipt = flit_core::TextReceipt {
+            version: 1,
+            name: "message.txt".to_string(),
+            text: "hello from the inbox".to_string(),
+            sender: Some("copper fox".to_string()),
+            fingerprint: None,
+            at: 1_700_000_000,
+        };
+        std::fs::write(
+            inbox.join("abc123.json"),
+            serde_json::to_vec(&receipt).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(inbox.join("half.tmp"), b"skip").unwrap();
+        std::fs::write(inbox.join("broken.json"), b"not json").unwrap();
+
+        let listed = list_received(&root);
+        assert_eq!(listed.len(), 3);
+        let text = listed
+            .iter()
+            .find(|file| file.kind == "text")
+            .expect("text receipt is listed");
+        assert_eq!(text.name, "message.txt");
+        assert_eq!(text.text, "hello from the inbox");
+        assert_eq!(text.sender, "copper fox");
+        assert_eq!(text.bytes, 20);
+        assert_eq!(text.modified, 1_700_000_000);
+        assert!(!text.folder);
+        assert_eq!(text.stored_as, ".flit/inbox/abc123.json");
+
+        for name in ["photo.jpg", "clipboard.txt"] {
+            let file = listed.iter().find(|file| file.name == name).unwrap();
+            assert_eq!(file.kind, "file");
+            assert_eq!(file.text, "");
+            assert_eq!(file.sender, "");
+            assert_eq!(file.stored_as, name);
+        }
+        assert!(listed.iter().all(|file| file.name != ".hidden"));
+        assert!(listed.iter().all(|file| file.name != "half.part"));
+        assert!(listed.iter().all(|file| !file.stored_as.ends_with(".tmp")));
+
+        std::fs::remove_dir_all(&root).ok();
     }
 
     /// Binds a real receiver, so it is ignored by default: the unit suite must

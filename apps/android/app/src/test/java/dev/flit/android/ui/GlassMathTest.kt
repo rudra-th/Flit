@@ -161,6 +161,14 @@ class GlassMathTest {
     }
 
     @Test
+    fun the_saved_line_names_text_without_calling_it_a_file() {
+        assertEquals("Received \u00b7 1 text", GlassMath.savedLine(0, 1))
+        assertEquals("Received \u00b7 2 texts", GlassMath.savedLine(0, 2))
+        assertEquals("Received \u00b7 1 file and 1 text", GlassMath.savedLine(1, 1))
+        assertEquals("Received \u00b7 2 files and 3 texts", GlassMath.savedLine(2, 3))
+    }
+
+    @Test
     fun dock_index_takes_the_left_boundary_and_clamps_both_edges() {
         val inset = 6f
         val slot = 100f

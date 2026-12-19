@@ -99,14 +99,18 @@ internal fun OfferSheet(
     val arriving = accepted != null
     val alias = accepted?.alias ?: offer?.alias.orEmpty()
     val items = accepted?.items ?: offer?.items?.size ?: 0
-    val first = accepted?.first ?: offer?.items?.firstOrNull()?.name.orEmpty()
+    val texts = accepted?.texts ?: offer?.items?.count { it.kind == "text" } ?: 0
+    val files = (accepted?.files ?: (items - texts)).coerceAtLeast(0)
+    val first = accepted?.first ?: offer?.items?.firstOrNull()?.let { item ->
+        if (item.kind == "text") "Text" else item.name
+    }.orEmpty()
     val stalledNow = arriving && transfer == null && stalled
     val running = arriving && !stalledNow && (transfer == null || !transfer.done)
     val finished = arriving && transfer?.finished == true && transfer.problem == null
     val fraction = (transfer?.fraction ?: 0f).coerceIn(0f, 1f)
     val percent = (fraction * 100).roundToInt()
     val folderName = folder?.takeIf { it.isNotBlank() } ?: "Flit's folders"
-    val count = if (items == 1) "1 file" else "$items files"
+    val count = Notices.itemCount(files, texts)
 
     // The question needs the room it would take, not the phone's whole disk.
     val question = offer
@@ -166,6 +170,11 @@ internal fun OfferSheet(
                     bottomStart = 30.dp,
                     bottomEnd = 30.dp,
                 ),
+                // A dialog window is dimmed, not frosted: a translucent sheet
+                // here lets the page behind slide through the question. The
+                // same solid plate every dialog uses keeps the sheet quiet
+                // while the edge and shadow still belong to the glass family.
+                tint = dialogPlate(),
             ) {
                 if (question != null) OfferCountdown(key = question.id)
                 Column(
@@ -198,8 +207,10 @@ internal fun OfferSheet(
                                 )
                                 Text(
                                     text = "wants to send " +
-                                        (if (question.items.size == 1) "1 item" else
-                                            "${question.items.size} items") +
+                                        Notices.itemCount(
+                                            files = question.items.count { it.kind != "text" },
+                                            texts = question.items.count { it.kind == "text" },
+                                        ) +
                                         " \u00b7 " + size(question.bytes.toLong()),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colors.ink3,
@@ -241,21 +252,25 @@ internal fun OfferSheet(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = item.name,
+                                            // A text item's wire name is the
+                                            // offered label (often `.txt`);
+                                            // this receiver keeps it as text,
+                                            // so the question says "Text".
+                                            text = if (item.kind == "text") {
+                                                "Text"
+                                            } else {
+                                                item.name
+                                            },
                                             style = MaterialTheme.typography.titleSmall,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         // A single file's size is already in
                                         // the title; only a list needs it per
-                                        // row.
+                                        // row. Text shows its size here too.
                                         if (question.items.size > 1 || item.kind == "text") {
                                             Text(
-                                                text = if (item.kind == "text") {
-                                                    "Text"
-                                                } else {
-                                                    size(item.size.toLong())
-                                                },
+                                                text = size(item.size.toLong()),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = colors.ink3,
                                             )
@@ -348,7 +363,12 @@ internal fun OfferSheet(
                                         "${size(transfer?.sent ?: 0L)} of " +
                                         size(transfer?.total ?: 0L)
                                 }
-                                finished -> "Saved to $folderName."
+                                finished -> when {
+                                    texts > 0 && files > 0 ->
+                                        "Files saved to $folderName. Text is in Flit."
+                                    texts > 0 -> "Received. Text is in Flit."
+                                    else -> "Saved to $folderName."
+                                }
                                 stalledNow ->
                                     "The sender did not start. It may have gone offline."
                                 else -> transfer?.problem
