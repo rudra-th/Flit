@@ -23,10 +23,14 @@
   &nbsp;
   <a href="https://github.com/rudra-th/Flit/releases/download/v1.0.0/Flit-1.0.0-android.apk"><img src="https://img.shields.io/badge/Get_it_for_Android-APK-0b6b4f?style=for-the-badge&logo=android&logoColor=white" alt="Get Flit for Android"></a>
   &nbsp;
-  <a href="https://rookieenough.github.io/Orion-Data/app/?id=flit"><img src="https://raw.githubusercontent.com/RookieEnough/Orion-Store/refs/heads/main/assets/orion-badge.png" alt="Get it on Orion Store" height="28"></a>
-  &nbsp;
   <a href="https://rudra-th.github.io/Flit/"><img src="https://img.shields.io/badge/Website-rudra--th.github.io%2FFlit-0b1210?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Flit website"></a>
 </p>
+
+<div align="center">
+
+[![Get it on Orion Store](https://raw.githubusercontent.com/RookieEnough/Orion-Store/main/assets/orion-badge.png)](https://rookieenough.github.io/Orion-Data/app/?id=flit)
+
+</div>
 
 <p align="center">
   <a href="https://rudra-th.github.io/Flit"><img src="docs/store/banner.png" alt="Flit — send a folder across the room" width="100%"></a>
