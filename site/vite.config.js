@@ -4,7 +4,7 @@ import { defineConfig } from "vite";
 // third-party requests, and one output folder GitHub Pages can serve as-is.
 export default defineConfig({
   root: ".",
-  base: "/",
+  base: "/Flit/",
   build: {
     outDir: "dist",
     assetsInlineLimit: 0,

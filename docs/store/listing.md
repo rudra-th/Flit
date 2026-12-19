@@ -18,7 +18,7 @@
 | Repository | `rudra-th/Flit` |
 | Repo URL | https://github.com/rudra-th/Flit |
 | Download URL | `#` |
-| Homepage | https://getflit.surge.sh |
+| Homepage | https://rudra-th.github.io/Flit |
 | License | Open source (see repository) |
 
 APK resolution: Orion picks `Flit-1.0.0-android.apk` from the `v1.0.0` GitHub

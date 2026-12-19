@@ -27,14 +27,20 @@ woff2 files. No client framework, no router, no analytics, no cookie.
 
 ## Live
 
-The built page is published at **https://getflit.surge.sh**:
+The built page is published at **https://rudra-th.github.io/Flit/** (GitHub
+Pages, `gh-pages` branch). `vite.config.js` sets `base: "/Flit/"` for the
+project page; change it back to `"/"` if the site moves to a root domain.
 
 ```sh
 npm run build
-npx surge dist getflit.surge.sh
+# publish site/dist to the gh-pages branch (built with base "/Flit/")
 ```
 
-The release job can do this as its last step — built from the tagged commit,
+`getflit.surge.sh` remains an old mirror. Surge serves its own
+`Disallow: /` robots.txt on all `*.surge.sh` subdomains, so search engines
+cannot index the Surge copy; the GitHub Pages URL is the canonical homepage.
+
+The release job can also publish to Surge as its last step - built from the tagged commit,
 after the assets exist, with a check that the page names the version being
 released — but only when `SURGE_LOGIN` and `SURGE_TOKEN` are configured as
 repository secrets. They deliberately are not: the Surge account belongs to a

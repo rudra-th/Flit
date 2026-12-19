@@ -55,7 +55,7 @@ Add Flit — local file and text transfer between Android and Windows
 - **Author:** Flit contributors
 - **Size:** Varies
 - **Repository:** https://github.com/rudra-th/Flit
-- **Homepage:** https://getflit.surge.sh
+- **Homepage:** https://rudra-th.github.io/Flit
 - **Download URL:** `#` (resolved from the GitHub release)
 
 ### Description

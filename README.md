@@ -25,11 +25,11 @@
   &nbsp;
   <a href="https://rookieenough.github.io/Orion-Data/app/?id=flit"><img src="https://raw.githubusercontent.com/RookieEnough/Orion-Store/refs/heads/main/assets/orion-badge.png" alt="Get it on Orion Store" height="28"></a>
   &nbsp;
-  <a href="https://getflit.surge.sh"><img src="https://img.shields.io/badge/Website-getflit.surge.sh-0b1210?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Flit website"></a>
+  <a href="https://rudra-th.github.io/Flit/"><img src="https://img.shields.io/badge/Website-rudra--th.github.io%2FFlit-0b1210?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Flit website"></a>
 </p>
 
 <p align="center">
-  <a href="https://getflit.surge.sh"><img src="docs/store/banner.png" alt="Flit — send a folder across the room" width="100%"></a>
+  <a href="https://rudra-th.github.io/Flit"><img src="docs/store/banner.png" alt="Flit — send a folder across the room" width="100%"></a>
 </p>
 
 ---
@@ -277,14 +277,14 @@ docs/
   protocol.md      normative wire specification
   benchmarks.md    measured numbers, method and known gaps
   store/           Orion Store listing kit
-site/              static landing page at getflit.surge.sh
+site/              static landing page at rudra-th.github.io/Flit/
 ```
 
 ---
 
 ## Links
 
-- **Website:** [getflit.surge.sh](https://getflit.surge.sh) · [design notes](site/README.md)
+- **Website:** [rudra-th.github.io/Flit](https://rudra-th.github.io/Flit/) · [design notes](site/README.md)
 - **Releases:** [github.com/rudra-th/Flit/releases](https://github.com/rudra-th/Flit/releases)
 - **Protocol spec:** [`docs/protocol.md`](docs/protocol.md)
 - **Benchmarks:** [`docs/benchmarks.md`](docs/benchmarks.md) · **Roadmap:** [`docs/roadmap.md`](docs/roadmap.md)
