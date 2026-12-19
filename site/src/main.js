@@ -133,3 +133,67 @@ if (reduced || !("IntersectionObserver" in window)) {
     if (document.visibilityState === "visible") settle();
   });
 }
+
+/* ------------------------------------------------------ pointer light & tilt */
+// Fine pointers only: a spotlight follows the cursor across cards, and the hero
+// stage leans a couple of degrees toward it. Everything is written as CSS custom
+// properties inside one rAF per frame, so compositing stays cheap.
+
+const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+
+if (!reduced && finePointer) {
+  const spots = Array.from(document.querySelectorAll("[data-spot]"));
+  let spotFrame = 0;
+  let pendingSpot = null;
+
+  const paintSpot = () => {
+    spotFrame = 0;
+    if (!pendingSpot) return;
+    const { el, x, y } = pendingSpot;
+    pendingSpot = null;
+    el.style.setProperty("--mx", `${x}px`);
+    el.style.setProperty("--my", `${y}px`);
+  };
+
+  for (const el of spots) {
+    el.addEventListener("pointermove", (event) => {
+      if (event.pointerType !== "mouse") return;
+      const rect = el.getBoundingClientRect();
+      pendingSpot = { el, x: Math.round(event.clientX - rect.left), y: Math.round(event.clientY - rect.top) };
+      if (!spotFrame) spotFrame = requestAnimationFrame(paintSpot);
+    });
+    el.addEventListener("pointerleave", () => {
+      el.style.removeProperty("--mx");
+      el.style.removeProperty("--my");
+    });
+  }
+
+  const stage = document.querySelector(".stage");
+  const hero = document.querySelector(".hero");
+
+  if (stage && hero) {
+    let tiltFrame = 0;
+    let targetX = 0;
+    let targetY = 0;
+    const paintTilt = () => {
+      tiltFrame = 0;
+      stage.style.setProperty("--tilt-x", `${targetX.toFixed(2)}deg`);
+      stage.style.setProperty("--tilt-y", `${targetY.toFixed(2)}deg`);
+    };
+    hero.addEventListener("pointermove", (event) => {
+      if (event.pointerType !== "mouse") return;
+      const rect = stage.getBoundingClientRect();
+      const x = (event.clientX - rect.left) / rect.width - 0.5;
+      const y = (event.clientY - rect.top) / rect.height - 0.5;
+      const clamp = (v) => Math.max(-0.5, Math.min(0.5, v));
+      targetX = clamp(x) * 5.5;
+      targetY = clamp(-y) * -4;
+      if (!tiltFrame) tiltFrame = requestAnimationFrame(paintTilt);
+    });
+    hero.addEventListener("pointerleave", () => {
+      targetX = 0;
+      targetY = 0;
+      if (!tiltFrame) tiltFrame = requestAnimationFrame(paintTilt);
+    });
+  }
+}

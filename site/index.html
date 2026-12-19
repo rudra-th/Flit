@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-type="software" data-radius="round" data-buttons="pill" data-motion="true">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -8,7 +8,9 @@
       name="description"
       content="Flit moves files and text between your phone and computer over the network you already have. No account, no cloud, no cable. Free and open source."
     />
-    <meta name="theme-color" content="#fbfbfa" />
+    <meta name="page-type" content="software" />
+    <meta name="site-kind" content="software" />
+    <meta name="theme-color" content="#06140f" />
     <meta name="color-scheme" content="light" />
     <link rel="canonical" href="https://getflit.surge.sh/" />
     <meta property="og:type" content="website" />
@@ -90,22 +92,38 @@
     <main id="main">
       <!-- ------------------------------------------------------------- hero -->
       <section class="hero" id="top">
+        <div class="hero-aura" aria-hidden="true">
+          <span class="aura aura-a"></span>
+          <span class="aura aura-b"></span>
+          <span class="aura aura-c"></span>
+        </div>
         <div class="wrap">
-          <div class="hero-copy">
-            <h1 class="hero-title">
-              <span class="line"><span class="line-inner" style="--d: 40ms">Send a folder</span></span>
-              <span class="line"><span class="line-inner" style="--d: 120ms">across the room.</span></span>
-            </h1>
-            <p class="hero-sub fade-up" style="--d: 260ms">
-              Files and text between your phone and computer, straight over the
-              Wi-Fi you already have. No account, no cloud, no cable.
-            </p>
-            <div class="hero-actions fade-up" style="--d: 340ms">
-              <a class="btn btn-primary btn-lg" href="#get">
-                Download for Windows
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9M8.5 4l4 4-4 4" /></svg>
-              </a>
-              <a class="btn btn-ghost btn-lg" href="#get">Get it for Android</a>
+          <div class="hero-head">
+            <div class="hero-copy">
+              <p class="hero-kicker fade-up" style="--d: 0ms">
+                <span class="kicker-dot"></span>
+                Flit 1.0.0 · Windows, Android &amp; CLI
+              </p>
+              <h1 class="hero-title">
+                <span class="line"><span class="line-inner" style="--d: 40ms">Send a folder</span></span>
+                <span class="line"><span class="line-inner" style="--d: 120ms">across the room.</span></span>
+              </h1>
+            </div>
+            <div class="hero-side">
+              <p class="hero-sub fade-up" style="--d: 240ms">
+                Files and text between your phone and computer, straight over the
+                Wi-Fi you already have. No account, no cloud, no cable.
+              </p>
+              <div class="hero-actions fade-up" style="--d: 320ms">
+                <a class="btn btn-primary btn-lg" href="#get">
+                  Download for Windows
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9M8.5 4l4 4-4 4" /></svg>
+                </a>
+                <a class="btn btn-ghost btn-lg" href="#get">Get it for Android</a>
+              </div>
+              <p class="hero-fine fade-up" style="--d: 400ms">
+                Free and open source · MIT OR Apache-2.0
+              </p>
             </div>
           </div>
 
@@ -117,6 +135,7 @@
           >
             <div class="stage-glow" aria-hidden="true"></div>
             <div class="stage-grid" aria-hidden="true"></div>
+            <div class="stage-scan" aria-hidden="true"></div>
 
             <div class="stage-row" aria-hidden="true">
               <!-- desktop window -->
@@ -296,20 +315,40 @@
       <section class="facts" aria-label="The short version">
         <div class="wrap facts-grid">
           <div class="fact" data-reveal style="--i: 0">
-            <h2>No account</h2>
-            <p>Nothing to sign up for.</p>
+            <span class="fact-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="8.2" r="3.4" /><path d="M5.4 19.4c.5-3.4 3.1-5.5 6.6-5.5s6.1 2.1 6.6 5.5" /><path d="M4 4l16 16" /></svg>
+            </span>
+            <span class="fact-copy">
+              <h2>No account</h2>
+              <p>Nothing to sign up for.</p>
+            </span>
           </div>
           <div class="fact" data-reveal style="--i: 1">
-            <h2>No cloud</h2>
-            <p>The bytes never leave your network.</p>
+            <span class="fact-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M7 18.5h10.2a4.3 4.3 0 0 0 .8-8.5 6 6 0 0 0-11.4-1.6A5 5 0 0 0 7 18.5z" /><path d="M4 4l16 16" /></svg>
+            </span>
+            <span class="fact-copy">
+              <h2>No cloud</h2>
+              <p>The bytes never leave your network.</p>
+            </span>
           </div>
           <div class="fact" data-reveal style="--i: 2">
-            <h2>No cable</h2>
-            <p>Wi-Fi or Ethernet, device to device.</p>
+            <span class="fact-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M3.5 9.4a12.5 12.5 0 0 1 17 0M6.8 12.9a8 8 0 0 1 10.4 0M10.1 16.3a3.2 3.2 0 0 1 3.8 0" /><circle cx="12" cy="19.4" r="1" fill="currentColor" stroke="none" /><path d="M4 4l16 16" /></svg>
+            </span>
+            <span class="fact-copy">
+              <h2>No cable</h2>
+              <p>Wi-Fi or Ethernet, device to device.</p>
+            </span>
           </div>
           <div class="fact" data-reveal style="--i: 3">
-            <h2>No silent writes</h2>
-            <p>The receiver answers first.</p>
+            <span class="fact-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 3.2 19 6v5.6c0 4.2-2.7 7.2-7 9.2-4.3-2-7-5-7-9.2V6z" /><path d="M8.7 12.2l2.3 2.3 4.4-4.6" /></svg>
+            </span>
+            <span class="fact-copy">
+              <h2>No silent writes</h2>
+              <p>The receiver answers first.</p>
+            </span>
           </div>
         </div>
       </section>
@@ -330,7 +369,7 @@
           </div>
 
           <ol class="steps">
-            <li class="step" data-reveal style="--i: 0">
+            <li class="step" data-spot data-reveal style="--i: 0">
               <span class="step-glyph">
                 <svg viewBox="0 0 40 32" aria-hidden="true">
                   <rect x="3" y="6" width="10" height="19" rx="2.6" />
@@ -350,7 +389,7 @@
               </p>
               <span class="step-tag">UDP multicast + subnet scan</span>
             </li>
-            <li class="step" data-reveal style="--i: 1">
+            <li class="step" data-spot data-reveal style="--i: 1">
               <span class="step-glyph">
                 <svg viewBox="0 0 40 32" aria-hidden="true">
                   <circle cx="12" cy="16" r="6.5" />
@@ -369,7 +408,7 @@
               </p>
               <span class="step-tag">Ed25519 key pinning</span>
             </li>
-            <li class="step" data-reveal style="--i: 2">
+            <li class="step" data-spot data-reveal style="--i: 2">
               <span class="step-glyph">
                 <svg viewBox="0 0 40 32" aria-hidden="true">
                   <path d="M9 3.5h14l8 8V27a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5.5a2 2 0 0 1 2-2z" />
@@ -408,6 +447,7 @@
           <div class="trust-grid">
             <div class="pin-graphic" data-reveal>
               <div class="pin-panel" aria-hidden="true">
+                <span class="pin-scan"></span>
                 <div class="pin-device">
                   <span class="pin-ico">
                     <svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.6" /><path d="M10.5 18.5h3" /></svg>
@@ -442,7 +482,7 @@
             </div>
 
             <div class="trust-points">
-              <div class="trust-point" data-reveal style="--i: 0">
+              <div class="trust-point" data-spot data-reveal style="--i: 0">
                 <span class="t-key">Transport</span>
                 <h3>TLS 1.3, pinned</h3>
                 <p>
@@ -451,7 +491,7 @@
                   request is sent.
                 </p>
               </div>
-              <div class="trust-point" data-reveal style="--i: 1">
+              <div class="trust-point" data-spot data-reveal style="--i: 1">
                 <span class="t-key">Integrity</span>
                 <h3>Verified, then named</h3>
                 <p>
@@ -459,7 +499,7 @@
                   name until the SHA-256 matches, then takes its real one.
                 </p>
               </div>
-              <div class="trust-point" data-reveal style="--i: 2">
+              <div class="trust-point" data-spot data-reveal style="--i: 2">
                 <span class="t-key">Containment</span>
                 <h3>Hostile paths stay put</h3>
                 <p>
@@ -467,7 +507,7 @@
                   followed, and nothing is written outside the receive folder.
                 </p>
               </div>
-              <div class="trust-point" data-reveal style="--i: 3">
+              <div class="trust-point" data-spot data-reveal style="--i: 3">
                 <span class="t-key">Interruptions</span>
                 <h3>Resume, not restart</h3>
                 <p>
